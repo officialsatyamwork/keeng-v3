@@ -12,7 +12,6 @@ import MoveDialog from './MoveDialog.jsx'
 import { SalonPicker, inr, useDeskSalon } from './useDeskSalon.jsx'
 
 const STATUSES = ['all', 'booked', 'confirmed', 'checked_in', 'in_service', 'billed', 'no_show', 'cancelled']
-const CLOSED = new Set(['completed', 'billed', 'cancelled', 'no_show'])
 const LOCKED = new Set(['completed', 'billed'])
 const STATUS_LABELS = { no_show: "Didn't arrive", checked_in: 'Checked in', in_service: 'In service' }
 const label = s => STATUS_LABELS[s] || String(s || '').replaceAll('_', ' ')

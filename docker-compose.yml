@@ -26,18 +26,36 @@ services:
         condition: service_healthy
     environment:
       ENVIRONMENT: ${ENVIRONMENT:-production}
+      DEBUG: ${DEBUG:-false}
       DATABASE_URL: postgresql+asyncpg://salon:${POSTGRES_PASSWORD}@db:5432/salon
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
-      CORS_ORIGINS: ${PUBLIC_URL:-http://localhost:8080}
-      FRONTEND_URL: ${PUBLIC_URL:-http://localhost:8080}
-      REFRESH_COOKIE_SECURE: ${REFRESH_COOKIE_SECURE:-true}
+      # Dual host: IP:8080 (HTTP) + keeng.app (HTTPS). See .env.server.
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://103.30.72.18:8080,https://keeng.app,https://www.keeng.app}
+      FRONTEND_URL: ${FRONTEND_URL:-https://keeng.app}
+      # false while HTTP IP must keep working; switch to true only when IP is retired.
+      REFRESH_COOKIE_SECURE: ${REFRESH_COOKIE_SECURE:-false}
+      REFRESH_COOKIE_SAMESITE: ${REFRESH_COOKIE_SAMESITE:-lax}
       EMAIL_BACKEND: ${EMAIL_BACKEND:-console}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
-      SMTP_FROM: ${SMTP_FROM:-Velura <no-reply@velura.app>}
+      SMTP_FROM: ${SMTP_FROM:-Keeng <no-reply@keeng.app>}
+      SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
+      WHATSAPP_BACKEND: ${WHATSAPP_BACKEND:-console}
+      PUBLIC_API_URL: ${PUBLIC_API_URL:-}
+      META_ACCESS_TOKEN: ${META_ACCESS_TOKEN:-}
+      META_PHONE_NUMBER_ID: ${META_PHONE_NUMBER_ID:-}
+      META_WABA_ID: ${META_WABA_ID:-}
+      META_APP_ID: ${META_APP_ID:-}
+      META_APP_SECRET: ${META_APP_SECRET:-}
+      META_VERIFY_TOKEN: ${META_VERIFY_TOKEN:-}
       WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
+      PLATFORM_ADMIN_EMAIL: ${PLATFORM_ADMIN_EMAIL:-}
+      PLATFORM_ADMIN_PASSWORD: ${PLATFORM_ADMIN_PASSWORD:-}
+      PLATFORM_ADMIN_NAME: ${PLATFORM_ADMIN_NAME:-Platform Admin}
+      PLATFORM_ADMIN_PHONE: ${PLATFORM_ADMIN_PHONE:-9876500000}
+      PLATFORM_ADMIN_BUSINESS_NAME: ${PLATFORM_ADMIN_BUSINESS_NAME:-Keeng}
 
   web:
     build: ./frontend

@@ -1485,13 +1485,21 @@ async def notifications(user: CurrentUser, db: DB) -> list[NoticeOut]:
 
 @router.post("/customers/{customer_id}/wallet", response_model=CustomerOut)
 async def top_up_wallet(customer_id: uuid.UUID, body: WalletTopUpIn, user: CurrentUser, db: DB) -> CustomerOut:
-    """Credit prepaid rupees used later as Membership Wallet at checkout."""
+    """Credit prepaid rupees used later as Membership Wallet at checkout.
+
+    Optional ``bonus_percent`` adds extra wallet credit on top of the amount paid
+    (e.g. pay ₹5,000 with 10% bonus → wallet gets ₹5,500).
+    """
     require_role(user, *DESK)
     customer = await db.get(Customer, customer_id)
     if customer is None:
         raise NotFound("Customer not found")
     await ensure_salon_access(db, user, customer.salon_id)
-    customer.wallet_balance = round(float(customer.wallet_balance or 0) + float(body.amount), 2)
+    paid = round(float(body.amount), 2)
+    bonus_pct = round(float(body.bonus_percent or 0), 2)
+    bonus = round(paid * bonus_pct / 100, 2)
+    credited = round(paid + bonus, 2)
+    customer.wallet_balance = round(float(customer.wallet_balance or 0) + credited, 2)
     await db.flush()
     return (await _customer_outs(db, [customer]))[0]
 

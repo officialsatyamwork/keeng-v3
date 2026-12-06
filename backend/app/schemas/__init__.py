@@ -156,6 +156,7 @@ class MeOut(Camel):
     can_view_revenue: bool
     branch_limit: int | None = None
     hex_code: str | None = None
+    sponsor_hex_code: str | None = None
 
 
 class TokenOut(Camel):
@@ -229,6 +230,10 @@ class UserOut(Camel):
     last_login_at: datetime | None
     created_at: datetime
     hex_code: str | None = None
+    # Super Admin this desk user belongs to (null for Super Admins themselves).
+    sponsor_id: uuid.UUID | None = None
+    sponsor_hex_code: str | None = None
+    sponsor_name: str | None = None
 
 
 class UserList(Camel):
@@ -649,6 +654,7 @@ class SellPackageIn(Camel):
 
 class WalletTopUpIn(Camel):
     amount: Annotated[float, Field(gt=0, le=10_000_000)]
+    bonus_percent: Annotated[float, Field(ge=0, le=100)] = 0
     pay_method: Literal["cash", "upi", "card"] = "cash"
     note: Annotated[str, StringConstraints(max_length=200)] | None = None
 

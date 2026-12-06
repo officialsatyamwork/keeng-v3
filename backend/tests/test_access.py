@@ -278,9 +278,9 @@ async def test_employee_sees_one_salon_and_no_revenue(client):
         json={"fullName": "E2", "email": "e2@glow.in", "role": "employee", "salonIds": [s["a"], s["b"]]},
     )
     assert two.status_code == 400 and two.json()["error"]["code"] == "one_salon_required"
-    # Owner's team count now includes the employee.
+    # Platform admin dashboard "team" card is Super Admin count (_setup creates one SA).
     owner = (await client.get(f"{API}/dashboard", headers=auth(s["ot"]))).json()
-    assert {c["key"]: c["value"] for c in owner["cards"]}["team"] == 3
+    assert {c["key"]: c["value"] for c in owner["cards"]}["team"] == 1
 
 
 async def test_salon_admin_has_one_salon_and_revenue(client):
@@ -292,7 +292,13 @@ async def test_salon_admin_has_one_salon_and_revenue(client):
     assert salons[0]["revenue"] is not None
     assert (await client.get(f"{API}/salons/{s['b']}", headers=auth(token))).status_code == 404
     dash = (await client.get(f"{API}/dashboard", headers=auth(token))).json()
-    assert [c["key"] for c in dash["cards"]] == ["revenue_today", "appointments_today", "customers", "pending_payments"]
+    assert [c["key"] for c in dash["cards"]] == [
+        "revenue_today",
+        "revenue_month",
+        "appointments_today",
+        "customers",
+        "pending_payments",
+    ]
     assert dash["revenueTrend"] is not None
     assert "branches" not in [m["key"] for m in dash["modules"]]
     assert "billing" in [m["key"] for m in dash["modules"]]

@@ -6,9 +6,9 @@ import MobileBottomNav from './MobileBottomNav'
 import { useAuth } from '../../store/auth'
 
 const titles = {
-  '/dashboard': 'Dashboard',
+  '/dashboard': 'Today',
   '/dashboard/appointments': 'Appointments',
-  '/dashboard/customers': 'Customers',
+  '/dashboard/customers': 'Clients',
   '/dashboard/billing': 'Bills',
   '/dashboard/staff': 'Staff & Commission',
   '/dashboard/calendar': 'Calendar',
@@ -29,7 +29,7 @@ export default function DashboardLayout() {
   const location = useLocation()
   const role = useAuth(s => s.user?.role)
   const mobileDesk = MOBILE_DESK_ROLES.has(role)
-  const hideChrome = mobileDesk && location.pathname === '/dashboard'
+  const todayMobile = mobileDesk && location.pathname === '/dashboard'
 
   useEffect(() => {
     const desktop = window.matchMedia('(min-width: 1024px)')
@@ -44,13 +44,11 @@ export default function DashboardLayout() {
         <Sidebar collapsed={collapsed} setCollapsed={setCollapsed}
           mobileOpen={mobileOpen} onClose={() => setMobileOpen(false)} />
         <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
-          <div className={hideChrome ? 'hidden lg:block' : undefined}>
-            <TopBar title={titles[location.pathname] || 'Dashboard'} onMenu={() => setMobileOpen(true)} />
-          </div>
+          <TopBar title={titles[location.pathname] || 'Dashboard'} onMenu={() => setMobileOpen(true)} />
           <main
             className={`flex-1 overflow-y-auto overflow-x-hidden ${
-              hideChrome
-                ? 'p-0 lg:p-6'
+              todayMobile
+                ? 'p-0 lg:p-6 pb-24 lg:pb-6'
                 : `p-4 sm:p-5 lg:p-6 ${mobileDesk ? 'pb-24 lg:pb-6' : ''}`
             }`}
           >

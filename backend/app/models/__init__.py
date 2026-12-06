@@ -148,6 +148,10 @@ class User(UUIDPk, Timestamps, Base):
     branch_limit: Mapped[int | None] = mapped_column(Integer)
     # Public random hex id, e.g. SA-A3F91C2B
     hex_code: Mapped[str | None] = mapped_column(String(24), unique=True)
+    # Super Admin who owns this desk user (admin/manager/employee/staff). Null for SA roots.
+    sponsor_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     # Bumped on password change / forced logout; access tokens carrying an older value are rejected.
     token_version: Mapped[int] = mapped_column(Integer, default=0)
@@ -157,6 +161,7 @@ class User(UUIDPk, Timestamps, Base):
     preferences: Mapped[str | None] = mapped_column(Text)
 
     tenant: Mapped[Tenant | None] = relationship()
+    sponsor: Mapped["User | None"] = relationship(remote_side="User.id", foreign_keys=[sponsor_id])
     memberships: Mapped[list["Membership"]] = relationship(
         back_populates="user", cascade="all, delete-orphan", foreign_keys="Membership.user_id"
     )

@@ -11,7 +11,9 @@ export default function SearchSelect({
   className = '',
   disabled = false,
   searchable = true,
+  size = 'md',
 }) {
+  const compact = size === 'sm'
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [menuStyle, setMenuStyle] = useState(null)
@@ -68,10 +70,14 @@ export default function SearchSelect({
         type="button"
         disabled={disabled}
         onClick={() => { setOpen(current => !current); setQuery('') }}
-        className="input-field text-sm w-full text-left flex items-center justify-between gap-2 disabled:opacity-60"
+        className={`input-field w-full text-left flex items-center justify-between disabled:opacity-60 ${
+          compact
+            ? 'text-[12px] !min-h-0 !h-8 !py-1 !px-2.5 !rounded-lg gap-1.5'
+            : 'text-sm gap-2'
+        }`}
       >
         <span className={`truncate ${selected ? 'text-fg' : 'text-fg-muted'}`}>{selected?.label || placeholder}</span>
-        <ChevronDown size={14} className={`text-fg-muted flex-shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
+        <ChevronDown size={compact ? 12 : 14} className={`text-fg-muted flex-shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && !disabled && menuStyle && createPortal(
         <div

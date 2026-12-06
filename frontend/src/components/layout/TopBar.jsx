@@ -27,18 +27,24 @@ export default function TopBar({ title, onMenu }) {
         borderBottom: '1px solid var(--border)',
       }}
     >
-      <div className="flex items-center gap-2.5 min-w-0">
+      <div className="flex items-center gap-2 min-w-0 flex-1">
         <button onClick={onMenu} aria-label="Open menu"
           className="lg:hidden -ml-1.5 w-10 h-10 rounded-xl flex items-center justify-center text-fg-2 hover:text-fg hover:bg-fg/5 transition-all flex-shrink-0">
           <Menu size={21} />
         </button>
-        <h1 className="text-[18px] sm:text-[20px] font-semibold text-fg tracking-tight truncate leading-tight">{title}</h1>
+        <h1
+          className="min-w-0 max-w-[40vw] sm:max-w-none text-[12px] sm:text-[13px] font-medium tracking-tight truncate leading-tight"
+          style={{ color: 'var(--text-primary)' }}
+        >
+          {title}
+        </h1>
       </div>
 
-      <div className="flex items-center gap-2.5 sm:gap-3.5 flex-shrink-0">
+      <div className="flex items-center gap-2 sm:gap-3.5 flex-shrink-0">
         {multi && (
           <SearchSelect
-            className="max-w-[220px]"
+            size="sm"
+            className="hidden sm:block max-w-[140px] md:max-w-[220px]"
             value={salonId || ''}
             onChange={id => setSalon(id || null)}
             placeholder="All my salons"

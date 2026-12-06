@@ -110,8 +110,8 @@ export default function DashboardHome() {
         style={{ background: `linear-gradient(135deg, ${desk.accent}18, transparent)`, border: `1px solid ${desk.accent}33` }}
       >
         <div>
-          <p className="text-[17px] font-semibold text-fg leading-tight">{user?.role === 'manager' ? 'Manager' : `${desk.title}${firstName ? ` · ${firstName}` : ''}`}</p>
-          <p className="text-[12.5px] text-fg-2 mt-0.5 max-w-xl">{desk.text}</p>
+          <p className="text-[20px] font-bold text-fg leading-tight">{user?.role === 'manager' ? 'Manager' : `${desk.title}${firstName ? ` · ${firstName}` : ''}`}</p>
+          <p className="hidden sm:block text-[12.5px] text-fg-2 mt-0.5 max-w-xl">{desk.text}</p>
         </div>
         <p className="text-[13px] font-medium text-fg-2">{data.scopeLabel} · {new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}</p>
       </div>

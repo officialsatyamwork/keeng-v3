@@ -25,7 +25,7 @@ export default function MembershipPage() {
   const [open, setOpen] = useState(false)
   const [form, setForm] = useState({ name: '', sessions: 6, price: '', validityDays: 90 })
   const [sale, setSale] = useState({ customerId: '', packageId: '' })
-  const [topUp, setTopUp] = useState({ customerId: '', amount: '', payMethod: 'cash' })
+  const [topUp, setTopUp] = useState({ customerId: '', amount: '', bonusPercent: '0', payMethod: 'cash' })
   const [loyalty, setLoyalty] = useState(null)
 
   const load = useCallback(() => {
@@ -85,12 +85,21 @@ export default function MembershipPage() {
       return
     }
     try {
+      const paid = Number(topUp.amount)
+      const bonusPercent = Math.max(0, Math.min(100, Number(topUp.bonusPercent) || 0))
+      const bonus = Math.round(paid * bonusPercent) / 100
+      const credited = Math.round((paid + bonus) * 100) / 100
       await post(`/customers/${topUp.customerId}/wallet`, {
-        amount: Number(topUp.amount),
+        amount: paid,
+        bonusPercent,
         payMethod: topUp.payMethod,
       })
-      setTopUp({ customerId: '', amount: '', payMethod: 'cash' })
-      setNotice('Wallet topped up')
+      setTopUp({ customerId: '', amount: '', bonusPercent: '0', payMethod: 'cash' })
+      setNotice(
+        bonusPercent > 0
+          ? `Wallet topped up · paid ${inr.format(paid)}, credited ${inr.format(credited)} (+${bonusPercent}%)`
+          : `Wallet topped up · ${inr.format(credited)}`,
+      )
       load()
     } catch (err) {
       setError(err.message)
@@ -204,9 +213,16 @@ export default function MembershipPage() {
         </div>
       )}
 
-      {tab === 'wallet' && (
+      {tab === 'wallet' && (() => {
+        const paid = Math.max(0, Number(topUp.amount) || 0)
+        const bonusPercent = Math.max(0, Math.min(100, Number(topUp.bonusPercent) || 0))
+        const bonus = Math.round(paid * bonusPercent) / 100
+        const credited = Math.round((paid + bonus) * 100) / 100
+        return (
         <div className="space-y-4">
-          <p className="text-[13px] text-fg-muted">Add money to a customer wallet. Use Wallet at billing to pay.</p>
+          <p className="text-[13px] text-fg-muted">
+            Add money to a customer wallet. Set a bonus % per top-up if you want extra credit.
+          </p>
 
           <form onSubmit={creditWallet} className="glass-card rounded-2xl p-4 space-y-3 max-w-xl">
             <label className="block text-[12px] text-fg-muted">
@@ -223,9 +239,9 @@ export default function MembershipPage() {
                 />
               </div>
             </label>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-2">
               <label className="block text-[12px] text-fg-muted">
-                Amount (₹)
+                Amount paid (₹)
                 <input
                   required
                   type="number"
@@ -234,6 +250,18 @@ export default function MembershipPage() {
                   className="input-field text-sm mt-1"
                   value={topUp.amount}
                   onChange={e => setTopUp(s => ({ ...s, amount: e.target.value }))}
+                />
+              </label>
+              <label className="block text-[12px] text-fg-muted">
+                Bonus %
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="1"
+                  className="input-field text-sm mt-1"
+                  value={topUp.bonusPercent}
+                  onChange={e => setTopUp(s => ({ ...s, bonusPercent: e.target.value }))}
                 />
               </label>
               <label className="block text-[12px] text-fg-muted">
@@ -249,6 +277,18 @@ export default function MembershipPage() {
                 </select>
               </label>
             </div>
+            {paid > 0 && (
+              <div
+                className="rounded-xl px-3 py-2.5 text-[13px]"
+                style={{ background: 'var(--bg-2)', border: '1px solid var(--border)' }}
+              >
+                <p className="text-fg-muted">
+                  Pays {inr.format(paid)}
+                  <span className="text-fg font-medium"> → wallet gets {inr.format(credited)}</span>
+                  {bonusPercent > 0 ? ` (+${inr.format(bonus)} at ${bonusPercent}%)` : ' (no bonus)'}
+                </p>
+              </div>
+            )}
             <button className="btn-primary px-4 py-2.5 rounded-xl text-sm">Add to wallet</button>
           </form>
 
@@ -263,7 +303,8 @@ export default function MembershipPage() {
             ]}
           />
         </div>
-      )}
+        )
+      })()}
 
       {tab === 'loyalty' && loyalty && (() => {
         const earn = Number(loyalty.pointsPerHundred || 0)

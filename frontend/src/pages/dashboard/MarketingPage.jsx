@@ -134,7 +134,7 @@ export default function MarketingPage() {
         <SalonPicker {...desk} />
         <button type="button" className="btn-ghost text-sm px-3 py-2 rounded-xl ml-auto" onClick={runDue}>Send due messages</button>
       </div>
-      <p className="text-[13px] text-fg-muted">
+      <p className="hidden sm:block text-[13px] text-fg-muted">
         WhatsApp comes with Keeng. A booking sends a confirmation, then a reminder, and after the visit a feedback note and a Google review ask.
         Winback and birthdays go out on their own. If a customer messages the salon, they can book again or move a visit.
       </p>

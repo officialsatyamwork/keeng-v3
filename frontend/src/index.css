@@ -220,6 +220,12 @@ h3, .type-h3 {
 ::-webkit-scrollbar-thumb { background: var(--scrollbar); border-radius: 99px; }
 ::-webkit-scrollbar-thumb:hover { background: var(--brand); }
 
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar { display: none; }
+
 /* ═══════════════════════════════════════════
    TYPOGRAPHY UTILITIES
    ═══════════════════════════════════════════ */

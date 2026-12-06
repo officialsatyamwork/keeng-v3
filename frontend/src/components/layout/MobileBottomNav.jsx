@@ -13,9 +13,10 @@ export default function MobileBottomNav() {
     <nav
       className="lg:hidden fixed bottom-0 inset-x-0 z-40 safe-bottom"
       style={{
-        background: 'var(--nav-bg, var(--card-bg))',
+        background: 'var(--nav-bg)',
         borderTop: '1px solid var(--border)',
-        backdropFilter: 'blur(16px)',
+        backdropFilter: 'blur(20px)',
+        WebkitBackdropFilter: 'blur(20px)',
       }}
       aria-label="Mobile"
     >

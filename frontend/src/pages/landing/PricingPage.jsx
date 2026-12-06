@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Link } from 'react-router-dom'
 import {
-  Check, X, ArrowRight, Zap, Shield, Clock,
+  Check, X, ArrowRight, Zap, Shield,
   ChevronDown, Star, MessageSquare, Phone, Mail, Sparkles
 } from 'lucide-react'
 import Navbar from '../../components/layout/Navbar'

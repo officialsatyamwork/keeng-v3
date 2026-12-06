@@ -92,7 +92,8 @@ export default function TeamAccess() {
 
   const [users, setUsers] = useState(null)
   const [query, setQuery] = useState('')
-  const [roleFilter, setRoleFilter] = useState('all')
+  const [roleFilter, setRoleFilter] = useState(isOwner ? 'super_admin' : 'all')
+  const [groupFilter, setGroupFilter] = useState('all')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [showInvite, setShowInvite] = useState(false)
@@ -219,6 +220,27 @@ export default function TeamAccess() {
     [me?.role],
   )
 
+  const saGroups = useMemo(() => {
+    const map = new Map()
+    for (const u of users || []) {
+      if (!u.isActive) continue
+      if (u.role === 'super_admin' && u.hexCode) {
+        map.set(u.hexCode, {
+          id: u.hexCode,
+          name: u.fullName || 'Super Admin',
+          salons: (u.salonIds || []).map(id => salonName[id]).filter(Boolean),
+        })
+      } else if (u.sponsorHexCode && !map.has(u.sponsorHexCode)) {
+        map.set(u.sponsorHexCode, {
+          id: u.sponsorHexCode,
+          name: u.sponsorName || 'Super Admin',
+          salons: [],
+        })
+      }
+    }
+    return [...map.values()].sort((a, b) => a.name.localeCompare(b.name))
+  }, [users, salonName])
+
   const shown = useMemo(() => {
     let list = users || []
     if (roleFilter === 'removed') list = list.filter(u => !u.isActive)
@@ -226,20 +248,39 @@ export default function TeamAccess() {
       list = list.filter(u => u.isActive)
       if (roleFilter !== 'all') list = list.filter(u => u.role === roleFilter)
     }
-    const q = query.trim().toLowerCase()
-    if (!q) return list
-    const qHex = normalizeHex(q)
-    return list.filter(u => {
-      const hex = normalizeHex(u.hexCode || u.id)
-      return (
-        (u.fullName || '').toLowerCase().includes(q)
-        || (u.email || '').toLowerCase().includes(q)
-        || (u.phone || '').includes(q)
-        || hex.includes(qHex)
-        || (u.hexCode || '').toLowerCase().includes(q)
+    if (groupFilter !== 'all') {
+      list = list.filter(u =>
+        (u.role === 'super_admin' && u.hexCode === groupFilter)
+        || u.sponsorHexCode === groupFilter,
       )
+    }
+    const q = query.trim().toLowerCase()
+    if (q) {
+      const qHex = normalizeHex(q)
+      list = list.filter(u => {
+        const hex = normalizeHex(u.hexCode || u.id)
+        const groupHex = normalizeHex(u.sponsorHexCode || (u.role === 'super_admin' ? u.hexCode : ''))
+        return (
+          (u.fullName || '').toLowerCase().includes(q)
+          || (u.email || '').toLowerCase().includes(q)
+          || (u.phone || '').includes(q)
+          || hex.includes(qHex)
+          || groupHex.includes(qHex)
+          || (u.hexCode || '').toLowerCase().includes(q)
+          || (u.sponsorHexCode || '').toLowerCase().includes(q)
+        )
+      })
+    }
+    return [...list].sort((a, b) => {
+      const ga = a.role === 'super_admin' ? (a.hexCode || '') : (a.sponsorHexCode || 'zzz')
+      const gb = b.role === 'super_admin' ? (b.hexCode || '') : (b.sponsorHexCode || 'zzz')
+      if (ga !== gb) return ga.localeCompare(gb)
+      const sa = (a.salonIds || []).map(id => salonName[id] || '').join(',')
+      const sb = (b.salonIds || []).map(id => salonName[id] || '').join(',')
+      if (sa !== sb) return sa.localeCompare(sb)
+      return (a.fullName || '').localeCompare(b.fullName || '')
     })
-  }, [users, query, roleFilter])
+  }, [users, query, roleFilter, groupFilter, salonName])
 
   const submitInvite = async (e) => {
     e.preventDefault()
@@ -272,9 +313,12 @@ export default function TeamAccess() {
       const created = await post('/users', body)
       setUsers(list => [...list, created])
       setShowInvite(false); setForm(emptyInvite)
+      const groupHint = created.role === 'super_admin'
+        ? created.hexCode
+        : (created.sponsorHexCode || created.hexCode)
       flash(
-        created.hexCode
-          ? `Invite sent to ${created.email} · Hex ${created.hexCode}`
+        groupHint
+          ? `Invite sent to ${created.email} · Group ${groupHint}`
           : `Invite sent to ${created.email}`,
       )
     } catch (err) {
@@ -305,14 +349,41 @@ export default function TeamAccess() {
               {u.id === me.id && <span className="text-fg-muted font-normal text-sm"> (you)</span>}
             </p>
             <p className="text-fg-muted text-xs">{u.email}{u.phone ? ` · ${u.phone}` : ''}</p>
+            {u.role !== 'super_admin' && (u.sponsorHexCode || u.salonIds?.length) ? (
+              <p className="text-[11px] text-fg-2 mt-0.5 truncate max-w-[240px]">
+                {u.sponsorName || u.sponsorHexCode
+                  ? `Under ${u.sponsorName || u.sponsorHexCode}`
+                  : null}
+                {u.sponsorHexCode && u.salonIds?.length ? ' · ' : null}
+                {(u.salonIds || []).map(id => salonName[id] || 'Salon').join(', ') || null}
+              </p>
+            ) : null}
           </button>
         )
       },
     },
     {
-      key: 'hexCode',
-      label: 'Hex ID',
-      render: u => <HexCell value={u.hexCode} />,
+      key: 'groupId',
+      label: 'Belongs to',
+      render: u => {
+        if (u.role === 'super_admin') {
+          return (
+            <div className="text-right md:text-left">
+              <p className="font-mono text-[12px] text-fg font-semibold">{u.hexCode || '—'}</p>
+              <p className="text-[11px] text-fg-muted mt-0.5">Super Admin group</p>
+            </div>
+          )
+        }
+        if (u.sponsorHexCode || u.sponsorName) {
+          return (
+            <div className="text-right md:text-left">
+              <p className="font-mono text-[12px] text-fg font-semibold">{u.sponsorHexCode || '—'}</p>
+              {u.sponsorName && <p className="text-[11px] text-fg-muted mt-0.5 truncate max-w-[180px] ml-auto md:ml-0">{u.sponsorName}</p>}
+            </div>
+          )
+        }
+        return <span className="text-fg-muted">No Super Admin linked</span>
+      },
     },
     {
       key: 'role',
@@ -510,11 +581,62 @@ export default function TeamAccess() {
             <input
               value={query}
               onChange={e => setQuery(e.target.value)}
-              placeholder={isOwner ? 'Search by name or SA- hex…' : 'Search by name, email, or hex…'}
+              placeholder="Search by name, email, or Super Admin ID (SA-…)…"
               className="input-field pl-9 text-[13px]"
               style={{ minHeight: 40, borderRadius: 10 }}
             />
           </div>
+
+          {saGroups.length > 0 && (
+            <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Filter by Super Admin group">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={groupFilter === 'all'}
+                onClick={() => setGroupFilter('all')}
+                className="px-3 py-1.5 rounded-lg text-[12px] font-medium transition-colors"
+                style={groupFilter === 'all'
+                  ? { background: 'var(--brand-soft)', color: 'var(--text-primary)', border: '1px solid var(--brand)' }
+                  : { background: 'transparent', color: 'var(--text-muted)', border: '1px solid var(--border)' }}
+              >
+                All groups
+              </button>
+              {saGroups.map(g => {
+                const on = groupFilter === g.id
+                const salonHint = g.salons.slice(0, 2).join(', ')
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={on}
+                    onClick={() => setGroupFilter(g.id)}
+                    className="px-3 py-1.5 rounded-lg text-[12px] font-medium transition-colors max-w-[220px] truncate"
+                    title={`${g.name} · ${g.id}${salonHint ? ` · ${salonHint}` : ''}`}
+                    style={on
+                      ? { background: 'var(--brand-soft)', color: 'var(--text-primary)', border: '1px solid var(--brand)' }
+                      : { background: 'transparent', color: 'var(--text-muted)', border: '1px solid var(--border)' }}
+                  >
+                    {g.name}
+                    <span className="opacity-70 font-mono text-[11px]"> · {g.id}</span>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+
+          {me?.role === 'super_admin' && me?.hexCode && (
+            <div
+              className="rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2"
+              style={{ background: 'var(--bg-2)', border: '1px solid var(--border)' }}
+            >
+              <div className="min-w-0">
+                <p className="text-[12px] text-fg-muted">Your Super Admin ID</p>
+                <p className="font-mono text-[14px] font-semibold text-fg tracking-wide">{me.hexCode}</p>
+              </div>
+              <HexCell value={me.hexCode} />
+            </div>
+          )}
 
           {error && <p role="alert" className="text-[13px]" style={{ color: 'var(--danger)' }}>{error}</p>}
           {notice && <p role="status" className="text-[13px]" style={{ color: 'var(--success)' }}>{notice}</p>}

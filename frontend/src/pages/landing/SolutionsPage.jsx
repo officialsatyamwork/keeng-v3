@@ -1,7 +1,7 @@
 import { motion } from 'framer-motion'
 import { Link } from 'react-router-dom'
 import {
-  Scissors, Sparkles, Heart, Brush, Leaf, Zap,
+  Scissors, Sparkles, Heart, Brush, Leaf,
   Check, ArrowRight, ChevronRight, Star, Users,
   Calendar, CreditCard, Bell, BarChart3, GitBranch, Package
 } from 'lucide-react'

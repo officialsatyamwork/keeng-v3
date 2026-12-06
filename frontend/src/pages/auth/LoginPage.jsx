@@ -124,18 +124,21 @@ export default function LoginPage() {
                   type="text"
                   inputMode="text"
                   value={form.email}
+                  readOnly={Boolean(challenge)}
                   onChange={e => {
+                    if (challenge) return
                     const raw = e.target.value
                     const digitsOnly = /^[\d\s+-]*$/.test(raw)
                     set('email', digitsOnly ? raw.replace(/\D/g, '').slice(0, 10) : raw)
                   }}
-                  onFocus={() => setFocused('email')}
+                  onFocus={() => !challenge && setFocused('email')}
                   onBlur={() => setFocused('')}
                   placeholder="you@business.com"
                   autoComplete="username"
                   style={{
                     ...field,
-                    ...(focused === 'email' ? fieldFocus : {}),
+                    ...(focused === 'email' && !challenge ? fieldFocus : {}),
+                    ...(challenge ? { background: '#F5F5F4', color: '#5C5C5A', cursor: 'default' } : {}),
                     ...(errors.email ? { borderColor: '#B42318', boxShadow: '0 0 0 1px #B42318' } : {}),
                   }}
                 />
@@ -171,15 +174,17 @@ export default function LoginPage() {
                   <input
                     type={showPass ? 'text' : 'password'}
                     value={form.password}
-                    onChange={e => set('password', e.target.value)}
-                    onFocus={() => setFocused('password')}
+                    readOnly={Boolean(challenge)}
+                    onChange={e => { if (!challenge) set('password', e.target.value) }}
+                    onFocus={() => !challenge && setFocused('password')}
                     onBlur={() => setFocused('')}
                     placeholder="Enter your password"
                     autoComplete="current-password"
                     style={{
                       ...field,
                       paddingRight: '44px',
-                      ...(focused === 'password' ? fieldFocus : {}),
+                      ...(focused === 'password' && !challenge ? fieldFocus : {}),
+                      ...(challenge ? { background: '#F5F5F4', color: '#5C5C5A', cursor: 'default' } : {}),
                       ...(errors.password ? { borderColor: '#B42318', boxShadow: '0 0 0 1px #B42318' } : {}),
                     }}
                   />

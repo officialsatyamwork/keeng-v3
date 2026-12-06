@@ -11,7 +11,7 @@ Who can do what:
 import uuid
 
 from fastapi import APIRouter, Query, Request, status
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from app.api.deps import DB, CurrentUser, client_ip
 from app.core.errors import AppError, Conflict, Forbidden, NotFound
@@ -21,16 +21,77 @@ from app.services import email as mailer
 from app.services import tokens
 from app.services.access import accessible_salon_ids, ensure_phone_available, require_role
 from app.services.audit import audit
-from app.services.ids import allocate_user_hex, role_kind
+from app.services.ids import allocate_user_hex, normalize_hex_query, role_kind
 
 router = APIRouter(prefix="/users", tags=["users"])
+
+_DESK_UNDER_SA = {Role.admin, Role.manager, Role.employee, Role.staff}
 
 
 async def _salon_ids_of(db: DB, user_id: uuid.UUID) -> list[uuid.UUID]:
     return list((await db.scalars(select(Membership.salon_id).where(Membership.user_id == user_id))).all())
 
 
+async def _super_admin_of_salon(db: DB, salon_id: uuid.UUID) -> uuid.UUID | None:
+    """The one active Super Admin for a salon (if any)."""
+    return await db.scalar(
+        select(User.id)
+        .join(Membership, Membership.user_id == User.id)
+        .where(
+            Membership.salon_id == salon_id,
+            User.role == Role.super_admin,
+            User.is_active.is_(True),
+            ~User.email.like("%@removed.invalid"),
+        )
+        .limit(1)
+    )
+
+
+async def _sponsor_for_actor(
+    db: DB,
+    actor: User,
+    role: Role,
+    salon_ids: list[uuid.UUID] | None = None,
+) -> uuid.UUID | None:
+    """Desk roles belong to a Super Admin group; Super Admins are roots.
+
+    Prefer the inviting Super Admin; otherwise the Super Admin of the assigned salon.
+    """
+    if role == Role.super_admin:
+        return None
+    if role not in _DESK_UNDER_SA:
+        return None
+    if actor.role == Role.super_admin:
+        return actor.id
+    if actor.sponsor_id:
+        return actor.sponsor_id
+    for sid in salon_ids or []:
+        sa_id = await _super_admin_of_salon(db, sid)
+        if sa_id:
+            return sa_id
+    return None
+
+
+async def _link_sponsor_from_salons(db: DB, user: User) -> None:
+    """If a desk user has no sponsor, attach the Super Admin of their salon."""
+    if user.role not in _DESK_UNDER_SA or user.sponsor_id:
+        return
+    for sid in await _salon_ids_of(db, user.id):
+        sa_id = await _super_admin_of_salon(db, sid)
+        if sa_id:
+            user.sponsor_id = sa_id
+            return
+
+
 async def _to_out(db: DB, u: User) -> UserOut:
+    await _link_sponsor_from_salons(db, u)
+    sponsor_hex = None
+    sponsor_name = None
+    if u.sponsor_id:
+        sponsor = await db.get(User, u.sponsor_id)
+        if sponsor is not None:
+            sponsor_hex = sponsor.hex_code
+            sponsor_name = sponsor.full_name
     return UserOut(
         id=u.id,
         email=u.email,
@@ -45,6 +106,9 @@ async def _to_out(db: DB, u: User) -> UserOut:
         last_login_at=u.last_login_at,
         created_at=u.created_at,
         hex_code=u.hex_code,
+        sponsor_id=u.sponsor_id,
+        sponsor_hex_code=sponsor_hex,
+        sponsor_name=sponsor_name,
     )
 
 
@@ -78,6 +142,40 @@ async def _check_salons(db: DB, actor: User, role: Role, salon_ids: list[uuid.UU
     if not set(salon_ids) <= allowed:
         raise Forbidden("You can only assign salons you have access to")
     return salon_ids
+
+
+async def _ensure_one_super_admin_per_salon(
+    db: DB,
+    salon_ids: list[uuid.UUID],
+    *,
+    except_user_id: uuid.UUID | None = None,
+) -> None:
+    """Each salon may have at most one active Super Admin."""
+    if not salon_ids:
+        return
+    stmt = (
+        select(Salon.id, Salon.name, User.full_name, User.hex_code)
+        .join(Membership, Membership.salon_id == Salon.id)
+        .join(User, User.id == Membership.user_id)
+        .where(
+            Membership.salon_id.in_(salon_ids),
+            User.role == Role.super_admin,
+            User.is_active.is_(True),
+            ~User.email.like("%@removed.invalid"),
+        )
+    )
+    if except_user_id is not None:
+        stmt = stmt.where(User.id != except_user_id)
+    row = (await db.execute(stmt.limit(1))).first()
+    if row is None:
+        return
+    salon_id, salon_name, sa_name, sa_hex = row
+    who = sa_hex or sa_name or "another Super Admin"
+    label = salon_name or "This salon"
+    raise Conflict(
+        f"{label} already has Super Admin {who}. One salon can have only one Super Admin.",
+        code="salon_super_admin_taken",
+    )
 
 
 async def _get_resettable(db: DB, actor: User, user_id: uuid.UUID) -> User:
@@ -145,16 +243,36 @@ async def list_users(
         stmt = stmt.where(User.role == role)
     if q:
         like = f"%{q.lower()}%"
-        stmt = stmt.where(func.lower(User.full_name).like(like) | func.lower(User.email).like(like))
+        hex_needle = normalize_hex_query(q)
+        # Match name/email, own hex, or Super Admin group hex (sponsor).
+        clauses = [func.lower(User.full_name).like(like), func.lower(User.email).like(like)]
+        if hex_needle:
+            hex_like = f"%{hex_needle}%"
+            hex_norm = func.replace(func.upper(User.hex_code), "-", "")
+            clauses.append(hex_norm.ilike(hex_like))
+            sponsor_ids = select(User.id).where(
+                User.role == Role.super_admin,
+                func.replace(func.upper(User.hex_code), "-", "").ilike(hex_like),
+            )
+            clauses.append(User.sponsor_id.in_(sponsor_ids))
+        stmt = stmt.where(or_(*clauses))
     if not include_inactive:
         stmt = stmt.where(User.is_active.is_(True))
 
     total = await db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     rows = (await db.scalars(stmt.order_by(User.created_at).offset((page - 1) * page_size).limit(page_size))).all()
     team_roles = {Role.super_admin, Role.admin, Role.manager, Role.employee, Role.staff}
+    dirty = False
     for u in rows:
         if u.is_active and u.role in team_roles and not u.hex_code:
             u.hex_code = await allocate_user_hex(db, u.role)
+            dirty = True
+        before = u.sponsor_id
+        await _link_sponsor_from_salons(db, u)
+        if u.sponsor_id != before:
+            dirty = True
+    if dirty:
+        await db.flush()
     return UserList(items=[await _to_out(db, u) for u in rows], total=total, page=page, page_size=page_size)
 
 
@@ -175,6 +293,10 @@ async def create_user(body: UserCreateIn, actor: CurrentUser, request: Request, 
         salon_ids = await _check_salons(db, actor, role, body.salon_ids)
 
     existing = await db.scalar(select(User).where(func.lower(User.email) == body.email.lower()))
+    if role == Role.super_admin:
+        await _ensure_one_super_admin_per_salon(
+            db, salon_ids, except_user_id=existing.id if existing else None
+        )
     # Re-invite: removed/disabled accounts keep the email until deleted — reclaim them.
     if existing is not None and (
         existing.is_active
@@ -185,6 +307,8 @@ async def create_user(body: UserCreateIn, actor: CurrentUser, request: Request, 
         raise Conflict("A user with this email already exists", code="email_taken")
     await ensure_phone_available(db, body.phone, except_user_id=existing.id if existing else None)
 
+    sponsor_id = await _sponsor_for_actor(db, actor, role, salon_ids)
+
     if existing is not None:
         for m in list(await db.scalars(select(Membership).where(Membership.user_id == existing.id))):
             await db.delete(m)
@@ -193,6 +317,7 @@ async def create_user(body: UserCreateIn, actor: CurrentUser, request: Request, 
         existing.role = role
         existing.job_title = body.job_title
         existing.branch_limit = branch_limit
+        existing.sponsor_id = sponsor_id
         existing.is_active = True
         existing.password_hash = None
         existing.token_version += 1
@@ -209,6 +334,7 @@ async def create_user(body: UserCreateIn, actor: CurrentUser, request: Request, 
             role=role,
             job_title=body.job_title,
             branch_limit=branch_limit,
+            sponsor_id=sponsor_id,
             hex_code=await allocate_user_hex(db, role),
             password_hash=None,
         )
@@ -254,6 +380,7 @@ async def delete_user(user_id: uuid.UUID, actor: CurrentUser, request: Request, 
     target.email = f"deleted+{target.id}@removed.invalid"
     target.phone = None
     target.hex_code = None
+    target.sponsor_id = None
     audit(
         db,
         actor=actor,
@@ -313,6 +440,14 @@ async def update_user(user_id: uuid.UUID, body: UserUpdateIn, actor: CurrentUser
             data["hex_code"] = await allocate_user_hex(db, new_role)
         elif new_role not in team_roles:
             data["hex_code"] = None
+        # Promote to Super Admin → become a group root; desk roles inherit actor's SA group.
+        if new_role == Role.super_admin:
+            data["sponsor_id"] = None
+            await _ensure_one_super_admin_per_salon(
+                db, await _salon_ids_of(db, target.id), except_user_id=target.id
+            )
+        elif new_role in _DESK_UNDER_SA and target.sponsor_id is None:
+            data["sponsor_id"] = await _sponsor_for_actor(db, actor, new_role)
     if "branch_limit" in data and data["branch_limit"] is not None:
         role_after = data.get("role", target.role)
         if role_after != Role.super_admin:
@@ -359,12 +494,22 @@ async def set_user_salons(user_id: uuid.UUID, body: SalonIdsIn, actor: CurrentUs
         mine = set(await accessible_salon_ids(db, actor))
         if not current <= mine:
             raise Forbidden("This user also works in salons you don't manage")
+    if target.role == Role.super_admin:
+        await _ensure_one_super_admin_per_salon(db, new_ids, except_user_id=target.id)
     for sid in current - set(new_ids):
         m = await db.get(Membership, (target.id, sid))
         if m:
             await db.delete(m)
     for sid in set(new_ids) - current:
         db.add(Membership(user_id=target.id, salon_id=sid, granted_by_id=actor.id))
+    # Desk roles follow the Super Admin of their salon.
+    if target.role in _DESK_UNDER_SA:
+        target.sponsor_id = None
+        for sid in new_ids:
+            sa_id = await _super_admin_of_salon(db, sid)
+            if sa_id:
+                target.sponsor_id = sa_id
+                break
     audit(
         db,
         actor=actor,
@@ -392,6 +537,7 @@ async def grant_salon(user_id: uuid.UUID, salon_id: uuid.UUID, actor: CurrentUse
     if salon is None or salon.tenant_id != actor.tenant_id:
         raise NotFound("Salon not found")
     if await db.get(Membership, (target.id, salon_id)) is None:
+        await _ensure_one_super_admin_per_salon(db, [salon_id], except_user_id=target.id)
         db.add(Membership(user_id=target.id, salon_id=salon_id, granted_by_id=actor.id))
         audit(
             db,

@@ -5,9 +5,7 @@ import { get, patch } from '../../lib/api'
 import DataTable from '../../components/ui/DataTable'
 import { useAuth } from '../../store/auth'
 import { inr, useDeskSalon } from './useDeskSalon.jsx'
-import logoBlack from '../../assets/logo-blacks.png'
 import logoWhite from '../../assets/logo-whites.png'
-import { useTheme } from '../../context/ThemeContext'
 
 function startOfDay(d = new Date()) {
   const x = new Date(d)
@@ -45,18 +43,13 @@ function statusText(status) {
   return String(status || '').replaceAll('_', ' ')
 }
 
-function initials(name) {
-  return String(name || 'A').split(/\s+/).filter(Boolean).slice(0, 1).map(p => p[0].toUpperCase()).join('') || 'A'
-}
-
 export default function MobileToday() {
   const user = useAuth(s => s.user)
-  const { theme } = useTheme()
   const desk = useDeskSalon()
   const salonName = desk.salons.find(s => s.id === desk.salonId)?.name || desk.salons[0]?.name || 'Salon'
   const [rows, setRows] = useState([])
   const [error, setError] = useState('')
-  const [reload, setReload] = useState(0)
+  const [reload] = useState(0)
   const [selected, setSelected] = useState(null)
   const [busy, setBusy] = useState(false)
   const hour = new Date().getHours()
@@ -119,11 +112,10 @@ export default function MobileToday() {
 
   const firstName = (user?.fullName || 'there').split(' ')[0]
   const dateLine = `${new Date().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })} · ${salonName}`
-  const logo = theme === 'dark' ? logoWhite : logoBlack
 
   if (showClosed && !selected) {
     return (
-      <div className="min-h-[calc(100dvh-4rem)] px-5 pt-5 pb-24" style={{ background: '#0a0a0a', color: '#fafafa' }}>
+      <div className="min-h-[calc(100dvh-8rem)] px-5 pt-5 pb-24" style={{ background: '#0a0a0a', color: '#fafafa' }}>
         <div className="flex items-center justify-between mb-8">
           <img src={logoWhite} alt="Keeng" className="h-7" />
           <p className="text-[13px] text-white/50">
@@ -170,19 +162,8 @@ export default function MobileToday() {
   }
 
   return (
-    <div className="px-5 pt-5 pb-28">
-      <div className="flex items-center justify-between mb-5">
-        <img src={logo} alt="Keeng" className="h-7" />
-        <div
-          className="w-9 h-9 rounded-full flex items-center justify-center text-[13px] font-bold"
-          style={{ background: 'var(--text-primary)', color: 'var(--invert-text, #fff)' }}
-        >
-          {initials(user?.fullName)}
-        </div>
-      </div>
-
-      <h1 className="text-[28px] font-semibold text-fg tracking-tight leading-none">Today</h1>
-      <p className="text-[13px] text-fg-muted mt-1.5 mb-5">{dateLine}</p>
+    <div className="px-5 pt-4 pb-28">
+      <p className="text-[13px] text-fg-muted mb-5">{dateLine}</p>
 
       {error && <p className="text-[13px] mb-3" style={{ color: 'var(--danger)' }}>{error}</p>}
 

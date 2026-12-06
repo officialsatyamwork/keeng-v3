@@ -53,6 +53,11 @@ async def build_me(db: DB, user: User) -> MeOut:
     tenant = await db.get(Tenant, user.tenant_id) if user.tenant_id else None
     ids = await accessible_salon_ids(db, user)
     salons = (await db.scalars(select(Salon).where(Salon.id.in_(ids)).order_by(Salon.created_at))).all() if ids else []
+    sponsor_hex = None
+    if user.sponsor_id:
+        sponsor = await db.get(User, user.sponsor_id)
+        if sponsor is not None:
+            sponsor_hex = sponsor.hex_code
     return MeOut(
         id=user.id,
         email=user.email,
@@ -66,6 +71,7 @@ async def build_me(db: DB, user: User) -> MeOut:
         can_view_revenue=can_view_revenue(user),
         branch_limit=user.branch_limit,
         hex_code=user.hex_code,
+        sponsor_hex_code=sponsor_hex,
     )
 
 
