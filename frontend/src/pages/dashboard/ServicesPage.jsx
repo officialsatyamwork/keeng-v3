@@ -34,6 +34,7 @@ export default function ServicesPage() {
   const [catForm, setCatForm] = useState(emptyCategory)
   const [saving, setSaving] = useState(false)
   const [installing, setInstalling] = useState(false)
+  const [clearing, setClearing] = useState(false)
   const [filterCategory, setFilterCategory] = useState('all')
 
   const load = useCallback(() => {
@@ -49,6 +50,8 @@ export default function ServicesPage() {
     }).catch(e => setError(e.message))
   }, [desk.salonId])
   useEffect(load, [load])
+
+  const hasCatalogue = (rows?.length || 0) > 0 || (categories?.length || 0) > 0
 
   const preview = useMemo(() => {
     const price = Number(form.price) || 0
@@ -205,18 +208,56 @@ export default function ServicesPage() {
     }
   }
 
+  const clearCatalogue = async () => {
+    if (!desk.salonId || !hasCatalogue) return
+    const ok = window.confirm('Remove the entire catalogue for this salon? Categories and services will be deleted.')
+    if (!ok) return
+    setClearing(true)
+    setError('')
+    setNotice('')
+    try {
+      for (const cat of categories || []) {
+        await del(`/service-categories/${cat.id}`)
+      }
+      const leftover = await get(`/services?salonId=${desk.salonId}`)
+      for (const service of leftover || []) {
+        await del(`/services/${service.id}`)
+      }
+      setFilterCategory('all')
+      setNotice('Catalogue removed.')
+      load()
+    } catch (err) {
+      setError(err.message)
+      load()
+    } finally {
+      setClearing(false)
+    }
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <SalonPicker {...desk} />
-        <button
-          type="button"
-          onClick={installSample}
-          disabled={!desk.salonId || installing}
-          className="btn-ghost px-3 py-2 rounded-xl text-sm inline-flex items-center gap-1.5"
-        >
-          <Sparkles size={15} /> {installing ? 'Loading…' : 'Load sample catalogue'}
-        </button>
+        {hasCatalogue ? (
+          <button
+            type="button"
+            onClick={clearCatalogue}
+            disabled={!desk.salonId || clearing}
+            className="btn-ghost px-3 py-2 rounded-xl text-sm inline-flex items-center gap-1.5"
+            style={{ color: 'var(--danger)' }}
+          >
+            <Trash2 size={15} /> {clearing ? 'Removing…' : 'Remove catalogue'}
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={installSample}
+            disabled={!desk.salonId || installing}
+            className="btn-ghost px-3 py-2 rounded-xl text-sm inline-flex items-center gap-1.5"
+          >
+            <Sparkles size={15} /> {installing ? 'Loading…' : 'Load sample catalogue'}
+          </button>
+        )}
         <button
           type="button"
           onClick={() => { setCatForm(emptyCategory); setFormError(''); setCatOpen(true) }}

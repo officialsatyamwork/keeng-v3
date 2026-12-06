@@ -143,7 +143,6 @@ export function CustomerSpotlightCard({
   allergy = 'sensitive scalp. Patch test before colour.',
   nudgeTitle = 'Colour due in 5 days',
   nudgeSub = 'Rebooking nudge goes out on WhatsApp',
-  nudgeStatus = 'Scheduled',
   sample = true,
 }) {
   const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map(p => p[0]?.toUpperCase()).join('') || '?'
@@ -198,17 +197,9 @@ export function CustomerSpotlightCard({
         </div>
       )}
 
-      <div className="flex items-end justify-between gap-3 pt-0.5">
-        <div className="min-w-0">
-          <p className="text-[13.5px] font-semibold text-fg">{nudgeTitle}</p>
-          <p className="text-[12px] text-fg-muted mt-0.5">{nudgeSub}</p>
-        </div>
-        <span
-          className="flex-shrink-0 text-[11px] font-semibold px-2 py-1 rounded-md"
-          style={{ background: 'var(--warning-soft)', color: 'var(--warning)' }}
-        >
-          {nudgeStatus}
-        </span>
+      <div className="pt-0.5">
+        <p className="text-[13.5px] font-semibold text-fg">{nudgeTitle}</p>
+        <p className="text-[12px] text-fg-muted mt-0.5">{nudgeSub}</p>
       </div>
     </div>
   )
