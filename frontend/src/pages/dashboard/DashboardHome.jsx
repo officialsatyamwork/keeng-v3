@@ -6,7 +6,7 @@ import {
   Footprints, History, RefreshCw,
 } from 'lucide-react'
 import DataTable from '../../components/ui/DataTable'
-import { BillSampleCard, CustomerSpotlightCard, TodayAppointmentsCard } from '../../components/dashboard/DeskSamples'
+import { TodayAppointmentsCard } from '../../components/dashboard/DeskSamples'
 import MobileToday from './MobileToday'
 import { get, post } from '../../lib/api'
 import { useAuth } from '../../store/auth'
@@ -189,18 +189,6 @@ export default function DashboardHome() {
           rows={data.todayAppointments || []}
           emptyHint={user?.role === 'customer' ? 'Your next bookings will show here.' : undefined}
         />
-      )}
-
-      {['super_admin', 'admin', 'manager', 'employee'].includes(user?.role) && (
-        <div className="grid lg:grid-cols-2 gap-4">
-          <BillSampleCard
-            onWhatsApp={() => {
-              const text = encodeURIComponent('GST invoice for Priya S. — total ₹3,953 (sample from Keeng desk).')
-              window.open(`https://wa.me/?text=${text}`, '_blank', 'noopener,noreferrer')
-            }}
-          />
-          <CustomerSpotlightCard />
-        </div>
       )}
     </div>
   )
