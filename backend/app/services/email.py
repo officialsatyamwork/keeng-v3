@@ -242,12 +242,21 @@ async def send_booking(to: str, subject: str, body: str) -> None:
 def public_frontend_url() -> str:
     """Canonical public site for invite/reset links — never the bare server IP."""
     s = get_settings()
-    url = (s.frontend_url or "").strip().rstrip("/")
-    # Production invites must open on keeng.app, not http://103.30.72.18:8080.
-    if not url or "103.30.72.18" in url or url.startswith("http://localhost") or url.startswith("http://127."):
-        if s.environment == "production":
-            return "https://keeng.app"
-    return url or "https://keeng.app"
+    # FRONTEND_URL must be one origin. If someone pasted a CORS list, pick the best host.
+    raw = (s.frontend_url or "").strip()
+    candidates = [p.strip().rstrip("/") for p in raw.split(",") if p.strip()]
+    preferred = next((u for u in candidates if "keeng.app" in u and "://" in u), None)
+    url = preferred or (candidates[0] if candidates else "")
+    # Never email IP / localhost invite links.
+    if (
+        not url
+        or "103.30.72.18" in url
+        or url.startswith("http://localhost")
+        or url.startswith("http://127.")
+        or "," in url
+    ):
+        return "https://keeng.app"
+    return url
 
 
 def invite_link(token: str) -> str:
