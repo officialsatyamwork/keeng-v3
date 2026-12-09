@@ -21,7 +21,7 @@ from app.services import email as mailer
 from app.services import tokens
 from app.services.access import accessible_salon_ids, ensure_phone_available, require_role
 from app.services.audit import audit
-from app.services.ids import allocate_user_hex, normalize_hex_query, role_kind
+from app.services.ids import allocate_user_hex, ensure_full_user_hex, normalize_hex_query, role_kind
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -264,9 +264,9 @@ async def list_users(
     team_roles = {Role.super_admin, Role.admin, Role.manager, Role.employee, Role.staff}
     dirty = False
     for u in rows:
-        if u.is_active and u.role in team_roles and not u.hex_code:
-            u.hex_code = await allocate_user_hex(db, u.role)
-            dirty = True
+        if u.is_active and u.role in team_roles:
+            if await ensure_full_user_hex(db, u):
+                dirty = True
         before = u.sponsor_id
         await _link_sponsor_from_salons(db, u)
         if u.sponsor_id != before:

@@ -32,6 +32,7 @@ from app.services import tokens
 from app.services.access import accessible_salon_ids, can_view_revenue, ensure_phone_available, modules_for
 from app.services.customers import attach_login
 from app.services.audit import audit
+from app.services.ids import ensure_full_user_hex
 from app.services.uploads import save_salon_logo_data_url
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -53,6 +54,9 @@ async def _email_taken(db: DB, email: str) -> bool:
 
 
 async def build_me(db: DB, user: User) -> MeOut:
+    # Upgrade legacy 8-digit team hex IDs to the current 16-digit format.
+    if await ensure_full_user_hex(db, user):
+        await db.flush()
     tenant = await db.get(Tenant, user.tenant_id) if user.tenant_id else None
     ids = await accessible_salon_ids(db, user)
     salons = (await db.scalars(select(Salon).where(Salon.id.in_(ids)).order_by(Salon.created_at))).all() if ids else []
@@ -60,6 +64,8 @@ async def build_me(db: DB, user: User) -> MeOut:
     if user.sponsor_id:
         sponsor = await db.get(User, user.sponsor_id)
         if sponsor is not None:
+            if await ensure_full_user_hex(db, sponsor):
+                await db.flush()
             sponsor_hex = sponsor.hex_code
     return MeOut(
         id=user.id,

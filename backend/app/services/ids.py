@@ -26,6 +26,7 @@ _PREFIX = {
 }
 
 _HEX_BYTES = 8  # → 16 hex digits
+_HEX_DIGITS = _HEX_BYTES * 2  # 16
 _TEAM_ROLES = {
     Role.super_admin.value,
     Role.admin.value,
@@ -78,3 +79,18 @@ async def allocate_user_hex(db, role: Role | str) -> str | None:
         if not taken:
             return code
     return f"{_PREFIX[kind]}-{secrets.token_hex(_HEX_BYTES + 2).upper()}"
+
+
+async def ensure_full_user_hex(db, user) -> bool:
+    """Assign a hex if missing, or replace legacy 8-digit IDs with 16-digit ones.
+
+    Returns True when the row was updated. Existing bookmarks with short IDs will
+    stop matching until the user opens desk via the new hex from /auth/me.
+    """
+    kind = role_kind(getattr(user, "role", None))
+    if not kind or not getattr(user, "is_active", True):
+        return False
+    if hex_body_len(getattr(user, "hex_code", None)) >= _HEX_DIGITS:
+        return False
+    user.hex_code = await allocate_user_hex(db, user.role)
+    return True
