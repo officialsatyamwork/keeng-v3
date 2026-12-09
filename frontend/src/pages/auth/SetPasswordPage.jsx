@@ -54,6 +54,7 @@ function readLogoFile(file) {
 export default function SetPasswordPage({ mode }) {
   const [params] = useSearchParams()
   const token = params.get('token') || ''
+  const invite = mode === 'invite'
   const [form, setForm] = useState({ password: '', confirm: '', salonName: '', acceptedTerms: false })
   const [logoDataUrl, setLogoDataUrl] = useState(null)
   const [preview, setPreview] = useState(null)
@@ -66,7 +67,6 @@ export default function SetPasswordPage({ mode }) {
   const [previewReady, setPreviewReady] = useState(!invite)
   const acceptInvite = useAuth(s => s.acceptInvite)
   const navigate = useNavigate()
-  const invite = mode === 'invite'
   const needsOnboarding = invite && inviteInfo?.needsOnboarding
 
   useEffect(() => {
