@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react'
 import { Sun, Moon, Menu } from 'lucide-react'
 import { useTheme } from '../../context/ThemeContext'
+import InstallAppButton from './InstallAppButton'
 import NotificationMenu from './NotificationMenu'
 import ProfileMenu from './ProfileMenu'
 import SearchSelect from '../ui/SearchSelect'
@@ -54,6 +55,8 @@ export default function TopBar({ title, onMenu }) {
         {!multi && salons[0] && (
           <span className="hidden sm:block text-[14px] font-medium text-fg-2 truncate max-w-[200px]">{salons[0].name}</span>
         )}
+
+        <InstallAppButton />
 
         <button className="theme-toggle !w-9 !h-9" onClick={toggle} title="Toggle theme">
           {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}

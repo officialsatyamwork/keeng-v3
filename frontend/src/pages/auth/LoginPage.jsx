@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { Eye, EyeOff } from 'lucide-react'
+import { Download, Eye, EyeOff } from 'lucide-react'
 import logoBlack from '../../assets/logo-blacks.png'
 import { deskPath, isDeskPath, stripGroupHex } from '../../lib/paths'
+import usePwaInstall from '../../hooks/usePwaInstall'
 import { useAuth } from '../../store/auth'
 
 const field = {
@@ -40,6 +41,7 @@ export default function LoginPage() {
   const login = useAuth(s => s.login)
   const verifyLogin = useAuth(s => s.verifyLogin)
   const user = useAuth(s => s.user)
+  const { canInstall, install } = usePwaInstall()
 
   const set = (k, v) => {
     setForm(f => ({ ...f, [k]: v }))
@@ -308,6 +310,25 @@ export default function LoginPage() {
                 Get started →
               </Link>
             </p>
+
+            {canInstall && (
+              <button
+                type="button"
+                onClick={() => install()}
+                className="mt-5 w-full type-label inline-flex items-center justify-center gap-2"
+                style={{
+                  background: '#F5F5F4',
+                  color: '#0A0A0A',
+                  borderRadius: '10px',
+                  minHeight: '46px',
+                  border: '1px solid rgba(10,10,10,0.12)',
+                  cursor: 'pointer',
+                }}
+              >
+                <Download size={16} />
+                Install Keeng app
+              </button>
+            )}
           </form>
         </div>
       </motion.div>
