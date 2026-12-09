@@ -65,17 +65,19 @@ export default function LoginPage() {
     if (Object.keys(errs).length) { setErrors(errs); return }
     setLoading(true)
     try {
-      if (challenge) {
-        await verifyLogin(challenge, code.trim())
-      } else {
-        const data = await login(form.email, form.password)
-        if (data?.twoFactorRequired) {
-          setChallenge(data.challengeId)
-          setAuthError(data.message || 'Enter the code we emailed you.')
-          setLoading(false)
-          return
-        }
-      }
+      // OTP / email code UI temporarily disabled — password-only sign-in.
+      // if (challenge) {
+      //   await verifyLogin(challenge, code.trim())
+      // } else {
+      //   const data = await login(form.email, form.password)
+      //   if (data?.twoFactorRequired) {
+      //     setChallenge(data.challengeId)
+      //     setAuthError(data.message || 'Enter the code we emailed you.')
+      //     setLoading(false)
+      //     return
+      //   }
+      // }
+      await login(form.email, form.password)
       const from = location.state?.from || ''
       const sessionUser = useAuth.getState().user || user
       const [fromPath, fromQuery] = from.split('?')
@@ -226,6 +228,7 @@ export default function LoginPage() {
                 </AnimatePresence>
               </div>
 
+              {/* OTP / email code field temporarily disabled
               {challenge && (
                 <div>
                   <label className="type-label block mb-1.5" style={{ color: '#0A0A0A' }}>
@@ -249,6 +252,7 @@ export default function LoginPage() {
                   </p>
                 </div>
               )}
+              */}
 
               <AnimatePresence>
                 {authError && (
@@ -286,10 +290,10 @@ export default function LoginPage() {
                 {loading ? (
                   <>
                     <span className="w-4 h-4 rounded-full border-2 border-white/25 border-t-white animate-spin flex-shrink-0" />
-                    {challenge ? 'Checking code…' : 'Signing in…'}
+                    Signing in…
                   </>
                 ) : (
-                  challenge ? 'Confirm code' : 'Continue'
+                  'Continue'
                 )}
               </button>
             </div>
