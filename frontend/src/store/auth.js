@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { onSession, post, refreshSession, setAccessToken } from '../lib/api'
+import { get, onSession, post, refreshSession, setAccessToken } from '../lib/api'
 
 export const ROLE_LABELS = {
   platform_admin: 'Platform Admin',
@@ -37,9 +37,9 @@ export const useAuth = create((set, get) => ({
 
   setSession(data) {
     if (data) {
-      setAccessToken(data.accessToken)
+      if (data.accessToken) setAccessToken(data.accessToken)
       const keep = get().salonId
-      const stillAllowed = keep && data.user.salons.some(s => s.id === keep)
+      const stillAllowed = keep && data.user?.salons?.some(s => s.id === keep)
       set({ status: 'authed', user: data.user, salonId: stillAllowed ? keep : null })
     } else {
       setAccessToken(null)
@@ -60,11 +60,13 @@ export const useAuth = create((set, get) => ({
       throw new Error('Login needs an update on the server. Ask your admin to rebuild the API (OTP is disabled).')
     }
     get().setSession(data)
+    await get().ensureDeskHex()
     return data
   },
 
   async verifyLogin(challengeId, code) {
     get().setSession(await post('/auth/login/verify', { challengeId, code }, { auth: false }))
+    await get().ensureDeskHex()
   },
 
   async register(form) {
@@ -80,6 +82,23 @@ export const useAuth = create((set, get) => ({
       ? { token: payload, password }
       : payload
     get().setSession(await post('/auth/accept-invite', body, { auth: false }))
+    await get().ensureDeskHex()
+  },
+
+  /** If SA/team session is missing hex for URL scoping, refresh /auth/me. */
+  async ensureDeskHex() {
+    const user = get().user
+    if (!user) return
+    const deskRoles = ['super_admin', 'admin', 'manager', 'employee', 'staff']
+    if (!deskRoles.includes(user.role)) return
+    const hex = user.role === 'super_admin'
+      ? (user.hexCode || user.hex_code)
+      : (user.sponsorHexCode || user.sponsor_hex_code || user.hexCode || user.hex_code)
+    if (hex) return
+    try {
+      const me = await get('/auth/me')
+      if (me) set({ user: me })
+    } catch { /* keep current session */ }
   },
 
   async logout() {

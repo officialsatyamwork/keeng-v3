@@ -66,9 +66,15 @@ function deskChildRoutes() {
 /** Keep SA / team users on /{hex}/dashboard…; platform admin on /dashboard…. */
 function DeskGate({ mode }) {
   const user = useAuth(s => s.user)
+  const ensureDeskHex = useAuth(s => s.ensureDeskHex)
   const location = useLocation()
   const { groupHex: urlHex } = useParams()
   const mine = groupHex(user)
+
+  useEffect(() => {
+    // Backfill hex on older sessions so SA desk URLs appear after deploy.
+    ensureDeskHex?.()
+  }, [ensureDeskHex, user?.id])
 
   if (mode === 'plain') {
     if (mine) {

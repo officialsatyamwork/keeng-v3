@@ -354,5 +354,9 @@ async def accept_invite(body: AcceptInviteIn, request: Request, response: Respon
                 tenant.name = salon_name
         user.terms_accepted_at = datetime.now(UTC)
 
+    # Guarantee team hex exists before issuing the session (powers /{SA-…}/dashboard URLs).
+    await ensure_full_user_hex(db, user)
+    await db.flush()
+
     audit(db, actor=user, action="auth.accept_invite", target_type="user", target_id=user.id, ip=client_ip(request))
     return await _session_response(db, request, response, user)
