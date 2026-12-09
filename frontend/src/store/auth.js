@@ -55,7 +55,10 @@ export const useAuth = create((set, get) => ({
     const value = identifier.trim()
     const body = value.includes('@') ? { email: value, password } : { phone: value, password }
     const data = await post('/auth/login', body, { auth: false })
-    if (data.twoFactorRequired) return data
+    // OTP UI is temporarily disabled — if an old API still asks for a code, treat as failed login.
+    if (data.twoFactorRequired) {
+      throw new Error('Login needs an update on the server. Ask your admin to rebuild the API (OTP is disabled).')
+    }
     get().setSession(data)
     return data
   },
