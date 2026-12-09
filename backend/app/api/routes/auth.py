@@ -185,8 +185,8 @@ async def _start_login_challenge(db: DB, user: User) -> LoginOut:
 
 
 @router.post("/login", response_model=LoginOut)
-async def login(body: LoginIn, request: Request, db: DB) -> LoginOut:
-    """Email or phone plus password, then an email code for every member and customer."""
+async def login(body: LoginIn, request: Request, response: Response, db: DB) -> LoginOut:
+    """Email or phone plus password. Email OTP is temporarily disabled."""
     ip = client_ip(request)
     ident = body.email or body.phone or ""
     _limit(login_limiter, f"login:{ip}:{ident}")
@@ -202,7 +202,18 @@ async def login(body: LoginIn, request: Request, db: DB) -> LoginOut:
     if password_needs_rehash(user.password_hash):
         user.password_hash = hash_password(body.password)
     login_limiter.reset(f"login:{ip}:{ident}")
-    return await _start_login_challenge(db, user)
+    # OTP / email login code temporarily disabled — sign in with password only.
+    # return await _start_login_challenge(db, user)
+    user.last_login_at = datetime.now(UTC)
+    audit(db, actor=user, action="auth.login", target_type="user", target_id=user.id, ip=ip)
+    token = await _session_response(db, request, response, user)
+    return LoginOut(
+        two_factor_required=False,
+        access_token=token.access_token,
+        token_type=token.token_type,
+        expires_in=token.expires_in,
+        user=token.user,
+    )
 
 
 @router.post("/login/verify", response_model=TokenOut)

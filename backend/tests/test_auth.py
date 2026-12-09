@@ -198,6 +198,7 @@ async def test_forgot_password_does_not_reveal_accounts(client):
     assert r.status_code == 202
 
 
+@pytest.mark.skip(reason="Email login OTP temporarily disabled")
 async def test_customer_login_needs_email_code(client):
     created = await client.post(
         f"{API}/auth/register/customer",
