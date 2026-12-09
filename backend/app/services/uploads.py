@@ -16,7 +16,15 @@ _MAX_BYTES = 1_500_000  # ~1.5 MB
 
 def uploads_root() -> Path:
     root = Path(__file__).resolve().parents[2] / "uploads"
-    root.mkdir(parents=True, exist_ok=True)
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        (root / "salons").mkdir(parents=True, exist_ok=True)
+    except PermissionError:
+        # Image should pre-create /app/uploads (see Dockerfile). Fall back for read-only boots.
+        alt = Path("/tmp/keeng-uploads")
+        alt.mkdir(parents=True, exist_ok=True)
+        (alt / "salons").mkdir(parents=True, exist_ok=True)
+        return alt
     return root
 
 
