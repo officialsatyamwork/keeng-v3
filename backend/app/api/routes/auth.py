@@ -9,10 +9,12 @@ from app.core.config import get_settings
 from app.core.errors import AppError, Conflict, TooManyRequests, Unauthorized
 from app.core.ratelimit import SlidingWindowLimiter
 from app.core.security import create_access_token, hash_password, password_needs_rehash, verify_password
-from app.models import LoginChallenge, Role, Salon, Tenant, TokenPurpose, User
+from app.models import LoginChallenge, Membership, Role, Salon, Tenant, TokenPurpose, User
 from app.schemas import (
+    AcceptInviteIn,
     ChangePasswordIn,
     ForgotPasswordIn,
+    InvitePreviewOut,
     LoginCodeIn,
     LoginIn,
     LoginOut,
@@ -30,6 +32,7 @@ from app.services import tokens
 from app.services.access import accessible_salon_ids, can_view_revenue, ensure_phone_available, modules_for
 from app.services.customers import attach_login
 from app.services.audit import audit
+from app.services.uploads import save_salon_logo_data_url
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -72,6 +75,7 @@ async def build_me(db: DB, user: User) -> MeOut:
         branch_limit=user.branch_limit,
         hex_code=user.hex_code,
         sponsor_hex_code=sponsor_hex,
+        terms_accepted_at=user.terms_accepted_at,
     )
 
 
@@ -288,10 +292,50 @@ async def reset_password(body: ResetPasswordIn, request: Request, db: DB) -> Mes
     return MessageOut(message="Password updated. You can sign in now.")
 
 
+@router.get("/invite-preview", response_model=InvitePreviewOut)
+async def invite_preview(token: str, db: DB) -> InvitePreviewOut:
+    """Read invite details without consuming the token (used by the accept-invite wizard)."""
+    user = await tokens.peek_one_time_token(db, token, TokenPurpose.invite)
+    salon = None
+    salon_id = await db.scalar(select(Membership.salon_id).where(Membership.user_id == user.id).limit(1))
+    if salon_id:
+        salon = await db.get(Salon, salon_id)
+    needs = user.role == Role.super_admin and user.terms_accepted_at is None
+    return InvitePreviewOut(
+        role=user.role,
+        full_name=user.full_name,
+        email=user.email,
+        needs_onboarding=needs,
+        salon_id=salon.id if salon else None,
+        salon_name=salon.name if salon else None,
+    )
+
+
 @router.post("/accept-invite", response_model=TokenOut)
-async def accept_invite(body: ResetPasswordIn, request: Request, response: Response, db: DB) -> TokenOut:
+async def accept_invite(body: AcceptInviteIn, request: Request, response: Response, db: DB) -> TokenOut:
     user = await tokens.consume_one_time_token(db, body.token, TokenPurpose.invite)
     user.password_hash = hash_password(body.password)
     user.last_login_at = datetime.now(UTC)
+
+    if user.role == Role.super_admin:
+        if not body.accepted_terms:
+            raise AppError("Please accept the Keeng terms to continue", code="terms_required")
+        salon_name = (body.salon_name or "").strip()
+        if not salon_name:
+            raise AppError("Salon name is required", code="salon_name_required")
+        salon_id = await db.scalar(select(Membership.salon_id).where(Membership.user_id == user.id).limit(1))
+        salon = await db.get(Salon, salon_id) if salon_id else None
+        if salon is None:
+            raise AppError("No salon is linked to this invite", code="salon_missing")
+        old_name = salon.name
+        salon.name = salon_name
+        if body.logo_data_url:
+            salon.logo_url = save_salon_logo_data_url(body.logo_data_url, salon_id=salon.id)
+        if user.tenant_id:
+            tenant = await db.get(Tenant, user.tenant_id)
+            if tenant and (tenant.name == old_name or not tenant.name):
+                tenant.name = salon_name
+        user.terms_accepted_at = datetime.now(UTC)
+
     audit(db, actor=user, action="auth.accept_invite", target_type="user", target_id=user.id, ip=client_ip(request))
     return await _session_response(db, request, response, user)

@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, Navigate, useLocation, useParams } from 'react-router-dom'
 import LoginPage from './pages/auth/LoginPage'
 import RegisterPage from './pages/auth/RegisterPage'
 import ForgotPasswordPage from './pages/auth/ForgotPasswordPage'
@@ -21,6 +21,7 @@ import CalendarPage from './pages/dashboard/CalendarPage'
 import { GuestOnly, RequireAuth, RequireModule } from './components/auth/ProtectedRoute'
 import { PreviewBanner } from './components/auth/PreviewBanner'
 import { LIVE_MODULES, useAuth } from './store/auth'
+import { deskPath, groupHex, isHexSegment, stripGroupHex } from './lib/paths'
 
 const modulePages = [
   ['appointments', AppointmentsPage, 'V2'],
@@ -47,6 +48,50 @@ function ModulePage({ module, release, Page }) {
   )
 }
 
+function deskChildRoutes() {
+  return (
+    <>
+      <Route index element={<DashboardHome />} />
+      {modulePages.map(([path, Page, release]) => (
+        <Route
+          key={path}
+          path={path}
+          element={<RequireModule module={path}><ModulePage module={path} release={release} Page={Page} /></RequireModule>}
+        />
+      ))}
+    </>
+  )
+}
+
+/** Keep SA / team users on /{hex}/dashboard…; platform admin on /dashboard…. */
+function DeskGate({ mode }) {
+  const user = useAuth(s => s.user)
+  const location = useLocation()
+  const { groupHex: urlHex } = useParams()
+  const mine = groupHex(user)
+
+  if (mode === 'plain') {
+    if (mine) {
+      const rest = stripGroupHex(location.pathname).replace(/^\/dashboard/, '') || ''
+      return <Navigate to={`${deskPath(user, rest)}${location.search}`} replace />
+    }
+    return <DashboardLayout />
+  }
+
+  // mode === 'hex'
+  if (!isHexSegment(urlHex)) {
+    return <Navigate to={deskPath(user)} replace />
+  }
+  if (!mine) {
+    return <Navigate to={`/dashboard${stripGroupHex(location.pathname).replace(/^\/dashboard/, '') || ''}${location.search}`} replace />
+  }
+  if (String(urlHex).toUpperCase() !== String(mine).toUpperCase()) {
+    const rest = stripGroupHex(location.pathname).replace(/^\/dashboard/, '') || ''
+    return <Navigate to={`${deskPath(user, rest)}${location.search}`} replace />
+  }
+  return <DashboardLayout />
+}
+
 export default function App() {
   const bootstrap = useAuth(s => s.bootstrap)
   useEffect(() => { bootstrap() }, [bootstrap])
@@ -61,15 +106,11 @@ export default function App() {
         <Route path="/reset-password" element={<SetPasswordPage mode="reset" />} />
         <Route path="/accept-invite" element={<SetPasswordPage mode="invite" />} />
         <Route element={<RequireAuth />}>
-          <Route path="/dashboard" element={<DashboardLayout />}>
-            <Route index element={<DashboardHome />} />
-            {modulePages.map(([path, Page, release]) => (
-              <Route
-                key={path}
-                path={path}
-                element={<RequireModule module={path}><ModulePage module={path} release={release} Page={Page} /></RequireModule>}
-              />
-            ))}
+          <Route path="/dashboard" element={<DeskGate mode="plain" />}>
+            {deskChildRoutes()}
+          </Route>
+          <Route path="/:groupHex/dashboard" element={<DeskGate mode="hex" />}>
+            {deskChildRoutes()}
           </Route>
         </Route>
         <Route path="*" element={<Navigate to="/login" replace />} />

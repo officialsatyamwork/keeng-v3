@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react'
 import { get } from '../../lib/api'
+import useDeskPath from '../../hooks/useDeskPath'
 import { useAuth } from '../../store/auth'
 import MoveDialog from './MoveDialog.jsx'
 import { SalonPicker, inr, useDeskSalon } from './useDeskSalon.jsx'
@@ -423,6 +424,7 @@ function DesktopBoard({ staffCols, dayRows, canMove, setMoving, gridHeight, atTo
 
 export default function CalendarPage() {
   const role = useAuth(s => s.user?.role)
+  const deskTo = useDeskPath()
   const isCustomer = role === 'customer'
   const isOwner = role === 'platform_admin'
   const canMove = role && role !== 'customer' && role !== 'staff'
@@ -535,7 +537,7 @@ export default function CalendarPage() {
       <div className="space-y-4">
         <h1 className="text-[22px] font-semibold text-fg tracking-tight">Calendar</h1>
         <p className="text-[13px] text-fg-muted">Your bookings are on Appointments and the home dashboard.</p>
-        <Link to="/dashboard/appointments" className="btn-primary inline-flex px-3.5 py-2 rounded-xl text-sm">View bookings</Link>
+        <Link to={deskTo('/appointments')} className="btn-primary inline-flex px-3.5 py-2 rounded-xl text-sm">View bookings</Link>
       </div>
     )
   }
@@ -563,7 +565,7 @@ export default function CalendarPage() {
           </div>
           {canBook && (
             <Link
-              to="/dashboard/appointments"
+              to={deskTo('/appointments')}
               className="btn-primary px-3 sm:px-3.5 h-9 rounded-lg text-[13px] font-semibold inline-flex items-center gap-1.5"
             >
               <Plus size={16} />

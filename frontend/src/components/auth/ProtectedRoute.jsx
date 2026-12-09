@@ -1,5 +1,6 @@
 import { Navigate, Outlet, useLocation } from 'react-router-dom'
 import { Lock } from 'lucide-react'
+import { deskPath } from '../../lib/paths'
 import { useAuth } from '../../store/auth'
 
 export function FullPageSpinner() {
@@ -14,14 +15,15 @@ export function RequireAuth() {
   const status = useAuth(s => s.status)
   const location = useLocation()
   if (status === 'loading') return <FullPageSpinner />
-  if (status !== 'authed') return <Navigate to="/login" replace state={{ from: location.pathname }} />
+  if (status !== 'authed') return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />
   return <Outlet />
 }
 
 export function GuestOnly({ children }) {
   const status = useAuth(s => s.status)
+  const user = useAuth(s => s.user)
   if (status === 'loading') return <FullPageSpinner />
-  if (status === 'authed') return <Navigate to="/dashboard" replace />
+  if (status === 'authed') return <Navigate to={deskPath(user)} replace />
   return children
 }
 

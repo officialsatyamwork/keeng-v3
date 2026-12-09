@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Eye, EyeOff } from 'lucide-react'
-import logoWhite from '../../assets/logo-whites.png'
+import logoBlack from '../../assets/logo-blacks.png'
+import { deskPath, isDeskPath, stripGroupHex } from '../../lib/paths'
 import { useAuth } from '../../store/auth'
 
 const field = {
@@ -38,6 +39,7 @@ export default function LoginPage() {
   const location = useLocation()
   const login = useAuth(s => s.login)
   const verifyLogin = useAuth(s => s.verifyLogin)
+  const user = useAuth(s => s.user)
 
   const set = (k, v) => {
     setForm(f => ({ ...f, [k]: v }))
@@ -72,7 +74,15 @@ export default function LoginPage() {
           return
         }
       }
-      navigate(location.state?.from || '/dashboard', { replace: true })
+      const from = location.state?.from || ''
+      const sessionUser = useAuth.getState().user || user
+      const [fromPath, fromQuery] = from.split('?')
+      let dest = deskPath(sessionUser)
+      if (fromPath && isDeskPath(fromPath)) {
+        const rest = stripGroupHex(fromPath).replace(/^\/dashboard/, '') || ''
+        dest = `${deskPath(sessionUser, rest)}${fromQuery ? `?${fromQuery}` : ''}`
+      }
+      navigate(dest, { replace: true })
     } catch (err) {
       setAuthError(err.message)
       setLoading(false)
@@ -82,11 +92,11 @@ export default function LoginPage() {
   return (
     <div
       className="min-h-screen flex items-center justify-center px-5 py-12 relative"
-      style={{ background: '#000000' }}
+      style={{ background: '#F5F5F4' }}
     >
       <div className="absolute top-5 left-5 sm:top-6 sm:left-6 z-20">
         <img
-          src={logoWhite}
+          src={logoBlack}
           alt="Keeng"
           className="logo-img h-16"
         />
@@ -102,7 +112,8 @@ export default function LoginPage() {
           className="rounded-[20px] overflow-hidden"
           style={{
             background: '#FFFFFF',
-            boxShadow: '0 16px 48px rgba(0,0,0,0.45)',
+            border: '1px solid rgba(10,10,10,0.08)',
+            boxShadow: '0 12px 40px rgba(0,0,0,0.08)',
           }}
         >
           <form onSubmit={handleSubmit} noValidate className="px-7 pt-8 pb-7">

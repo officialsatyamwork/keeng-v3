@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Bell, CalendarCheck, CalendarX, CheckCheck, X, BellOff, Settings, RefreshCw } from 'lucide-react'
+import useDeskPath from '../../hooks/useDeskPath'
 import useDismiss from '../../hooks/useDismiss'
 import { get } from '../../lib/api'
 import { useAuth } from '../../store/auth'
@@ -22,6 +23,7 @@ function remember(key, ids) {
 
 export default function NotificationMenu({ open, onToggle, onClose }) {
   const ref = useRef(null)
+  const desk = useDeskPath()
   const userId = useAuth(s => s.user?.id)
   const [items, setItems] = useState([])
   const [read, setRead] = useState(() => new Set())
@@ -190,7 +192,7 @@ export default function NotificationMenu({ open, onToggle, onClose }) {
             </div>
 
             {/* Footer */}
-            <Link to="/dashboard/settings" onClick={onClose}
+            <Link to={desk('/settings')} onClick={onClose}
               className="flex items-center justify-center gap-2 py-3 text-[12.5px] font-medium text-fg-2 hover:text-fg hover:bg-fg/[0.04] border-t border-line transition-colors">
               <Settings size={13} /> Notification preferences
             </Link>

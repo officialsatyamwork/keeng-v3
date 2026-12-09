@@ -3,18 +3,21 @@ import { Link, useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { ChevronDown, UserRound, GitBranch, Moon, LogOut } from 'lucide-react'
 import { useTheme } from '../../context/ThemeContext'
+import useDeskPath from '../../hooks/useDeskPath'
 import useDismiss from '../../hooks/useDismiss'
 import { useAuth, ROLES, initials } from '../../store/auth'
 
-function Avatar({ name, size = 32, radius = 10, text = 13 }) {
+function Avatar({ name, logoUrl, size = 32, radius = 10, text = 13 }) {
   return (
     <span className="relative flex-shrink-0">
-      <span className="flex items-center justify-center font-bold"
+      <span className="flex items-center justify-center font-bold overflow-hidden"
         style={{
           width: size, height: size, borderRadius: radius, fontSize: text,
           background: 'var(--brand)', color: 'var(--invert-text)',
         }}>
-        {initials(name)}
+        {logoUrl
+          ? <img src={logoUrl} alt="" className="w-full h-full object-cover" />
+          : initials(name)}
       </span>
       <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-green-500"
         style={{ boxShadow: '0 0 0 2px var(--panel)' }} />
@@ -27,25 +30,30 @@ export default function ProfileMenu({ open, onToggle, onClose }) {
   const navigate = useNavigate()
   const { theme, toggle } = useTheme()
   const user = useAuth(s => s.user)
+  const salonId = useAuth(s => s.salonId)
   const can = useAuth(s => s.can)
   const signOut = useAuth(s => s.logout)
+  const desk = useDeskPath()
   useDismiss(ref, open, onClose)
 
   const role = ROLES[user?.role] || { label: 'Account', color: 'var(--gold-text)' }
   const name = user?.fullName || 'Account'
   const scope = user?.role === 'platform_admin' ? 'Website owner' : (user?.tenant?.name || 'Keeng')
+  const salons = user?.salons || []
+  const activeSalon = (salonId && salons.find(s => s.id === salonId)) || salons[0]
+  const logoUrl = activeSalon?.logoUrl || null
   const logout = () => { onClose(); signOut(); navigate('/login') }
 
   const links = [
-    { icon: UserRound, label: 'My account', to: '/dashboard/settings', show: true },
-    { icon: GitBranch, label: user?.role === 'platform_admin' ? 'Salons' : 'Branches', to: '/dashboard/branches', show: can('branches') },
+    { icon: UserRound, label: 'My account', to: desk('/settings'), show: true },
+    { icon: GitBranch, label: user?.role === 'platform_admin' ? 'Salons' : 'Branches', to: desk('/branches'), show: can('branches') },
   ]
 
   return (
     <div ref={ref} className="sm:relative">
       <button onClick={onToggle} aria-label="Account menu" aria-expanded={open}
         className={`flex items-center gap-2 rounded-xl p-0.5 xl:pr-2 transition-all ${open ? 'bg-fg/10' : 'hover:bg-fg/5'}`}>
-        <Avatar name={name} />
+        <Avatar name={name} logoUrl={logoUrl} />
         <span className="hidden xl:block text-left">
           <span className="block text-[13.5px] font-semibold text-fg leading-tight">{name}</span>
           <span className="block text-[12px] text-fg-muted leading-tight">{role.label}</span>
@@ -65,7 +73,7 @@ export default function ProfileMenu({ open, onToggle, onClose }) {
           >
             <div className="p-4" style={{ background: 'linear-gradient(135deg, var(--brand-soft), var(--gold-soft))' }}>
               <div className="flex items-center gap-3">
-                <Avatar name={name} size={46} radius={14} text={16} />
+                <Avatar name={name} logoUrl={logoUrl} size={46} radius={14} text={16} />
                 <div className="min-w-0">
                   <p className="text-[14px] font-semibold text-fg truncate">{name}</p>
                   <p className="text-[12px] text-fg-2 truncate">{user?.email}</p>

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ChevronLeft, Plus, X } from 'lucide-react'
 import { get, patch } from '../../lib/api'
+import useDeskPath from '../../hooks/useDeskPath'
 import DataTable from '../../components/ui/DataTable'
 import { useAuth } from '../../store/auth'
 import { inr, useDeskSalon } from './useDeskSalon.jsx'
@@ -46,6 +47,7 @@ function statusText(status) {
 export default function MobileToday() {
   const user = useAuth(s => s.user)
   const desk = useDeskSalon()
+  const deskTo = useDeskPath()
   const salonName = desk.salons.find(s => s.id === desk.salonId)?.name || desk.salons[0]?.name || 'Salon'
   const [rows, setRows] = useState([])
   const [error, setError] = useState('')
@@ -144,7 +146,7 @@ export default function MobileToday() {
           </div>
         )}
         <Link
-          to="/dashboard/marketing"
+          to={deskTo('/marketing')}
           className="block w-full text-center rounded-xl py-3.5 text-[14px] font-semibold"
           style={{ background: '#fff', color: '#0a0a0a' }}
         >
@@ -163,6 +165,7 @@ export default function MobileToday() {
 
   return (
     <div className="px-5 pt-4 pb-28">
+      <h1 className="text-[22px] font-semibold text-fg leading-tight mb-1">Welcome, {firstName}</h1>
       <p className="text-[13px] text-fg-muted mb-5">{dateLine}</p>
 
       {error && <p className="text-[13px] mb-3" style={{ color: 'var(--danger)' }}>{error}</p>}
@@ -208,7 +211,7 @@ export default function MobileToday() {
       />
 
       <Link
-        to="/dashboard/appointments"
+        to={deskTo('/appointments')}
         aria-label="New booking"
         className="fixed z-30 w-14 h-14 rounded-2xl flex items-center justify-center shadow-lg"
         style={{
@@ -279,7 +282,7 @@ export default function MobileToday() {
                   </button>
                 )}
                 <Link
-                  to="/dashboard/billing"
+                  to={deskTo('/billing')}
                   className="block w-full text-center rounded-xl py-3.5 text-[14px] font-semibold"
                   style={{ background: 'var(--card-bg)', border: '1px solid var(--border)', color: 'var(--text-primary)' }}
                 >

@@ -9,6 +9,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from app.api.routes import auth, bookings, commerce, dashboard, salons, settings, users, whatsapp
@@ -16,6 +17,7 @@ from app.core.config import get_settings
 from app.core.errors import register_error_handlers
 from app.core.logging import request_id_ctx, setup_logging
 from app.db.session import dispose_engine, get_engine, get_sessionmaker
+from app.services.uploads import uploads_root
 
 log = logging.getLogger("app.access")
 job_log = logging.getLogger("app.whatsapp")
@@ -109,7 +111,7 @@ def create_app() -> FastAPI:
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-        if request.url.path.startswith(s.api_prefix):
+        if request.url.path.startswith(s.api_prefix) and '/uploads/' not in request.url.path:
             response.headers["Cache-Control"] = "no-store"
         if s.is_production:
             response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
@@ -119,6 +121,10 @@ def create_app() -> FastAPI:
 
     for r in (auth.router, users.router, salons.router, salons.public_router, settings.router, dashboard.router, bookings.router, commerce.router, whatsapp.router):
         app.include_router(r, prefix=s.api_prefix)
+
+    uploads_dir = uploads_root()
+    (uploads_dir / "salons").mkdir(parents=True, exist_ok=True)
+    app.mount(f"{s.api_prefix}/uploads", StaticFiles(directory=str(uploads_dir)), name="uploads")
 
     @app.get("/health", tags=["ops"], include_in_schema=False)
     async def health() -> dict:

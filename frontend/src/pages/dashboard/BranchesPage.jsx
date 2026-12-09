@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { Plus, X, Loader2, Power, LayoutDashboard } from 'lucide-react'
 import { del, get, patch, post } from '../../lib/api'
+import { deskPath } from '../../lib/paths'
 import CitySelect from '../../components/ui/CitySelect'
 import DataTable from '../../components/ui/DataTable'
 import { useAuth } from '../../store/auth'
@@ -158,7 +159,7 @@ export default function BranchesPage() {
               <div className="flex flex-wrap gap-2" onClick={e => e.stopPropagation()}>
                 <button
                   type="button"
-                  onClick={() => { setSalon(b.id); navigate('/dashboard') }}
+                  onClick={() => { setSalon(b.id); navigate(deskPath(user)) }}
                   className="btn-ghost text-[12px] px-2 py-1 rounded-lg inline-flex items-center gap-1"
                 >
                   <LayoutDashboard size={12} /> Dashboard

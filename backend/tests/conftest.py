@@ -103,7 +103,13 @@ async def invite_and_accept(client: AsyncClient, owner_token: str, *, email: str
     )
     assert r.status_code == 201, r.text
     token = last_token_from_email()
-    r2 = await client.post(f"{API}/auth/accept-invite", json={"token": token, "password": PASSWORD})
+    body = {"token": token, "password": PASSWORD}
+    if role == "super_admin":
+        body.update({
+            "salonName": "Glow Test Salon",
+            "acceptedTerms": True,
+        })
+    r2 = await client.post(f"{API}/auth/accept-invite", json=body)
     assert r2.status_code == 200, r2.text
     client.cookies.clear()
     return {"user": r.json(), "token": r2.json()["accessToken"]}

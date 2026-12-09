@@ -1,6 +1,6 @@
 """Random hexadecimal IDs for invited team roles only.
 
-Format:  PREFIX-XXXXXXXX  (8 random hex digits)
+Format:  PREFIX-XXXXXXXXXXXXXXXX  (16 random hex digits)
   SA-…  super admin
   A-…   admin
   M-…   manager
@@ -25,6 +25,7 @@ _PREFIX = {
     "staff": "ST",
 }
 
+_HEX_BYTES = 8  # → 16 hex digits
 _TEAM_ROLES = {
     Role.super_admin.value,
     Role.admin.value,
@@ -42,9 +43,9 @@ def role_kind(role: Role | str | None) -> str | None:
 
 
 def new_hex_code(kind: str) -> str:
-    """Random ID such as SA-A3F91C2B."""
+    """Random ID such as SA-A3F91C2B7E4D0192."""
     prefix = _PREFIX[kind]
-    return f"{prefix}-{secrets.token_hex(4).upper()}"
+    return f"{prefix}-{secrets.token_hex(_HEX_BYTES).upper()}"
 
 
 def normalize_hex_query(raw: str) -> str:
@@ -56,6 +57,12 @@ def normalize_hex_query(raw: str) -> str:
             if re.fullmatch(r"[0-9A-F]+", rest):
                 return rest
     return text
+
+
+def hex_body_len(code: str | None) -> int:
+    if not code or "-" not in code:
+        return 0
+    return len(code.split("-", 1)[1])
 
 
 async def allocate_user_hex(db, role: Role | str) -> str | None:
@@ -70,4 +77,4 @@ async def allocate_user_hex(db, role: Role | str) -> str | None:
         taken = await db.scalar(select(func.count()).select_from(User).where(User.hex_code == code))
         if not taken:
             return code
-    return f"{_PREFIX[kind]}-{secrets.token_hex(8).upper()}"
+    return f"{_PREFIX[kind]}-{secrets.token_hex(_HEX_BYTES + 2).upper()}"

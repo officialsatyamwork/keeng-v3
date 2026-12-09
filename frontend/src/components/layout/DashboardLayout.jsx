@@ -3,6 +3,7 @@ import { Outlet, useLocation } from 'react-router-dom'
 import Sidebar from './Sidebar'
 import TopBar from './TopBar'
 import MobileBottomNav from './MobileBottomNav'
+import { stripGroupHex } from '../../lib/paths'
 import { useAuth } from '../../store/auth'
 
 const titles = {
@@ -29,7 +30,8 @@ export default function DashboardLayout() {
   const location = useLocation()
   const role = useAuth(s => s.user?.role)
   const mobileDesk = MOBILE_DESK_ROLES.has(role)
-  const todayMobile = mobileDesk && location.pathname === '/dashboard'
+  const deskPathname = stripGroupHex(location.pathname)
+  const todayMobile = mobileDesk && deskPathname === '/dashboard'
 
   useEffect(() => {
     const desktop = window.matchMedia('(min-width: 1024px)')
@@ -44,7 +46,7 @@ export default function DashboardLayout() {
         <Sidebar collapsed={collapsed} setCollapsed={setCollapsed}
           mobileOpen={mobileOpen} onClose={() => setMobileOpen(false)} />
         <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
-          <TopBar title={titles[location.pathname] || 'Dashboard'} onMenu={() => setMobileOpen(true)} />
+          <TopBar title={titles[deskPathname] || 'Dashboard'} onMenu={() => setMobileOpen(true)} />
           <main
             className={`flex-1 overflow-y-auto overflow-x-hidden ${
               todayMobile

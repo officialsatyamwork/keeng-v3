@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Plus, Printer, Search, X } from 'lucide-react'
 import { get, post } from '../../lib/api'
+import useDeskPath from '../../hooks/useDeskPath'
 import DataTable from '../../components/ui/DataTable'
 import SearchSelect from '../../components/ui/SearchSelect'
 import ServicePicker from '../../components/ui/ServicePicker'
@@ -229,6 +230,7 @@ function printBillReceipt(bill, salon = {}) {
 
 export default function BillingPage() {
   const desk = useDeskSalon()
+  const deskTo = useDeskPath()
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const billId = params.get('billId') || ''
@@ -467,7 +469,7 @@ export default function BillingPage() {
     setForm(empty)
     setError('')
     setNotice('')
-    navigate('/dashboard/billing', { replace: true })
+    navigate(deskTo('/billing'), { replace: true })
   }
 
   const closeEditor = () => {
@@ -476,7 +478,7 @@ export default function BillingPage() {
     setOmittedServices([])
     setCart([])
     setForm(empty)
-    navigate('/dashboard/billing', { replace: true })
+    navigate(deskTo('/billing'), { replace: true })
   }
 
   const currentSalon = desk.salons.find(s => String(s.id) === String(desk.salonId)) || desk.salons[0] || {}
@@ -504,7 +506,7 @@ export default function BillingPage() {
     setCart([])
     setForm(empty)
     setQuery('')
-    navigate('/dashboard/billing', { replace: true })
+    navigate(deskTo('/billing'), { replace: true })
     load()
     if (shouldPrint) printBill(bill)
   }
@@ -523,10 +525,10 @@ export default function BillingPage() {
         payMethod: row.payMethod || 'upi',
         payNow: row.status !== 'paid',
       })
-      navigate('/dashboard/billing', { replace: true })
+      navigate(deskTo('/billing'), { replace: true })
       return
     }
-    navigate(`/dashboard/billing?billId=${row.id}`)
+    navigate(`${deskTo('/billing')}?billId=${row.id}`)
   }
 
   const checkout = async () => {
@@ -753,7 +755,7 @@ export default function BillingPage() {
       })
       setViewing(null)
       setTab('bills')
-      navigate('/dashboard/billing', { replace: true })
+      navigate(deskTo('/billing'), { replace: true })
       load()
       printBill(printed)
     } catch (err) {

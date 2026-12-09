@@ -67,10 +67,15 @@ function HexCell({ value }) {
           setTimeout(() => setCopied(false), 1200)
         } catch { /* ignore */ }
       }}
-      className="inline-flex items-center gap-1.5 font-mono text-[12px] text-fg-2 hover:text-fg"
+      className="inline-flex items-center gap-1.5 font-mono text-[12px] font-semibold px-2 py-1 rounded-md"
+      style={{
+        background: 'var(--success-soft)',
+        color: 'var(--success)',
+        border: '1px solid color-mix(in srgb, var(--success) 35%, transparent)',
+      }}
     >
       {copied ? <Check size={13} /> : <Copy size={13} />}
-      <span className="max-w-[160px] truncate">{value}</span>
+      <span>{value}</span>
     </button>
   )
 }
@@ -349,6 +354,11 @@ export default function TeamAccess() {
               {u.id === me.id && <span className="text-fg-muted font-normal text-sm"> (you)</span>}
             </p>
             <p className="text-fg-muted text-xs">{u.email}{u.phone ? ` · ${u.phone}` : ''}</p>
+            {u.role === 'super_admin' && (u.hexCode || u.hex_code) ? (
+              <div className="mt-1.5" onClick={e => e.stopPropagation()}>
+                <HexCell value={u.hexCode || u.hex_code} />
+              </div>
+            ) : null}
             {u.role !== 'super_admin' && (u.sponsorHexCode || u.salonIds?.length) ? (
               <p className="text-[11px] text-fg-2 mt-0.5 truncate max-w-[240px]">
                 {u.sponsorName || u.sponsorHexCode
@@ -364,20 +374,21 @@ export default function TeamAccess() {
     },
     {
       key: 'groupId',
-      label: 'Belongs to',
+      label: 'Hex ID',
       render: u => {
         if (u.role === 'super_admin') {
+          const hex = u.hexCode || u.hex_code
           return (
-            <div className="text-right md:text-left">
-              <p className="font-mono text-[12px] text-fg font-semibold">{u.hexCode || '—'}</p>
+            <div className="text-right md:text-left" onClick={e => e.stopPropagation()}>
+              <HexCell value={hex} />
               <p className="text-[11px] text-fg-muted mt-0.5">Super Admin group</p>
             </div>
           )
         }
-        if (u.sponsorHexCode || u.sponsorName) {
+        if (u.sponsorHexCode || u.sponsor_hex_code || u.sponsorName) {
           return (
-            <div className="text-right md:text-left">
-              <p className="font-mono text-[12px] text-fg font-semibold">{u.sponsorHexCode || '—'}</p>
+            <div className="text-right md:text-left" onClick={e => e.stopPropagation()}>
+              <HexCell value={u.sponsorHexCode || u.sponsor_hex_code} />
               {u.sponsorName && <p className="text-[11px] text-fg-muted mt-0.5 truncate max-w-[180px] ml-auto md:ml-0">{u.sponsorName}</p>}
             </div>
           )

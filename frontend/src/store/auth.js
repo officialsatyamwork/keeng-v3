@@ -72,8 +72,11 @@ export const useAuth = create((set, get) => ({
     get().setSession(await post('/auth/register/customer', form, { auth: false }))
   },
 
-  async acceptInvite(token, password) {
-    get().setSession(await post('/auth/accept-invite', { token, password }, { auth: false }))
+  async acceptInvite(payload, password) {
+    const body = typeof payload === 'string'
+      ? { token: payload, password }
+      : payload
+    get().setSession(await post('/auth/accept-invite', body, { auth: false }))
   },
 
   async logout() {

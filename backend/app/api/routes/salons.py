@@ -53,6 +53,7 @@ def _out(
         address=salon.address,
         phone=salon.phone,
         status=salon.status,
+        logo_url=salon.logo_url,
         staff=staff,
         appointments=appointments,
         revenue=revenue if show_revenue else None,

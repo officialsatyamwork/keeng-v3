@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Crown, Building2, Store, ClipboardList, Scissors, UserRound, Loader2, ArrowRight } from 'lucide-react'
+import { deskPath } from '../../lib/paths'
 import { DEMO_PASSWORD, useAuth } from '../../store/auth'
 
 export const DEMO_WORKSPACES = [
@@ -32,7 +33,7 @@ export default function RoleWorkspaces() {
         setBusy('')
         return
       }
-      navigate('/dashboard', { replace: true })
+      navigate(deskPath(useAuth.getState().user), { replace: true })
     } catch (err) {
       setError(err.message || 'Could not open this workspace')
       setBusy('')
@@ -45,7 +46,7 @@ export default function RoleWorkspaces() {
     setError('')
     try {
       await verifyLogin(challenge.id, code.trim())
-      navigate('/dashboard', { replace: true })
+      navigate(deskPath(useAuth.getState().user), { replace: true })
     } catch (err) {
       setError(err.message || 'Invalid verification code. Please try again.')
       setBusy('')

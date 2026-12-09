@@ -1,15 +1,15 @@
 import { motion } from 'framer-motion'
 import { Link } from 'react-router-dom'
-import logoWhite from '../../assets/logo-whites.png'
+import logoBlack from '../../assets/logo-blacks.png'
 
 export default function RegisterPage() {
   return (
     <div
       className="min-h-screen flex items-center justify-center px-5 py-12 relative"
-      style={{ background: '#000000' }}
+      style={{ background: '#F5F5F4' }}
     >
       <div className="absolute top-5 left-5 sm:top-6 sm:left-6 z-20">
-        <img src={logoWhite} alt="Keeng" className="logo-img h-16" />
+        <img src={logoBlack} alt="Keeng" className="logo-img h-16" />
       </div>
 
       <motion.div
@@ -22,7 +22,8 @@ export default function RegisterPage() {
           className="rounded-[20px] overflow-hidden"
           style={{
             background: '#FFFFFF',
-            boxShadow: '0 16px 48px rgba(0,0,0,0.45)',
+            border: '1px solid rgba(10,10,10,0.08)',
+            boxShadow: '0 12px 40px rgba(0,0,0,0.08)',
           }}
         >
           <div className="px-7 pt-8 pb-7">

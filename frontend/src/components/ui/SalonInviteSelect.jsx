@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Loader2, Plus } from 'lucide-react'
+import { Check, Loader2, Plus } from 'lucide-react'
 import useDismiss from '../../hooks/useDismiss'
 
 /** Invite salon field: blank input first; pick existing or add new. */
@@ -118,14 +118,20 @@ export default function SalonInviteSelect({
         />
         <button
           type="button"
-          disabled={disabled || creating || !text.trim()}
+          disabled={disabled || creating || !canCreate}
           onClick={addSalon}
-          className="btn-primary px-2.5 rounded-xl disabled:opacity-50 flex-shrink-0"
-          style={{ minHeight: 38 }}
+          className="px-2.5 rounded-xl disabled:opacity-40 flex-shrink-0 inline-flex items-center justify-center"
+          style={{
+            minHeight: 38,
+            minWidth: 38,
+            background: canCreate ? 'var(--success-soft)' : 'var(--bg-2)',
+            color: canCreate ? 'var(--success)' : 'var(--text-muted)',
+            border: `1px solid ${canCreate ? 'var(--success)' : 'var(--border)'}`,
+          }}
           aria-label="Add salon"
-          title="Add salon"
+          title={canCreate ? `Add “${text.trim()}”` : 'Type a new salon name'}
         >
-          {creating ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
+          {creating ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} strokeWidth={2.5} />}
         </button>
       </div>
       {open && !disabled && menuStyle && createPortal(

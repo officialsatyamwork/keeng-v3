@@ -6,6 +6,7 @@ import { WelcomeHeader, StatCard, Panel, ChartTooltip, StatusPill, Avatar, Meter
 import { AXIS_TICK, TONES, inr, lakh } from '../../../components/dashboard/chart'
 import { Toggle } from '../../../components/ui/Modal'
 import DataTable from '../../../components/ui/DataTable'
+import { deskPath } from '../../../lib/paths'
 import { usePlatform } from '../../../store/platform'
 import { branchToday, branchWeek } from '../../../data/metrics'
 
@@ -89,7 +90,7 @@ export default function BranchDashboard({ user, business, branch, switchable = [
     <div className="space-y-5 page-enter">
       {isOwner && (
         <nav className="flex items-center gap-1.5 text-[13px] text-fg-muted" aria-label="Breadcrumb">
-          <Link to="/dashboard" className="hover:text-fg">All branches</Link>
+          <Link to={deskPath(user)} className="hover:text-fg">All branches</Link>
           <ChevronRight size={13} />
           <span className="text-fg font-medium">{branch.name}</span>
         </nav>
@@ -98,7 +99,7 @@ export default function BranchDashboard({ user, business, branch, switchable = [
       <WelcomeHeader user={user}
         subtitle={`${business.name} · ${branch.name} branch · ${branch.address}, ${branch.city}`}
         actions={
-          <Link to="/dashboard/appointments" className="btn-primary px-3.5 py-2 rounded-xl text-[13px] flex items-center gap-1.5">
+          <Link to={deskPath(user, "/appointments")} className="btn-primary px-3.5 py-2 rounded-xl text-[13px] flex items-center gap-1.5">
             <Plus size={15} /> Book appointment
           </Link>
         } />
@@ -106,7 +107,7 @@ export default function BranchDashboard({ user, business, branch, switchable = [
       {switchable.length > 1 && (
         <div className="flex flex-wrap gap-2">
           {switchable.map(b => (
-            <Link key={b.id} to={`/dashboard/branches/${b.id}`}
+            <Link key={b.id} to={deskPath(user, `/branches/${b.id}`)}
               className={`px-3 py-1.5 rounded-lg text-[13px] font-medium transition-all ${b.id === branch.id ? 'bg-violet-600 text-white' : 'glass text-fg-2 hover:text-fg'}`}>
               {b.name}
             </Link>
@@ -141,7 +142,7 @@ export default function BranchDashboard({ user, business, branch, switchable = [
         </Panel>
 
         <Panel title="Branch details" subtitle="Settings for this location" delay={0.25}
-          action={<Link to="/dashboard/settings" aria-label="Branch settings" className="text-fg-muted hover:text-fg"><Settings size={16} /></Link>}>
+          action={<Link to={deskPath(user, "/settings")} aria-label="Branch settings" className="text-fg-muted hover:text-fg"><Settings size={16} /></Link>}>
           <ul className="space-y-3 text-[13px]">
             {[
               [UserRound, 'Manager', branch.manager.name],
@@ -162,7 +163,7 @@ export default function BranchDashboard({ user, business, branch, switchable = [
 
       <div className="grid lg:grid-cols-3 gap-4">
         <Panel className="lg:col-span-2" title="Today's appointments" subtitle={`${today.appointments} booked at ${branch.name}`} bodyClassName="" delay={0.3}
-          action={<Link to="/dashboard/calendar" className="text-[12.5px] font-medium" style={{ color: 'var(--brand)' }}>Open calendar →</Link>}>
+          action={<Link to={deskPath(user, "/calendar")} className="text-[12.5px] font-medium" style={{ color: 'var(--brand)' }}>Open calendar →</Link>}>
           <DataTable
             rows={APPOINTMENTS}
             keyField="customer"
@@ -186,7 +187,7 @@ export default function BranchDashboard({ user, business, branch, switchable = [
         </Panel>
 
         <Panel title="Staff on duty" subtitle="Live status" delay={0.35}
-          action={<Link to="/dashboard/staff" className="text-[12.5px] font-medium" style={{ color: 'var(--brand)' }}>Team →</Link>}>
+          action={<Link to={deskPath(user, "/staff")} className="text-[12.5px] font-medium" style={{ color: 'var(--brand)' }}>Team →</Link>}>
           <DataTable
             rows={STAFF}
             keyField="name"
@@ -211,7 +212,7 @@ export default function BranchDashboard({ user, business, branch, switchable = [
 
       <div className={`grid gap-4 ${isOwner ? 'lg:grid-cols-3' : 'md:grid-cols-2'}`}>
         <Panel title="Services & pricing" subtitle="Most booked this month" delay={0.4}
-          action={<Link to="/dashboard/services" className="text-[12.5px] font-medium" style={{ color: 'var(--brand)' }}>Edit →</Link>}>
+          action={<Link to={deskPath(user, "/services")} className="text-[12.5px] font-medium" style={{ color: 'var(--brand)' }}>Edit →</Link>}>
           <DataTable
             rows={SERVICES}
             keyField="name"

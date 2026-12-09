@@ -3,6 +3,7 @@ import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend } f
 import { IndianRupee, CalendarCheck, GitBranch, UserCheck, Plus, Crown, ArrowRight, Star, Store } from 'lucide-react'
 import { WelcomeHeader, StatCard, Panel, ChartTooltip, StatusPill, Avatar, Meter } from '../../../components/dashboard/widgets'
 import { AXIS_TICK, TONES, inr, lakh } from '../../../components/dashboard/chart'
+import { deskPath } from '../../../lib/paths'
 import { usePlatform } from '../../../store/platform'
 import { WEEK, branchWeek, businessTotals } from '../../../data/metrics'
 import DataTable from '../../../components/ui/DataTable'
@@ -22,7 +23,7 @@ export default function OwnerDashboard({ user, business }) {
   const atLimit = branches.length >= (plan?.maxBranches || 0)
 
   const addBranch = (
-    <Link to="/dashboard/branches?new=1" className="btn-primary px-3.5 py-2 rounded-xl text-[13px] flex items-center gap-1.5">
+    <Link to={deskPath(user, "/branches?new=1")} className="btn-primary px-3.5 py-2 rounded-xl text-[13px] flex items-center gap-1.5">
       <Plus size={15} /> Add branch
     </Link>
   )
@@ -48,7 +49,7 @@ export default function OwnerDashboard({ user, business }) {
       <WelcomeHeader user={user}
         subtitle={`${business.name} across ${branches.length} branch${branches.length > 1 ? 'es' : ''}: ${branches.map(b => b.name).join(', ')}`}
         actions={<>
-          <Link to="/dashboard/staff" className="btn-ghost px-3.5 py-2 rounded-xl text-[13px] font-medium flex items-center gap-1.5">
+          <Link to={deskPath(user, "/staff")} className="btn-ghost px-3.5 py-2 rounded-xl text-[13px] font-medium flex items-center gap-1.5">
             <UserCheck size={15} /> Manage staff
           </Link>
           {addBranch}
@@ -97,7 +98,7 @@ export default function OwnerDashboard({ user, business }) {
               </div>
             ))}
             {atLimit && <p className="text-[12px] text-fg-2">You've used every branch on your plan. Upgrade to open more.</p>}
-            <Link to="/dashboard/settings" className="btn-primary w-full py-2.5 rounded-xl text-[13px] flex items-center justify-center gap-1.5">
+            <Link to={deskPath(user, "/settings")} className="btn-primary w-full py-2.5 rounded-xl text-[13px] flex items-center justify-center gap-1.5">
               Upgrade plan <ArrowRight size={14} />
             </Link>
           </div>
@@ -106,7 +107,7 @@ export default function OwnerDashboard({ user, business }) {
 
       <div className="grid lg:grid-cols-3 gap-4">
         <Panel className="lg:col-span-2" title="Branch performance" subtitle="This month · open a branch for its own dashboard" bodyClassName="" delay={0.3}
-          action={<Link to="/dashboard/branches" className="text-[12.5px] font-medium" style={{ color: 'var(--brand)' }}>Manage →</Link>}>
+          action={<Link to={deskPath(user, "/branches")} className="text-[12.5px] font-medium" style={{ color: 'var(--brand)' }}>Manage →</Link>}>
           <DataTable
             rows={branches.map((b, i) => ({ ...b, _i: i }))}
             keyField="id"
@@ -116,7 +117,7 @@ export default function OwnerDashboard({ user, business }) {
                 key: 'branch',
                 label: 'Branch',
                 render: b => (
-                  <Link to={`/dashboard/branches/${b.id}`} className="flex items-center gap-2.5 font-medium hover:underline">
+                  <Link to={deskPath(user, `/branches/${b.id}`)} className="flex items-center gap-2.5 font-medium hover:underline">
                     <span className="w-2.5 h-2.5 rounded-full" style={{ background: colorOf(b._i) }} />{b.name}
                   </Link>
                 ),
@@ -151,7 +152,7 @@ export default function OwnerDashboard({ user, business }) {
                 label: '',
                 align: 'right',
                 render: b => (
-                  <Link to={`/dashboard/branches/${b.id}`} aria-label={`Open ${b.name} dashboard`} className="inline-flex text-fg-muted hover:text-fg">
+                  <Link to={deskPath(user, `/branches/${b.id}`)} aria-label={`Open ${b.name} dashboard`} className="inline-flex text-fg-muted hover:text-fg">
                     <ArrowRight size={15} />
                   </Link>
                 ),

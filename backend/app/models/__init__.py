@@ -146,8 +146,8 @@ class User(UUIDPk, Timestamps, Base):
     job_title: Mapped[str | None] = mapped_column(String(60))
     # How many branches a super admin may have. Null means no cap.
     branch_limit: Mapped[int | None] = mapped_column(Integer)
-    # Public random hex id, e.g. SA-A3F91C2B
-    hex_code: Mapped[str | None] = mapped_column(String(24), unique=True)
+    # Public random hex id, e.g. SA-A3F91C2B7E4D0192 (16 hex digits)
+    hex_code: Mapped[str | None] = mapped_column(String(32), unique=True)
     # Super Admin who owns this desk user (admin/manager/employee/staff). Null for SA roots.
     sponsor_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), index=True
@@ -156,6 +156,8 @@ class User(UUIDPk, Timestamps, Base):
     # Bumped on password change / forced logout; access tokens carrying an older value are rejected.
     token_version: Mapped[int] = mapped_column(Integer, default=0)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Set when a Super Admin accepts invite terms during onboarding.
+    terms_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     date_of_birth: Mapped[date | None] = mapped_column(Date)
     allergies: Mapped[str | None] = mapped_column(Text)
     preferences: Mapped[str | None] = mapped_column(Text)
@@ -177,6 +179,8 @@ class Salon(UUIDPk, Timestamps, Base):
     name: Mapped[str] = mapped_column(String(160))
     # Public random hex id, e.g. S-A3F91C2B
     hex_code: Mapped[str | None] = mapped_column(String(24), unique=True)
+    # Public URL path for salon brand logo, e.g. /api/v1/uploads/salons/...
+    logo_url: Mapped[str | None] = mapped_column(String(500))
     city: Mapped[str | None] = mapped_column(String(80))
     address: Mapped[str | None] = mapped_column(Text)
     phone: Mapped[str | None] = mapped_column(String(20))

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { Plus, Search, X } from 'lucide-react'
 import { del, get, patch, post } from '../../lib/api'
+import useDeskPath from '../../hooks/useDeskPath'
 import DataTable from '../../components/ui/DataTable'
 import SearchSelect from '../../components/ui/SearchSelect'
 import ServicePicker from '../../components/ui/ServicePicker'
@@ -95,6 +96,7 @@ const dayOptions = () => Array.from({ length: 14 }, (_, i) => {
 export default function AppointmentsPage() {
   const user = useAuth(s => s.user)
   const desk = useDeskSalon()
+  const deskTo = useDeskPath()
   const isCustomer = user?.role === 'customer'
   const isStaff = user?.role === 'staff'
   const isManager = user?.role === 'manager'
@@ -584,7 +586,7 @@ export default function AppointmentsPage() {
                   }
                   return (
                     <Link
-                      to={`/dashboard/billing?billId=${bill.id}`}
+                      to={`${deskTo('/billing')}?billId=${bill.id}`}
                       className={`${pill.className} inline-block`}
                       style={pill.style}
                       onClick={e => e.stopPropagation()}

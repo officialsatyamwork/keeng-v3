@@ -124,6 +124,25 @@ class ResetPasswordIn(Camel):
     password: Password
 
 
+class AcceptInviteIn(Camel):
+    token: Annotated[str, StringConstraints(min_length=20, max_length=200)]
+    password: Password
+    # Required for Super Admin invites; ignored for other roles.
+    salon_name: Annotated[str | None, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)] = None
+    accepted_terms: bool = False
+    # Optional browser data-URL (image/png|jpeg|webp;base64,...)
+    logo_data_url: Annotated[str | None, StringConstraints(max_length=2_200_000)] = None
+
+
+class InvitePreviewOut(Camel):
+    role: Role
+    full_name: str
+    email: str
+    needs_onboarding: bool
+    salon_id: uuid.UUID | None = None
+    salon_name: str | None = None
+
+
 class ChangePasswordIn(Camel):
     current_password: Annotated[str, StringConstraints(min_length=1, max_length=128)]
     new_password: Password
@@ -141,6 +160,7 @@ class SalonBrief(Camel):
     name: str
     city: str | None = None
     status: SalonStatus
+    logo_url: str | None = None
 
 
 class MeOut(Camel):
@@ -157,6 +177,7 @@ class MeOut(Camel):
     branch_limit: int | None = None
     hex_code: str | None = None
     sponsor_hex_code: str | None = None
+    terms_accepted_at: datetime | None = None
 
 
 class TokenOut(Camel):
@@ -268,6 +289,7 @@ class SalonOut(Camel):
     address: str | None
     phone: str | None
     status: SalonStatus
+    logo_url: str | None = None
     staff: int = 0
     appointments: int = 0
     # Null for roles that may not see revenue (manager, staff).

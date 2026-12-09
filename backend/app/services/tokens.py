@@ -86,6 +86,19 @@ async def issue_one_time_token(db: AsyncSession, user: User, purpose: TokenPurpo
     return raw
 
 
+async def peek_one_time_token(db: AsyncSession, raw: str, purpose: TokenPurpose) -> User:
+    """Resolve a still-valid one-time token without consuming it."""
+    row = await db.scalar(
+        select(OneTimeToken).where(OneTimeToken.token_hash == hash_token(raw), OneTimeToken.purpose == purpose)
+    )
+    if row is None or row.used_at is not None or row.expires_at <= _now():
+        raise AppError("This link is invalid or has expired", code="invalid_token")
+    user = await db.get(User, row.user_id)
+    if user is None or not user.is_active:
+        raise AppError("This link is invalid or has expired", code="invalid_token")
+    return user
+
+
 async def consume_one_time_token(db: AsyncSession, raw: str, purpose: TokenPurpose) -> User:
     row = await db.scalar(
         select(OneTimeToken).where(OneTimeToken.token_hash == hash_token(raw), OneTimeToken.purpose == purpose).with_for_update()

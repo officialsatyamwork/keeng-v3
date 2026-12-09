@@ -32,12 +32,12 @@ export default function TopBar({ title, onMenu }) {
           className="lg:hidden -ml-1.5 w-10 h-10 rounded-xl flex items-center justify-center text-fg-2 hover:text-fg hover:bg-fg/5 transition-all flex-shrink-0">
           <Menu size={21} />
         </button>
-        <h1
-          className="min-w-0 max-w-[40vw] sm:max-w-none text-[12px] sm:text-[13px] font-medium tracking-tight truncate leading-tight"
+        <p
+          className="min-w-0 max-w-[55vw] sm:max-w-none text-[15px] sm:text-[16px] font-semibold tracking-tight truncate leading-none"
           style={{ color: 'var(--text-primary)' }}
         >
           {title}
-        </h1>
+        </p>
       </div>
 
       <div className="flex items-center gap-2 sm:gap-3.5 flex-shrink-0">
