@@ -355,8 +355,9 @@ async def create_user(body: UserCreateIn, actor: CurrentUser, request: Request, 
     )
     tenant = await db.get(Tenant, actor.tenant_id)
     await db.commit()
-    await mailer.send_invite(user.email, user.full_name, tenant.name if tenant else "Your salon", raw)
-    return await _to_out(db, user)
+    emailed = await mailer.send_invite(user.email, user.full_name, tenant.name if tenant else "Your salon", raw)
+    out = await _to_out(db, user)
+    return out.model_copy(update={"invite_link": mailer.invite_link(raw), "invite_email_sent": emailed})
 
 
 @router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -575,16 +576,17 @@ async def revoke_salon(user_id: uuid.UUID, salon_id: uuid.UUID, actor: CurrentUs
     return await _to_out(db, target)
 
 
-@router.post("/{user_id}/resend-invite", response_model=MessageOut)
-async def resend_invite(user_id: uuid.UUID, actor: CurrentUser, db: DB) -> MessageOut:
+@router.post("/{user_id}/resend-invite", response_model=UserOut)
+async def resend_invite(user_id: uuid.UUID, actor: CurrentUser, db: DB) -> UserOut:
     target = await _get_manageable(db, actor, user_id)
     if target.password_hash is not None:
         raise AppError("This user has already accepted their invite", code="already_active")
     raw = await tokens.issue_one_time_token(db, target, TokenPurpose.invite)
     tenant = await db.get(Tenant, actor.tenant_id)
     await db.commit()
-    await mailer.send_invite(target.email, target.full_name, tenant.name if tenant else "Your salon", raw)
-    return MessageOut(message="Invite sent")
+    emailed = await mailer.send_invite(target.email, target.full_name, tenant.name if tenant else "Your salon", raw)
+    out = await _to_out(db, target)
+    return out.model_copy(update={"invite_link": mailer.invite_link(raw), "invite_email_sent": emailed})
 
 
 @router.post("/{user_id}/send-reset", response_model=MessageOut)

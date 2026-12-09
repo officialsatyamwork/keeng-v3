@@ -169,8 +169,8 @@ def _build_message(*, to: str, subject: str, text: str, html: str) -> EmailMessa
     return msg
 
 
-async def send_email(to: str, subject: str, body: str, *, html: str | None = None) -> None:
-    """Send multipart email (plain + HTML). Failures are logged, never raised."""
+async def send_email(to: str, subject: str, body: str, *, html: str | None = None) -> bool:
+    """Send multipart email (plain + HTML). Failures are logged; returns False on error."""
     s = get_settings()
     html_body = html if html is not None else _html_from_plain(subject, body)
     msg = _build_message(to=to, subject=subject, text=body, html=html_body)
@@ -182,8 +182,10 @@ async def send_email(to: str, subject: str, body: str, *, html: str | None = Non
             outbox.append(msg)
             del outbox[:-50]
             log.info("email (console backend) to=%s subject=%s\n%s", to, subject, body)
+        return True
     except Exception:
         log.exception("Failed to send email to %s", to)
+        return False
 
 
 async def send_password_reset(to: str, name: str, token: str) -> None:
@@ -238,9 +240,14 @@ async def send_booking(to: str, subject: str, body: str) -> None:
     await send_email(to, subject, body)
 
 
-async def send_invite(to: str, name: str, business: str, token: str) -> None:
+def invite_link(token: str) -> str:
     s = get_settings()
-    link = f"{s.frontend_url.rstrip('/')}/accept-invite?token={token}"
+    return f"{s.frontend_url.rstrip('/')}/accept-invite?token={token}"
+
+
+async def send_invite(to: str, name: str, business: str, token: str) -> bool:
+    s = get_settings()
+    link = invite_link(token)
     hours = s.invite_ttl_hours
     first = (name or "").strip().split(" ", 1)[0] or "there"
     biz = business or "your salon"
@@ -252,13 +259,14 @@ async def send_invite(to: str, name: str, business: str, token: str) -> None:
         f"This link expires in {hours} hours.\n"
     )
     html = _wrap_html(
-        preheader=f"Join {biz} on Keeng",
+        preheader=f"Join {biz} on Keeng — {link}",
         title="You're invited",
         body_html=(
             _paragraph(f"Hi {first},")
             + _paragraph(f"{biz} added you on Keeng. Set a password to open your workspace.")
             + f'<p style="margin:8px 0 20px;">{_button(link, "Accept invite")}</p>'
+            + _paragraph(f"Or paste this link into your browser: {link}")
             + _paragraph(f"This link expires in {hours} hours.")
         ),
     )
-    await send_email(to, subject, text, html=html)
+    return await send_email(to, subject, text, html=html)

@@ -101,6 +101,8 @@ export default function TeamAccess() {
   const [groupFilter, setGroupFilter] = useState('all')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [inviteLink, setInviteLink] = useState('')
+  const [linkCopied, setLinkCopied] = useState(false)
   const [showInvite, setShowInvite] = useState(false)
   const [editing, setEditing] = useState(null)
   const [editForm, setEditForm] = useState({ fullName: '', email: '', phone: '', jobTitle: '', role: 'staff', salonIds: [], branchLimit: '1' })
@@ -119,6 +121,29 @@ export default function TeamAccess() {
 
   const replaceUser = (u) => setUsers(list => list.map(x => x.id === u.id ? u : x))
   const flash = (msg) => { setNotice(msg); setTimeout(() => setNotice(''), 3500) }
+  const showInviteResult = (created) => {
+    const emailed = created.inviteEmailSent !== false
+    const groupHint = created.role === 'super_admin'
+      ? created.hexCode
+      : (created.sponsorHexCode || created.hexCode)
+    setInviteLink(created.inviteLink || '')
+    setLinkCopied(false)
+    flash(
+      emailed
+        ? (groupHint ? `Invite emailed to ${created.email} · Group ${groupHint}` : `Invite emailed to ${created.email}`)
+        : `Invite created for ${created.email}, but email failed — copy the link below`,
+    )
+  }
+  const copyInviteLink = async () => {
+    if (!inviteLink) return
+    try {
+      await navigator.clipboard.writeText(inviteLink)
+      setLinkCopied(true)
+      setTimeout(() => setLinkCopied(false), 2000)
+    } catch {
+      setError('Could not copy link')
+    }
+  }
 
   const run = async (id, fn) => {
     setBusyId(id); setError('')
@@ -128,7 +153,11 @@ export default function TeamAccess() {
   const moveTo = (u, salonId) => run(u.id, async () => replaceUser(await put(`/users/${u.id}/salons`, { salonIds: [salonId] })))
   const setUserSalons = (u, salonIds) => run(u.id, async () => replaceUser(await put(`/users/${u.id}/salons`, { salonIds })))
   const setActive = (u, isActive) => run(u.id, async () => replaceUser(await patch(`/users/${u.id}`, { isActive })))
-  const resend = (u) => run(u.id, async () => { await post(`/users/${u.id}/resend-invite`); flash(`Invite re-sent to ${u.email}`) })
+  const resend = (u) => run(u.id, async () => {
+    const updated = await post(`/users/${u.id}/resend-invite`)
+    replaceUser(updated)
+    showInviteResult(updated)
+  })
   const sendReset = (u) => run(u.id, async () => { await post(`/users/${u.id}/send-reset`); flash(`Password reset emailed to ${u.email}`) })
   const removeAndDelete = (u) => run(u.id, async () => {
     await put(`/users/${u.id}/salons`, { salonIds: [] })
@@ -318,14 +347,7 @@ export default function TeamAccess() {
       const created = await post('/users', body)
       setUsers(list => [...list, created])
       setShowInvite(false); setForm(emptyInvite)
-      const groupHint = created.role === 'super_admin'
-        ? created.hexCode
-        : (created.sponsorHexCode || created.hexCode)
-      flash(
-        groupHint
-          ? `Invite sent to ${created.email} · Group ${groupHint}`
-          : `Invite sent to ${created.email}`,
-      )
+      showInviteResult(created)
     } catch (err) {
       setFieldErrors(err.code === 'email_taken' ? { email: err.message } : (err.fields || {}))
       setError(err.message)
@@ -651,6 +673,23 @@ export default function TeamAccess() {
 
           {error && <p role="alert" className="text-[13px]" style={{ color: 'var(--danger)' }}>{error}</p>}
           {notice && <p role="status" className="text-[13px]" style={{ color: 'var(--success)' }}>{notice}</p>}
+          {inviteLink && (
+            <div
+              className="mt-2 flex flex-col sm:flex-row sm:items-center gap-2 rounded-xl px-3 py-2.5"
+              style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}
+            >
+              <p className="text-[12px] text-fg-muted flex-1 min-w-0 break-all">{inviteLink}</p>
+              <button
+                type="button"
+                onClick={copyInviteLink}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-[12px] font-semibold flex-shrink-0"
+                style={{ background: 'var(--brand)', color: 'var(--invert-text)' }}
+              >
+                {linkCopied ? <Check size={14} /> : <Copy size={14} />}
+                {linkCopied ? 'Copied' : 'Copy invite link'}
+              </button>
+            </div>
+          )}
 
           <DataTable
             rows={shown}

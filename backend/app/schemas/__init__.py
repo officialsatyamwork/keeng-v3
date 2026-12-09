@@ -255,6 +255,9 @@ class UserOut(Camel):
     sponsor_id: uuid.UUID | None = None
     sponsor_hex_code: str | None = None
     sponsor_name: str | None = None
+    # Present only right after create/resend so the inviter can copy the link.
+    invite_link: str | None = None
+    invite_email_sent: bool | None = None
 
 
 class UserList(Camel):
