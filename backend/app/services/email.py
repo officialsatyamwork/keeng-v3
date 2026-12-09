@@ -189,8 +189,7 @@ async def send_email(to: str, subject: str, body: str, *, html: str | None = Non
 
 
 async def send_password_reset(to: str, name: str, token: str) -> None:
-    s = get_settings()
-    link = f"{s.frontend_url.rstrip('/')}/reset-password?token={token}"
+    link = f"{public_frontend_url()}/reset-password?token={token}"
     minutes = s.password_reset_ttl_minutes
     first = (name or "").strip().split(" ", 1)[0] or "there"
     subject = "Reset your Keeng password"
@@ -240,9 +239,19 @@ async def send_booking(to: str, subject: str, body: str) -> None:
     await send_email(to, subject, body)
 
 
-def invite_link(token: str) -> str:
+def public_frontend_url() -> str:
+    """Canonical public site for invite/reset links — never the bare server IP."""
     s = get_settings()
-    return f"{s.frontend_url.rstrip('/')}/accept-invite?token={token}"
+    url = (s.frontend_url or "").strip().rstrip("/")
+    # Production invites must open on keeng.app, not http://103.30.72.18:8080.
+    if not url or "103.30.72.18" in url or url.startswith("http://localhost") or url.startswith("http://127."):
+        if s.environment == "production":
+            return "https://keeng.app"
+    return url or "https://keeng.app"
+
+
+def invite_link(token: str) -> str:
+    return f"{public_frontend_url()}/accept-invite?token={token}"
 
 
 async def send_invite(to: str, name: str, business: str, token: str) -> bool:

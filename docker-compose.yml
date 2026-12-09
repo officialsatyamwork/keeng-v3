@@ -31,7 +31,8 @@ services:
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
       # Dual host: IP:8080 (HTTP) + keeng.app (HTTPS). See .env.server.
       CORS_ORIGINS: ${CORS_ORIGINS:-http://103.30.72.18:8080,https://keeng.app,https://www.keeng.app,https://login.keeng.app}
-      FRONTEND_URL: ${FRONTEND_URL:-https://login.keeng.app}
+      # Invite/reset emails always use this public host (not the server IP).
+      FRONTEND_URL: ${FRONTEND_URL:-https://keeng.app}
       # false while HTTP IP must keep working; switch to true only when IP is retired.
       REFRESH_COOKIE_SECURE: ${REFRESH_COOKIE_SECURE:-false}
       REFRESH_COOKIE_SAMESITE: ${REFRESH_COOKIE_SAMESITE:-lax}
