@@ -32,7 +32,7 @@ export function deskRest(pathname) {
 
 /** Public origin printed on customer catalogue QR codes. */
 export const CATALOGUE_PUBLIC_ORIGIN = (
-  import.meta.env.VITE_CATALOGUE_ORIGIN || 'https://keeng.app'
+  import.meta.env.VITE_CATALOGUE_ORIGIN || 'https://manage.keeng.app'
 ).replace(/\/$/, '')
 
 /** Customer catalogue URL. The key is the full desk id plus its salt. */
