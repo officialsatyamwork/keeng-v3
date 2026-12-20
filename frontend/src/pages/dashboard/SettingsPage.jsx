@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { Save, Building2, Bell, Lock, Users, Loader2, UserRound } from 'lucide-react'
 import { get, patch, post, put } from '../../lib/api'
@@ -36,6 +36,7 @@ const notificationFields = [
 
 export default function SettingsPage() {
   const user = useAuth(s => s.user)
+  const featureState = useAuth(s => s.featureState)
   const setSession = useAuth(s => s.setSession)
   const [params] = useSearchParams()
   const tabs = allTabs.filter(t => t.roles.includes(user?.role))
@@ -45,6 +46,13 @@ export default function SettingsPage() {
     : (user?.role === 'platform_admin' ? 'team' : (tabs[0]?.id || 'security'))
   const [tab, setTab] = useState(defaultTab)
   const isOwner = user?.role === 'platform_admin'
+  // Settings tabs that require Pro (business profile + notifications)
+  const settingsState = featureState('settings')
+  const settingsLocked = settingsState?.allowed === false
+  const proTabs = new Set(['business', 'notifications'])
+  const canUpgrade = settingsLocked
+    && ['super_admin', 'platform_admin'].includes(user?.role)
+    && !user?.isMasterAdmin
 
   useEffect(() => {
     if (tabs.some(t => t.id === requested)) setTab(requested)
@@ -114,12 +122,16 @@ export default function SettingsPage() {
   return (
     <div className={`space-y-6 ${tab === 'team' ? 'w-full' : 'max-w-4xl'}`}>
       <div className="flex gap-2 flex-wrap">
-        {tabs.map(t => (
-          <button key={t.id} onClick={() => setTab(t.id)}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium transition-all ${tab === t.id ? 'btn-primary' : 'btn-ghost text-fg-2'}`}>
-            <t.icon size={15} /> {t.label}
-          </button>
-        ))}
+        {tabs.map(t => {
+          const locked = settingsLocked && proTabs.has(t.id)
+          return (
+            <button key={t.id} onClick={() => setTab(t.id)}
+              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium transition-all ${tab === t.id ? 'btn-primary' : 'btn-ghost text-fg-2'}`}>
+              <t.icon size={15} /> {t.label}
+              {locked && <Lock size={11} strokeWidth={2.5} className="opacity-60" />}
+            </button>
+          )
+        })}
       </div>
       <p className="text-[13px] text-fg-muted">
         {tab === 'profile' && 'Your name, phone, and sign-in details.'}
@@ -137,9 +149,19 @@ export default function SettingsPage() {
         className={tab === 'team' ? 'w-full' : 'glass rounded-2xl p-6 space-y-5'}
       >
         {tab === 'team' && <TeamAccess />}
-        {tab !== 'team' && loading && !error && <div className="h-40 rounded-xl animate-pulse" style={{ background: 'var(--surface)' }} />}
+        {tab !== 'team' && settingsLocked && proTabs.has(tab) && (
+          <div className="text-center py-10 space-y-3">
+            <Lock size={28} className="mx-auto text-fg-muted" />
+            <p className="text-fg font-semibold">This setting requires the Pro Plan</p>
+            <p className="text-fg-muted text-sm">{settingsState?.message || 'Upgrade to access business profile and notification settings.'}</p>
+            {canUpgrade && (
+              <Link to="/pricing" className="btn-primary inline-flex px-4 py-2.5 rounded-xl text-sm mt-2">Upgrade to Pro</Link>
+            )}
+          </div>
+        )}
+        {tab !== 'team' && !(settingsLocked && proTabs.has(tab)) && loading && !error && <div className="h-40 rounded-xl animate-pulse" style={{ background: 'var(--surface)' }} />}
 
-        {tab === 'business' && business && (
+        {tab === 'business' && business && !(settingsLocked && proTabs.has('business')) && (
           <>
             <div>
               <h3 className="font-bold text-fg">Business information</h3>
@@ -208,7 +230,7 @@ export default function SettingsPage() {
           </>
         )}
 
-        {tab === 'notifications' && notifications && (
+        {tab === 'notifications' && notifications && !(settingsLocked && proTabs.has('notifications')) && (
           <>
             <h3 className="font-bold text-fg">Notification preferences</h3>
             <div className="space-y-1">
@@ -339,7 +361,7 @@ export default function SettingsPage() {
 
         {error && <p role="alert" className="text-sm" style={{ color: 'var(--danger)' }}>{error}</p>}
 
-        {tab !== 'team' && tab !== 'features' && !readOnly && !loading && (
+        {tab !== 'team' && tab !== 'features' && !readOnly && !loading && !(settingsLocked && proTabs.has(tab)) && (
           <button onClick={handleSave} disabled={saving} className="btn-primary flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-medium">
             {saving ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />} {saved ? 'Saved' : 'Save changes'}
           </button>

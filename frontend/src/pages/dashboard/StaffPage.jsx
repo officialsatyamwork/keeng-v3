@@ -1,10 +1,37 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Loader2, Plus, X } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { Loader2, Lock, Plus, X } from 'lucide-react'
 import { del, download, get, patch, post, put } from '../../lib/api'
 import DataTable from '../../components/ui/DataTable'
 import SearchSelect from '../../components/ui/SearchSelect'
 import { ROLE_LABELS, useAuth } from '../../store/auth'
 import { SalonPicker, inr, useDeskSalon } from './useDeskSalon.jsx'
+
+function ProLock({ message }) {
+  const [tip, setTip] = useState(false)
+  return (
+    <span className="relative inline-flex items-center">
+      <button
+        type="button"
+        aria-label="Pro feature"
+        onClick={() => setTip(t => !t)}
+        className="inline-flex items-center justify-center w-5 h-5 rounded-full ml-1"
+        style={{ background: 'var(--surface-2)', color: 'var(--text-muted)' }}
+      >
+        <Lock size={10} strokeWidth={2.5} />
+      </button>
+      {tip && (
+        <span
+          className="absolute z-50 bottom-full left-1/2 -translate-x-1/2 mb-2 w-52 rounded-xl px-3 py-2 text-[11px] text-center shadow-lg"
+          style={{ background: 'var(--card-bg)', border: '1px solid var(--border)', color: 'var(--text-secondary)' }}
+        >
+          {message || 'Available on the Pro Plan.'}
+          <Link to="/pricing" className="block mt-1 font-semibold" style={{ color: 'var(--brand)' }}>Upgrade to Pro →</Link>
+        </span>
+      )}
+    </span>
+  )
+}
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const emptyInvite = { fullName: '', email: '', phone: '', jobTitle: '', role: 'staff' }
@@ -27,10 +54,15 @@ function monthKey() {
 
 export default function StaffPage() {
   const role = useAuth(s => s.user?.role)
+  const featureState = useAuth(s => s.featureState)
   const homeOn = useAuth(s => s.user?.featureFlags?.homeService) !== false
   const canEdit = ['super_admin', 'admin', 'manager', 'employee'].includes(role)
   const canManage = ['platform_admin', 'super_admin', 'admin', 'manager'].includes(role)
   const roleChoices = staffRoleChoices(role)
+  // payroll features locked during trial (staff name+role are always free)
+  const payrollState = featureState('billing') // billing group = operations = trial-gated
+  const payrollLocked = payrollState?.allowed === false
+  const lockMsg = 'Payroll and commission are available on the Pro Plan.'
   const desk = useDeskSalon()
   const [rows, setRows] = useState(null)
   const [services, setServices] = useState([])
@@ -227,15 +259,18 @@ export default function StaffPage() {
           { key: 'role', label: 'Role', render: row => ROLE_LABELS[row.role] || row.jobTitle || 'Team' },
           {
             key: 'monthPay',
-            label: 'Month pay',
+            label: <span className="inline-flex items-center gap-0.5">Month pay{payrollLocked && <ProLock message={lockMsg} />}</span>,
             align: 'right',
-            render: row => row.monthPay != null ? inr.format(row.monthPay) : '—',
+            render: row => payrollLocked
+              ? <span className="text-fg-muted text-[11px]">Pro</span>
+              : (row.monthPay != null ? inr.format(row.monthPay) : '—'),
           },
           {
             key: 'commission',
-            label: 'Commission',
+            label: <span className="inline-flex items-center gap-0.5">Commission{payrollLocked && <ProLock message={lockMsg} />}</span>,
             align: 'right',
             render: row => {
+              if (payrollLocked) return <span className="text-fg-muted text-[11px]">Pro</span>
               const earned = (Number(row.servicePay) || 0) + (Number(row.productPay) || 0)
               if (row.servicePay != null || row.productPay != null) {
                 return <span className="tabular-nums">{inr.format(earned)}</span>
@@ -261,18 +296,24 @@ export default function StaffPage() {
           },
           {
             key: 'payoutStatus',
-            label: 'Status',
-            render: row => row.payoutStatus || '—',
+            label: <span className="inline-flex items-center gap-0.5">Status{payrollLocked && <ProLock message={lockMsg} />}</span>,
+            render: row => payrollLocked
+              ? <span className="text-fg-muted text-[11px]">Pro</span>
+              : (row.payoutStatus || '—'),
           },
-          ...(homeOn ? [{
+          ...(homeOn && !payrollLocked ? [{
             key: 'home',
             label: 'Home',
             render: row => row.availableForHome ? 'Available' : '—',
+          }] : homeOn ? [{
+            key: 'home',
+            label: <span className="inline-flex items-center gap-0.5">Home<ProLock message={lockMsg} /></span>,
+            render: () => <span className="text-fg-muted text-[11px]">Pro</span>,
           }] : []),
           {
             key: 'actions',
             label: 'Actions',
-            render: row => (
+            render: row => payrollLocked ? null : (
               <div onClick={e => e.stopPropagation()}>
                 <button type="button" className="btn-ghost px-2.5 py-1 rounded-lg text-[12px]" onClick={() => setSelectedId(row.userId)}>
                   {selectedId === row.userId ? 'Editing' : 'Edit'}
@@ -282,7 +323,7 @@ export default function StaffPage() {
           },
         ]}
       />
-      {person && (
+      {person && !payrollLocked && (
           <div className="glass rounded-2xl p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>

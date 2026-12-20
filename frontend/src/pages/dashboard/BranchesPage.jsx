@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
-import { Plus, X, Loader2, Power, LayoutDashboard } from 'lucide-react'
+import { Plus, X, Loader2, Power, LayoutDashboard, Lock } from 'lucide-react'
 import { del, get, patch, post } from '../../lib/api'
 import { deskPath } from '../../lib/paths'
 import CitySelect from '../../components/ui/CitySelect'
@@ -14,11 +14,17 @@ const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR',
 
 export default function BranchesPage() {
   const user = useAuth(s => s.user)
+  const featureState = useAuth(s => s.featureState)
   const bootstrap = useAuth(s => s.bootstrap)
   const setSalon = useAuth(s => s.setSalon)
   const navigate = useNavigate()
   const isOwner = user?.role === 'platform_admin'
   const isSuper = user?.role === 'super_admin'
+  const branchState = featureState('branches')
+  const branchLocked = branchState?.allowed === false
+  const canUpgrade = branchLocked
+    && ['super_admin', 'platform_admin'].includes(user?.role)
+    && !user?.isMasterAdmin
   const [branches, setBranches] = useState(null)
   const [loadError, setLoadError] = useState('')
   const [showModal, setShowModal] = useState(false)
@@ -99,6 +105,20 @@ export default function BranchesPage() {
   }
 
   if (isOwner) return <StoresArchive />
+
+  if (branchLocked) {
+    return (
+      <div className="glass-card rounded-2xl p-10 text-center max-w-md mx-auto mt-10">
+        <Lock size={28} className="mx-auto mb-3 text-fg-muted" />
+        <p className="text-fg font-semibold mb-1">Branches require the Pro Plan</p>
+        <p className="text-fg-muted text-sm mb-1">{branchState?.message || 'Upgrade to manage multiple branches.'}</p>
+        <p className="text-fg-muted text-xs mb-4">Your existing branch data is safe and will be restored when you upgrade.</p>
+        {canUpgrade && (
+          <Link to="/pricing" className="btn-primary inline-flex px-4 py-2.5 rounded-xl text-sm">Upgrade to Pro</Link>
+        )}
+      </div>
+    )
+  }
 
   if (!branches && !loadError) {
     return <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">{[0, 1, 2].map(i => <div key={i} className="glass rounded-2xl h-44 animate-pulse" />)}</div>

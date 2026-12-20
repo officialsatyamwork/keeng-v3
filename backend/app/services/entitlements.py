@@ -333,7 +333,7 @@ def remaining_days(sub: TenantSubscription, now: datetime | None = None) -> int 
 # Business-group features that are free during the 14-day trial.
 # Staff & Commission (staff), Team & Access (settings), and Branches are
 # operational necessities — restrict them only after the trial expires.
-_TRIAL_FREE_BUSINESS = {"staff", "settings", "branches", "users"}
+_TRIAL_FREE_BUSINESS = {"staff", "users"}
 
 
 def plan_allows(group: str, sub: TenantSubscription, feature: str = "") -> bool:
