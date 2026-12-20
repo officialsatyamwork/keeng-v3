@@ -12,10 +12,10 @@ const emptyInvite = { fullName: '', email: '', phone: '', jobTitle: '', role: 's
 // Roles a given actor can assign when inviting from the Staff page.
 function staffRoleChoices(actorRole) {
   const map = {
-    platform_admin: ['manager', 'employee', 'staff'],
-    super_admin: ['manager', 'employee', 'staff'],
-    admin: ['manager', 'employee', 'staff'],
-    manager: ['employee', 'staff'],
+    platform_admin: ['manager', 'staff'],
+    super_admin: ['manager', 'staff'],
+    admin: ['manager', 'staff'],
+    manager: ['staff'],
   }
   return map[actorRole] || ['staff']
 }
