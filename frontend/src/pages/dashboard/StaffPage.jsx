@@ -9,6 +9,17 @@ import { SalonPicker, inr, useDeskSalon } from './useDeskSalon.jsx'
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const emptyInvite = { fullName: '', email: '', phone: '', jobTitle: '', role: 'staff' }
 
+// Roles a given actor can assign when inviting from the Staff page.
+function staffRoleChoices(actorRole) {
+  const map = {
+    platform_admin: ['manager', 'employee', 'staff'],
+    super_admin: ['manager', 'employee', 'staff'],
+    admin: ['manager', 'employee', 'staff'],
+    manager: ['employee', 'staff'],
+  }
+  return map[actorRole] || ['staff']
+}
+
 function monthKey() {
   const now = new Date()
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
@@ -19,14 +30,7 @@ export default function StaffPage() {
   const homeOn = useAuth(s => s.user?.featureFlags?.homeService) !== false
   const canEdit = ['super_admin', 'admin', 'manager', 'employee'].includes(role)
   const canManage = ['platform_admin', 'super_admin', 'admin', 'manager'].includes(role)
-  const roleChoices = (
-    {
-      platform_admin: ['staff', 'employee'],
-      super_admin: ['staff', 'employee'],
-      admin: ['staff', 'employee'],
-      manager: ['staff', 'employee'],
-    }[role] || []
-  )
+  const roleChoices = staffRoleChoices(role)
   const desk = useDeskSalon()
   const [rows, setRows] = useState(null)
   const [services, setServices] = useState([])
@@ -38,6 +42,8 @@ export default function StaffPage() {
   const [form, setForm] = useState(emptyInvite)
   const [fieldErrors, setFieldErrors] = useState({})
   const [saving, setSaving] = useState(false)
+  // When invite hits email_taken for an active user, offer to assign them instead.
+  const [assignExisting, setAssignExisting] = useState(null) // { id, fullName, email, role, salonIds }
 
   const load = useCallback(() => {
     if (!desk.salonId) return
@@ -135,7 +141,40 @@ export default function StaffPage() {
       setTimeout(() => setNotice(''), 3500)
       load()
     } catch (err) {
-      setFieldErrors(err.code === 'email_taken' ? { email: err.message } : (err.fields || {}))
+      if (err.code === 'email_taken') {
+        // Look up the existing user and offer to assign them to this salon.
+        try {
+          const list = await get('/users?pageSize=100')
+          const existing = (list.items || []).find(
+            u => (u.email || '').toLowerCase() === form.email.trim().toLowerCase()
+          )
+          if (existing) {
+            setAssignExisting({ ...existing, pendingSalonId: desk.salonId })
+            setOpen(false)
+            setError('')
+            return
+          }
+        } catch { /* fall through */ }
+        setFieldErrors({ email: err.message })
+      } else {
+        setFieldErrors(err.fields || {})
+      }
+      setError(err.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const doAssignExisting = async () => {
+    if (!assignExisting?.pendingSalonId) return
+    setSaving(true); setError('')
+    try {
+      await post(`/users/${assignExisting.id}/assign-salon`, { salonIds: [assignExisting.pendingSalonId] })
+      setAssignExisting(null)
+      setNotice(`${assignExisting.fullName} assigned to this salon`)
+      setTimeout(() => setNotice(''), 3500)
+      load()
+    } catch (err) {
       setError(err.message)
     } finally {
       setSaving(false)
@@ -185,7 +224,7 @@ export default function StaffPage() {
               </div>
             ),
           },
-          { key: 'role', label: 'Role', render: row => row.jobTitle || 'Team' },
+          { key: 'role', label: 'Role', render: row => ROLE_LABELS[row.role] || row.jobTitle || 'Team' },
           {
             key: 'monthPay',
             label: 'Month pay',
@@ -416,6 +455,49 @@ export default function StaffPage() {
           </div>
       )}
 
+      {assignExisting && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => { setAssignExisting(null); setError('') }}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            className="w-full sm:max-w-[480px] rounded-t-2xl sm:rounded-2xl p-5 space-y-4"
+            style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)', boxShadow: '0 24px 64px rgba(0,0,0,0.28)' }}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[16px] font-semibold text-fg">User already exists</p>
+                <p className="text-[12px] text-fg-muted mt-1">
+                  <strong>{assignExisting.fullName}</strong> ({assignExisting.email}) is already on the team
+                  as <strong>{ROLE_LABELS[assignExisting.role]}</strong>.
+                  {assignExisting.salonIds?.length
+                    ? ` Currently in: ${assignExisting.salonIds.length} salon(s).`
+                    : ' No salon assigned yet.'}
+                </p>
+              </div>
+              <button type="button" aria-label="Close" className="btn-icon-close" onClick={() => { setAssignExisting(null); setError('') }}>
+                <X size={17} strokeWidth={2.25} />
+              </button>
+            </div>
+            {error && <p className="text-[12px] rounded-lg px-2.5 py-2" style={{ color: 'var(--danger)', background: 'var(--danger-soft)' }}>{error}</p>}
+            <p className="text-[13px] text-fg-2">Assign them to this salon instead of creating a duplicate account?</p>
+            <div className="flex justify-end gap-2">
+              <button type="button" className="btn-ghost px-3 py-2 rounded-xl text-sm" onClick={() => { setAssignExisting(null); setOpen(true) }}>Back</button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={doAssignExisting}
+                className="btn-primary px-3.5 py-2 rounded-xl text-sm inline-flex items-center gap-1.5"
+              >
+                {saving && <Loader2 size={14} className="animate-spin" />}
+                Assign to salon
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {open && (
         <div
           className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
@@ -448,6 +530,7 @@ export default function StaffPage() {
                 <span className="text-[12px] font-medium text-fg">Full name</span>
                 <input
                   autoFocus
+                  autoComplete="name"
                   value={form.fullName}
                   onChange={e => setForm(f => ({ ...f, fullName: e.target.value }))}
                   className={`input-field text-sm mt-1.5 ${fieldErrors.fullName ? 'input-error' : ''}`}
@@ -459,6 +542,7 @@ export default function StaffPage() {
                 <span className="text-[12px] font-medium text-fg">Email</span>
                 <input
                   type="email"
+                  autoComplete="email"
                   value={form.email}
                   onChange={e => setForm(f => ({ ...f, email: e.target.value }))}
                   className={`input-field text-sm mt-1.5 ${fieldErrors.email ? 'input-error' : ''}`}
@@ -470,7 +554,9 @@ export default function StaffPage() {
                 <label className="block">
                   <span className="text-[12px] font-medium text-fg">Phone</span>
                   <input
+                    type="tel"
                     inputMode="numeric"
+                    autoComplete="tel"
                     value={form.phone}
                     onChange={e => setForm(f => ({ ...f, phone: e.target.value.replace(/\D/g, '').slice(0, 10) }))}
                     className={`input-field text-sm mt-1.5 ${fieldErrors.phone ? 'input-error' : ''}`}
@@ -481,6 +567,7 @@ export default function StaffPage() {
                 <label className="block">
                   <span className="text-[12px] font-medium text-fg">Job title <span className="text-fg-muted font-normal">(optional)</span></span>
                   <input
+                    autoComplete="organization-title"
                     value={form.jobTitle}
                     onChange={e => setForm(f => ({ ...f, jobTitle: e.target.value }))}
                     className="input-field text-sm mt-1.5"
@@ -488,18 +575,16 @@ export default function StaffPage() {
                   />
                 </label>
               </div>
-              {roleChoices.length > 1 && (
-                <label className="block">
-                  <span className="text-[12px] font-medium text-fg">Role</span>
-                  <SearchSelect
-                    className="mt-1.5"
-                    value={form.role}
-                    onChange={next => setForm(f => ({ ...f, role: next }))}
-                    options={roleChoices.map(r => ({ value: r, label: ROLE_LABELS[r] }))}
-                    placeholder="Role"
-                  />
-                </label>
-              )}
+              <label className="block">
+                <span className="text-[12px] font-medium text-fg">Role</span>
+                <SearchSelect
+                  className="mt-1.5"
+                  value={form.role}
+                  onChange={next => setForm(f => ({ ...f, role: next }))}
+                  options={roleChoices.map(r => ({ value: r, label: ROLE_LABELS[r] }))}
+                  placeholder="Role"
+                />
+              </label>
             </div>
 
             <div className="flex justify-end gap-2 px-5 py-4" style={{ borderTop: '1px solid var(--border)' }}>
