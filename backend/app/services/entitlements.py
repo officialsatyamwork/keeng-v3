@@ -329,7 +329,13 @@ def remaining_days(sub: TenantSubscription, now: datetime | None = None) -> int 
     return max(1, int((seconds + 86399) // 86400))
 
 
-def plan_allows(group: str, sub: TenantSubscription) -> bool:
+# Business-group features that are free during the 14-day trial.
+# Staff & Commission (staff), Team & Access (settings), and Branches are
+# operational necessities — restrict them only after the trial expires.
+_TRIAL_FREE_BUSINESS = {"staff", "settings", "branches"}
+
+
+def plan_allows(group: str, sub: TenantSubscription, feature: str = "") -> bool:
     if group in {"catalogue", "dashboard"}:
         return True
     if sub.suspended_at or sub.cancelled_at:
@@ -343,6 +349,13 @@ def plan_allows(group: str, sub: TenantSubscription) -> bool:
             return False
         return trial_active(sub)
     if group == "business":
+        # Staff & Commission, Settings, and Branches are free during the trial.
+        if feature in _TRIAL_FREE_BUSINESS:
+            if pro:
+                return True
+            if sub.prepaid_at and not pro:
+                return False
+            return trial_active(sub)
         return pro
     return True
 
@@ -388,18 +401,18 @@ async def decide(db: AsyncSession, user: User, feature: str) -> AccessDecision:
         return blocked("flag_off", f"{label.replace('_', ' ').title()} is turned off for this salon.")
     if flags.get(feature) is True or flags.get(group) is True:
         return allowed("flag_on")
-    if plan_allows(group, sub):
+    if plan_allows(group, sub, feature):
         return allowed("plan")
-    if group == "operations":
+    if group == "operations" or (group == "business" and feature in _TRIAL_FREE_BUSINESS):
         if sub.suspended_at:
-            return blocked("subscription_suspended", "Operations is locked because this subscription is suspended.")
+            return blocked("subscription_suspended", "This feature is locked because this subscription is suspended.")
         if sub.cancelled_at:
-            return blocked("subscription_cancelled", "Operations is locked because this subscription is cancelled.")
+            return blocked("subscription_cancelled", "This feature is locked because this subscription is cancelled.")
         if not sub.trial_activated:
-            return blocked("trial_pending", "Activate the Operations trial to unlock this feature. Catalogue stays available.")
+            return blocked("trial_pending", "Activate the trial to unlock this feature. Catalogue stays available.")
         return blocked(
             "trial_expired",
-            f"Operations is locked after the {days}-day trial. Upgrade to the Pro Plan to restore it.",
+            f"This feature is locked after the {days}-day trial. Upgrade to the Pro Plan to restore it.",
         )
     if group == "business":
         label = "Inventory" if feature == "inventory" else "Business"
@@ -492,18 +505,18 @@ async def subscription_payload(db: AsyncSession, user: User) -> dict | None:
 def _status_message(sub: TenantSubscription, days_left: int | None, amount: float) -> str:
     status = sub.status
     if status == "pending_trial":
-        return "Activate the 14-day Operations trial to unlock appointments, customers, staff, and bills. Catalogue stays free."
+        return "Activate the 14-day trial to unlock appointments, customers, staff, commission, and bills. Catalogue stays free."
     if status == "trial":
         left = 0 if days_left is None else max(days_left, 0)
-        return f"Operations trial: {left} day{'s' if left != 1 else ''} remaining. Catalogue stays free."
+        return f"Free trial: {left} day{'s' if left != 1 else ''} remaining. Staff & Commission, Team, and Branches are included. Catalogue stays free."
     if status == "active":
         left = 0 if days_left is None else max(days_left, 0)
         return f"Pro subscription is active. {left} day{'s' if left != 1 else ''} remaining."
     if status == "suspended":
-        return "This subscription is suspended. Catalogue stays available. Ask the Platform Admin to restore Operations."
+        return "This subscription is suspended. Catalogue stays available. Ask the Platform Admin to restore access."
     if status == "cancelled":
-        return "This subscription is cancelled. Catalogue stays available. Purchase Pro to restore Operations."
-    return f"The Operations trial or subscription has ended. Prepay ₹{amount:.0f} to restore Operations. Catalogue stays available."
+        return "This subscription is cancelled. Catalogue stays available. Purchase Pro to restore access."
+    return f"The trial or subscription has ended. Prepay ₹{amount:.0f} to restore Operations. Catalogue stays available."
 
 
 async def tenant_allows(db: AsyncSession, tenant: Tenant | None, feature: str) -> bool:
@@ -518,7 +531,7 @@ async def tenant_allows(db: AsyncSession, tenant: Tenant | None, feature: str) -
         return False
     if flags.get(feature) is True or flags.get(group) is True:
         return True
-    return plan_allows(group, sub)
+    return plan_allows(group, sub, feature)
 
 
 async def resolved_legacy_flags(db: AsyncSession, user: User) -> dict[str, bool]:

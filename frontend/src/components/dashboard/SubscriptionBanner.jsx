@@ -39,8 +39,8 @@ function bannerCopy(sub, amount) {
   if (sub.status === 'pending_trial') {
     return {
       tone: 'info',
-      title: 'Operations Trial Ready',
-      subtitle: 'Activate the 14-day Operations trial to unlock appointments, customers, staff, and bills.',
+      title: 'Free Trial Ready',
+      subtitle: 'Activate the 14-day trial to unlock appointments, customers, staff, commission, and bills.',
       expiry: 'Catalogue access remains free forever.',
       progress: 0,
     }
@@ -48,8 +48,8 @@ function bannerCopy(sub, amount) {
   if (sub.status === 'trial') {
     return {
       tone: 'info',
-      title: `Operations Trial – ${dayLabel(days)}`,
-      subtitle: 'Your Operations free trial is active. Catalogue access remains free forever.',
+      title: `Free Trial – ${dayLabel(days)}`,
+      subtitle: 'Staff & Commission, Team, Branches, and all Operations features are included. Catalogue stays free forever.',
       expiry: expiry ? `Trial expires on ${expiry}.` : 'Catalogue access remains free forever.',
       progress: elapsedDayProgress(days, sub.trialDays),
     }
@@ -159,7 +159,7 @@ export default function SubscriptionBanner() {
         <div className="subscription-banner-actions">
           {sub.status === 'pending_trial' && ['super_admin', 'platform_admin'].includes(user.role) && (
             <button type="button" disabled={busy} onClick={activate} className="btn-primary px-3 py-1.5 rounded-lg text-[13px]">
-              {busy ? 'Starting…' : 'Activate 14-day Operations trial'}
+              {busy ? 'Starting…' : 'Activate 14-day free trial'}
             </button>
           )}
           {canUpgrade && (
