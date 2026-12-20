@@ -63,7 +63,7 @@ export default defineConfig({
     allowedHosts: ['.localhost', '.keeng.app'],
     // In development the API runs on :8000; proxying keeps the refresh cookie same-origin.
     proxy: {
-      '/api': { target: process.env.VITE_API_PROXY || 'https://manage.keeng.app', changeOrigin: false },
+      '/api': { target: process.env.VITE_API_PROXY || 'http://localhost:8000', changeOrigin: true },
     },
   },
   build: {
