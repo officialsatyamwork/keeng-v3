@@ -31,7 +31,8 @@ export function deskRest(pathname) {
 }
 
 const CATALOGUE_DOMAIN = 'keeng.app'
-const RESERVED_SUBDOMAINS = new Set(['www', 'api', 'app', 'login', 'mail', 'admin', 'keeng', 'localhost', 'catalogue', 'dashboard'])
+const MANAGEMENT_DOMAIN = 'manage.keeng.app'
+const RESERVED_SUBDOMAINS = new Set(['www', 'api', 'app', 'login', 'mail', 'admin', 'keeng', 'localhost', 'catalogue', 'dashboard', 'manage'])
 
 /** salonname.keeng.app — the label customers see and share. */
 export function cataloguePublicUrl(slug) {
@@ -42,6 +43,8 @@ export function cataloguePublicUrl(slug) {
 /** Host label when this browser is already on a salon subdomain. */
 export function catalogueSlugFromHost(hostname) {
   const host = String(hostname ?? (typeof window !== 'undefined' ? window.location.hostname : '')).split(':')[0].toLowerCase()
+  // The management app itself is not a salon subdomain.
+  if (host === MANAGEMENT_DOMAIN) return null
   let sub = ''
   if (host.endsWith(`.${CATALOGUE_DOMAIN}`)) sub = host.slice(0, -(CATALOGUE_DOMAIN.length + 1))
   else if (host.endsWith('.localhost')) sub = host.slice(0, -'.localhost'.length)
@@ -59,6 +62,7 @@ export function catalogueOpenUrl(slug) {
     const port = window.location.port || '5173'
     return `http://${name}.localhost:${port}/catalogue`
   }
+  // On manage.keeng.app or any other non-salon host, use the public subdomain URL.
   return cataloguePublicUrl(name)
 }
 
