@@ -47,6 +47,7 @@ FEATURE_DEFS: list[tuple[str, str, str, str, int]] = [
     ("reports", "Reports", "business", "Sales, staff and customer reports", 140),
     ("branches", "Branches", "business", "Salons and Super Admin access", 150),
     ("settings", "Settings", "business", "Team access, login invites, and password resets", 160),
+    ("users", "Team", "business", "User invites and team management", 165),
     ("homeService", "Home service", "operations", "Customer home-visit requests", 170),
     ("wallet", "Wallet", "business", "Customer wallet and bonus credit", 180),
     ("loyalty", "Loyalty", "business", "Loyalty points", 190),
@@ -87,7 +88,7 @@ _PATH_FEATURES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"^/api/v1/reports"), "business"),
     (re.compile(r"^/api/v1/whatsapp"), "business"),
     (re.compile(r"^/api/v1/settings"), "business"),
-    (re.compile(r"^/api/v1/users"), "business"),
+    (re.compile(r"^/api/v1/users"), "users"),
     (re.compile(r"^/api/v1/dashboard"), "dashboard"),
 ]
 
@@ -332,7 +333,7 @@ def remaining_days(sub: TenantSubscription, now: datetime | None = None) -> int 
 # Business-group features that are free during the 14-day trial.
 # Staff & Commission (staff), Team & Access (settings), and Branches are
 # operational necessities — restrict them only after the trial expires.
-_TRIAL_FREE_BUSINESS = {"staff", "settings", "branches"}
+_TRIAL_FREE_BUSINESS = {"staff", "settings", "branches", "users"}
 
 
 def plan_allows(group: str, sub: TenantSubscription, feature: str = "") -> bool:
