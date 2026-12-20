@@ -88,6 +88,7 @@ function HexCell({ value }) {
 export default function TeamAccess() {
   const me = useAuth(s => s.user)
   const bootstrap = useAuth(s => s.bootstrap)
+  const biz = me?.tenant || null
   const salons = me?.salons || []
   const salonName = Object.fromEntries(salons.map(s => [s.id, s.name]))
   const isOwner = me?.role === 'platform_admin'
@@ -373,7 +374,7 @@ export default function TeamAccess() {
     const created = await post('/salons', {
       name: trimmed,
       city: template?.city || biz?.city || 'Mumbai',
-      address: template?.address || biz?.address || 'To be updated',
+      address: template?.address || 'To be updated',
       phone,
     })
     await bootstrap()
@@ -859,6 +860,7 @@ export default function TeamAccess() {
             <label className="block sm:col-span-2">
               <span className="text-[11px] font-medium text-fg-2">Full name</span>
               <input
+                autoComplete="name"
                 value={editForm.fullName}
                 onChange={e => setEditForm(f => ({ ...f, fullName: e.target.value }))}
                 className={`input-field text-[13px] mt-1 ${fieldErrors.fullName ? 'input-error' : ''}`}
@@ -870,6 +872,7 @@ export default function TeamAccess() {
               <span className="text-[11px] font-medium text-fg-2">Email</span>
               <input
                 type="email"
+                autoComplete="email"
                 value={editForm.email}
                 onChange={e => setEditForm(f => ({ ...f, email: e.target.value }))}
                 className={`input-field text-[13px] mt-1 ${fieldErrors.email ? 'input-error' : ''}`}
@@ -880,7 +883,9 @@ export default function TeamAccess() {
             <label className="block">
               <span className="text-[11px] font-medium text-fg-2">Phone</span>
               <input
+                type="tel"
                 inputMode="numeric"
+                autoComplete="tel"
                 value={editForm.phone}
                 onChange={e => setEditForm(f => ({ ...f, phone: e.target.value.replace(/\D/g, '').slice(0, 10) }))}
                 className={`input-field text-[13px] mt-1 ${fieldErrors.phone ? 'input-error' : ''}`}
@@ -1002,6 +1007,7 @@ export default function TeamAccess() {
               <input
                 id="i-fullName"
                 autoFocus
+                autoComplete="name"
                 value={form.fullName}
                 onChange={e => { setForm({ ...form, fullName: e.target.value }); clearFieldError('fullName') }}
                 className={`input-field text-[13px] mt-1 ${fieldErrors.fullName ? 'input-error' : ''}`}
@@ -1015,6 +1021,7 @@ export default function TeamAccess() {
               <input
                 id="i-email"
                 type="email"
+                autoComplete="email"
                 value={form.email}
                 onChange={e => { setForm({ ...form, email: e.target.value }); clearFieldError('email') }}
                 className={`input-field text-[13px] mt-1 ${fieldErrors.email ? 'input-error' : ''}`}
@@ -1027,7 +1034,9 @@ export default function TeamAccess() {
               <span className="text-[11px] font-medium text-fg-2">Phone</span>
               <input
                 id="i-phone"
+                type="tel"
                 inputMode="numeric"
+                autoComplete="tel"
                 value={form.phone}
                 onChange={e => { setForm({ ...form, phone: e.target.value.replace(/\D/g, '').slice(0, 10) }); clearFieldError('phone') }}
                 className={`input-field text-[13px] mt-1 ${fieldErrors.phone ? 'input-error' : ''}`}

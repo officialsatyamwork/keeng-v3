@@ -95,16 +95,17 @@ export default function RegisterPage() {
               <p className="type-body" style={{ color: '#5C5C5A' }}>Start a free trial. Catalogue stays open after that.</p>
             </div>
             {[
-              ['name', 'Your name', 'text'],
-              ['email', 'Email', 'email'],
-              ['phone', 'Phone', 'tel'],
-              ['businessName', 'Business name', 'text'],
-              ['city', 'City', 'text'],
-            ].map(([key, label, type]) => (
+              ['name', 'Your name', 'text', 'name'],
+              ['email', 'Email', 'email', 'email'],
+              ['phone', 'Phone', 'tel', 'tel'],
+              ['businessName', 'Business name', 'text', 'organization'],
+              ['city', 'City', 'text', 'address-level2'],
+            ].map(([key, label, type, autoComplete]) => (
               <label key={key} className="block text-[13px]" style={{ color: '#0A0A0A' }}>
                 {label}
                 <input
                   type={type}
+                  autoComplete={autoComplete}
                   value={form[key]}
                   onChange={e => set(key, key === 'phone' ? e.target.value.replace(/\D/g, '').slice(0, 10) : e.target.value)}
                   style={field}
@@ -114,7 +115,7 @@ export default function RegisterPage() {
             ))}
             <label className="block text-[13px]" style={{ color: '#0A0A0A' }}>
               Password
-              <input type="password" value={form.password} onChange={e => set('password', e.target.value)} style={field} />
+              <input type="password" autoComplete="new-password" value={form.password} onChange={e => set('password', e.target.value)} style={field} />
               <span className="text-[12px]" style={{ color: '#5C5C5A' }}>{PASSWORD_HINT}</span>
               {errors.password && <span className="block text-[12px]" style={{ color: '#B42318' }}>{errors.password}</span>}
             </label>

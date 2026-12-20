@@ -65,8 +65,22 @@ export function refreshSession() {
 
 export async function api(path, opts = {}) {
   let { res, data } = await raw(path, opts)
-  if (res.status === 401 && opts.auth !== false && accessToken && ['token_expired', 'invalid_token'].includes(data?.error?.code)) {
-    await refreshSession()
+  // Retry once after a token refresh when:
+  //   a) token was present but expired/invalid, OR
+  //   b) no token was sent yet (bootstrap race) and the server says not_authenticated
+  const code = data?.error?.code
+  const needsRefresh =
+    res.status === 401 &&
+    opts.auth !== false &&
+    (code === 'token_expired' || code === 'invalid_token' ||
+      (code === 'not_authenticated' && !accessToken))
+  if (needsRefresh) {
+    try {
+      await refreshSession()
+    } catch {
+      // refreshSession already called onSessionChange(null); let the 401 propagate
+      throw new ApiError(res.status, data)
+    }
     ;({ res, data } = await raw(path, opts))
   }
   if (!res.ok) throw new ApiError(res.status, data)
