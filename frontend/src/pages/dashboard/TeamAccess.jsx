@@ -120,6 +120,8 @@ export default function TeamAccess() {
   const [busyId, setBusyId] = useState(null)
   const [confirm, setConfirm] = useState(null) // { type, user }
   const [salonRows, setSalonRows] = useState([])
+  // When invite hits email_taken for an active user, offer to assign them instead.
+  const [assignExisting, setAssignExisting] = useState(null) // { id, fullName, email, role, salonIds, pendingSalonIds }
 
   const load = useCallback(() => {
     get('/users?pageSize=100')
@@ -428,7 +430,42 @@ export default function TeamAccess() {
       setShowInvite(false); setForm(emptyInvite)
       showInviteResult(created)
     } catch (err) {
-      setFieldErrors(err.code === 'email_taken' ? { email: err.message } : (err.fields || {}))
+      if (err.code === 'email_taken') {
+        // Look up the existing user so we can offer to assign them to the salon.
+        try {
+          const list = await get('/users?pageSize=100')
+          const existing = (list.items || []).find(
+            u => (u.email || '').toLowerCase() === email.toLowerCase()
+          )
+          if (existing) {
+            setAssignExisting({ ...existing, pendingSalonIds: form.salonIds })
+            setShowInvite(false)
+            setError('')
+            return
+          }
+        } catch { /* fall through to generic error */ }
+        setFieldErrors({ email: err.message })
+      } else {
+        setFieldErrors(err.fields || {})
+      }
+      setError(err.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const doAssignExisting = async (salonIds) => {
+    if (!assignExisting) return
+    setSaving(true); setError('')
+    try {
+      const updated = await post(`/users/${assignExisting.id}/assign-salon`, { salonIds })
+      setUsers(list => {
+        const exists = list.some(u => u.id === updated.id)
+        return exists ? list.map(u => u.id === updated.id ? updated : u) : [...list, updated]
+      })
+      setAssignExisting(null)
+      flash(`${updated.fullName} assigned to salon`)
+    } catch (err) {
       setError(err.message)
     } finally {
       setSaving(false)
@@ -690,7 +727,7 @@ export default function TeamAccess() {
         </div>
       )}
 
-      {!showInvite && !editing && (
+      {!showInvite && !editing && !assignExisting && (
         <>
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <h3 className="text-[15px] font-semibold text-fg">{isOwner ? 'Team & Super Admins' : 'Team and salon access'}</h3>
@@ -967,6 +1004,60 @@ export default function TeamAccess() {
             </button>
           </div>
         </form>
+      )}
+
+      {assignExisting && (
+        <div
+          className="w-full rounded-xl p-4 space-y-3"
+          style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-[15px] font-semibold text-fg">User already exists</h2>
+              <p className="text-[12px] text-fg-muted mt-0.5">
+                <strong>{assignExisting.fullName}</strong> ({assignExisting.email}) is already on the team
+                as <strong>{ROLE_LABELS[assignExisting.role]}</strong>.
+                {assignExisting.salonIds?.length
+                  ? ` Currently assigned to: ${assignExisting.salonIds.map(id => salonName[id] || 'a salon').join(', ')}.`
+                  : ' They have no salon assigned yet.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              aria-label="Close"
+              onClick={() => { setAssignExisting(null); setError('') }}
+              className="btn-icon-close"
+            >
+              <X size={16} strokeWidth={2.25} />
+            </button>
+          </div>
+          {error && (
+            <p role="alert" className="text-[12px] rounded-lg px-2.5 py-2" style={{ color: 'var(--danger)', background: 'var(--danger-soft)' }}>
+              {error}
+            </p>
+          )}
+          <p className="text-[12px] text-fg-2">
+            Would you like to assign them to the selected salon instead of creating a duplicate account?
+          </p>
+          <div className="flex justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => { setAssignExisting(null); setShowInvite(true); setError('') }}
+              className="btn-ghost px-3 py-1.5 rounded-lg text-[13px] font-medium"
+            >
+              Back to invite
+            </button>
+            <button
+              type="button"
+              disabled={saving || !assignExisting.pendingSalonIds?.length}
+              onClick={() => doAssignExisting(assignExisting.pendingSalonIds)}
+              className="btn-primary px-3.5 py-1.5 rounded-lg text-[13px] font-medium inline-flex items-center gap-1.5"
+            >
+              {saving && <Loader2 size={14} className="animate-spin" />}
+              Assign to salon
+            </button>
+          </div>
+        </div>
       )}
 
       {showInvite && (

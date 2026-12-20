@@ -336,14 +336,29 @@ async def create_user(body: UserCreateIn, actor: CurrentUser, request: Request, 
         await _ensure_one_super_admin_per_salon(
             db, salon_ids, except_user_id=existing.id if existing else None
         )
-    # Re-invite: removed/disabled accounts keep the email until deleted — reclaim them.
-    if existing is not None and (
-        existing.is_active
-        or existing.tenant_id != tenant_id
-        or existing.role == Role.platform_admin
-        or existing.role == Role.customer
-    ):
-        raise Conflict("A user with this email already exists", code="email_taken")
+    # Re-invite rules:
+    # - Different tenant, owner, or customer → always block (can't poach or duplicate).
+    # - Active user WITH salon memberships → block (they're already on the team).
+    # - Active user with NO memberships (stranded — salon deleted, etc.) → allow re-invite.
+    # - Inactive user in same tenant → allow re-invite (reclaim).
+    if existing is not None:
+        if (
+            existing.tenant_id != tenant_id
+            or existing.role == Role.platform_admin
+            or existing.role == Role.customer
+        ):
+            raise Conflict("A user with this email already exists", code="email_taken")
+        if existing.is_active:
+            has_memberships = bool(
+                await db.scalar(
+                    select(func.count()).select_from(Membership).where(Membership.user_id == existing.id)
+                )
+            )
+            if has_memberships:
+                raise Conflict(
+                    "A user with this email already exists",
+                    code="email_taken",
+                )
     await ensure_phone_available(db, body.phone, except_user_id=existing.id if existing else None)
 
     sponsor_id = await _sponsor_for_actor(db, actor, role, salon_ids)
@@ -622,6 +637,45 @@ async def revoke_salon(user_id: uuid.UUID, salon_id: uuid.UUID, actor: CurrentUs
             ip=client_ip(request),
         )
         await db.flush()
+    return await _to_out(db, target)
+
+
+@router.post("/{user_id}/assign-salon", response_model=UserOut)
+async def assign_salon_to_user(
+    user_id: uuid.UUID,
+    body: SalonIdsIn,
+    actor: CurrentUser,
+    request: Request,
+    db: DB,
+) -> UserOut:
+    """Add salon access to an existing active user without re-issuing an invite.
+
+    Used when the invite form detects email_taken for a user who is already on the team
+    but needs access to an additional (or different) salon.
+    """
+    require_role(actor, Role.platform_admin, Role.super_admin, Role.admin, Role.manager)
+    target = await _get_manageable(db, actor, user_id)
+    if not target.is_active:
+        raise AppError("This account is disabled. Enable it first.", code="account_disabled")
+    salon_ids = await _check_salons(db, actor, target.role, body.salon_ids)
+    if target.role == Role.super_admin:
+        await _ensure_one_super_admin_per_salon(db, salon_ids, except_user_id=target.id)
+    current = set(await _salon_ids_of(db, target.id))
+    for sid in salon_ids:
+        if sid not in current:
+            db.add(Membership(user_id=target.id, salon_id=sid, granted_by_id=actor.id))
+    if target.role in _DESK_UNDER_SA and not target.sponsor_id:
+        await _link_sponsor_from_salons(db, target)
+    audit(
+        db,
+        actor=actor,
+        action="user.assign_salon",
+        target_type="user",
+        target_id=target.id,
+        meta={"salon_ids": [str(s) for s in salon_ids]},
+        ip=client_ip(request),
+    )
+    await db.flush()
     return await _to_out(db, target)
 
 
