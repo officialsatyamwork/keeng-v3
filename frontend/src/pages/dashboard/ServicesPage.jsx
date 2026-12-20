@@ -1,0 +1,419 @@
+import { useEffect, useState } from 'react'
+import QRCode from 'qrcode'
+import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { Clock, Copy, ExternalLink, FileText, Image } from 'lucide-react'
+import { get, patch } from '../../lib/api'
+import CatalogueSetup from '../../components/catalogue/CatalogueSetup'
+import { CATALOGUE_BACKGROUNDS, catalogueBackground } from '../../data/catalogueBackgrounds'
+import { catalogueOpenUrl, cataloguePublicUrl } from '../../lib/paths'
+import { useAuth } from '../../store/auth'
+import { SalonPicker, useDeskSalon } from './useDeskSalon.jsx'
+
+const REPORT_KINDS = {
+  scan: 'QR scan',
+  service_view: 'Opened a service',
+  booking: 'Booked',
+}
+
+const chartTip = {
+  background: 'var(--card-bg)',
+  border: '1px solid var(--border)',
+  borderRadius: 12,
+  fontSize: 12,
+}
+
+function dayLabel(iso) {
+  const [year, month, day] = iso.split('-').map(Number)
+  return new Date(year, month - 1, day).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
+}
+
+function whenLabel(iso) {
+  return new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+}
+
+function CatalogueReport({ report, error, days, onDays }) {
+  const [feed, setFeed] = useState('all')
+  const chart = (report?.byDay || []).map(day => ({
+    ...day,
+    label: dayLabel(day.day),
+  }))
+  const activeDays = [...chart].reverse().filter(day => day.scans || day.views || day.bookings)
+  const top = report?.topServices || []
+  const topMax = Math.max(1, ...top.map(row => row.views))
+  const recent = (report?.recent || []).filter(row => feed === 'all' || row.kind === feed)
+  const counts = {
+    all: report?.recent?.length || 0,
+    scan: report?.recent?.filter(row => row.kind === 'scan').length || 0,
+    service_view: report?.recent?.filter(row => row.kind === 'service_view').length || 0,
+    booking: report?.recent?.filter(row => row.kind === 'booking').length || 0,
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-[22px] font-semibold text-fg tracking-tight">Catalogue report</h2>
+          <p className="text-[13px] text-fg-muted mt-0.5">QR scans and the people behind them, then the services they opened and the visits they booked.</p>
+        </div>
+        <div className="flex gap-1.5">
+          {[[7, '7 days'], [30, '30 days'], [90, '90 days']].map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => onDays(value)}
+              className="px-3 py-1.5 rounded-full text-[12.5px] font-medium whitespace-nowrap"
+              style={days === value
+                ? { background: 'var(--brand)', color: 'var(--invert-text, #fff)' }
+                : { background: 'var(--surface)', color: 'var(--text-secondary)', border: '1px solid var(--border)' }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {error && <p className="text-sm" style={{ color: 'var(--danger)' }}>{error}</p>}
+      {!report && !error && <div className="rounded-2xl h-40 animate-pulse" style={{ background: 'var(--surface)' }} />}
+
+      {report && (
+        <>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            {[
+              ['QR scans', report.scans, 'Times the catalogue was opened'],
+              ['People', report.people, 'Different visitors'],
+              ['Services opened', report.serviceViews, 'Times a service was added'],
+              ['Online bookings', report.bookings, report.people ? `${report.bookings} of ${report.people} people booked` : 'Booked from the catalogue'],
+            ].map(([label, value, hint]) => (
+              <div key={label} className="rounded-2xl p-4" style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}>
+                <p className="text-[22px] font-semibold text-fg tracking-tight tabular-nums">{value}</p>
+                <p className="text-[12.5px] text-fg mt-1">{label}</p>
+                <p className="text-[11px] text-fg-muted mt-1">{hint}</p>
+              </div>
+            ))}
+          </div>
+
+          <div className="rounded-2xl p-5" style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}>
+            <p className="text-[15px] font-semibold text-fg mb-4">Traffic by day</p>
+            {report.scans + report.serviceViews + report.bookings === 0 ? (
+              <p className="text-sm text-fg-muted py-8">No scans yet. A customer opening the QR shows up on this chart.</p>
+            ) : (
+              <ResponsiveContainer width="100%" height={240}>
+                <BarChart data={chart} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                  <CartesianGrid stroke="var(--border)" vertical={false} />
+                  <XAxis dataKey="label" tick={{ fill: 'var(--text-muted)', fontSize: 11 }} axisLine={false} tickLine={false} interval="preserveStartEnd" minTickGap={28} />
+                  <YAxis allowDecimals={false} tick={{ fill: 'var(--text-muted)', fontSize: 11 }} axisLine={false} tickLine={false} width={28} />
+                  <Tooltip contentStyle={chartTip} />
+                  <Legend wrapperStyle={{ fontSize: 12 }} />
+                  <Bar dataKey="scans" name="QR scans" fill="var(--text-primary)" radius={[4, 4, 0, 0]} maxBarSize={16} />
+                  <Bar dataKey="views" name="Services opened" fill="var(--brand)" fillOpacity={0.55} radius={[4, 4, 0, 0]} maxBarSize={16} />
+                  <Bar dataKey="bookings" name="Bookings" fill="var(--success)" radius={[4, 4, 0, 0]} maxBarSize={16} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
+          </div>
+
+          <div className="grid lg:grid-cols-2 gap-4">
+            <div className="rounded-2xl p-5" style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}>
+              <p className="text-[15px] font-semibold text-fg">Services people opened</p>
+              {top.length === 0 ? (
+                <p className="text-sm text-fg-muted py-8">No service opens in this range.</p>
+              ) : (
+                <ul className="mt-4 space-y-3">
+                  {top.map(row => (
+                    <li key={row.name}>
+                      <div className="flex items-center justify-between gap-3 text-[13px]">
+                        <span className="text-fg truncate">{row.name}</span>
+                        <span className="text-fg-muted tabular-nums">{row.views}</span>
+                      </div>
+                      <div className="mt-1.5 h-1.5 rounded-full" style={{ background: 'var(--surface)' }}>
+                        <div className="h-full rounded-full" style={{ width: `${(row.views / topMax) * 100}%`, background: 'var(--text-primary)' }} />
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="rounded-2xl p-5" style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}>
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-[15px] font-semibold text-fg">Activity</p>
+                <p className="text-[12px] text-fg-muted tabular-nums">{recent.length}</p>
+              </div>
+              <div className="flex flex-wrap gap-1.5 mt-3">
+                {[
+                  ['all', 'All'],
+                  ['scan', 'Scans'],
+                  ['service_view', 'Opens'],
+                  ['booking', 'Bookings'],
+                ].map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setFeed(id)}
+                    className="px-2.5 py-1 rounded-full text-[12px] font-medium"
+                    style={feed === id
+                      ? { background: 'var(--brand)', color: 'var(--invert-text, #fff)' }
+                      : { background: 'var(--surface)', color: 'var(--text-secondary)', border: '1px solid var(--border)' }}
+                  >
+                    {label} {counts[id]}
+                  </button>
+                ))}
+              </div>
+              {recent.length === 0 ? (
+                <p className="text-sm text-fg-muted py-8">No activity in this range.</p>
+              ) : (
+                <ul className="mt-3 divide-y" style={{ borderColor: 'var(--border)' }}>
+                  {recent.map((row, index) => (
+                    <li key={`${row.at}-${index}`} className="flex items-baseline justify-between gap-3 py-2.5">
+                      <p className="text-[13px] text-fg min-w-0 truncate">{REPORT_KINDS[row.kind] || row.kind}{row.serviceName ? ` · ${row.serviceName}` : ''}</p>
+                      <p className="text-[11px] text-fg-muted whitespace-nowrap">{whenLabel(row.at)}</p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+
+          <div className="rounded-2xl p-5" style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}>
+            <p className="text-[15px] font-semibold text-fg mb-3">Days with traffic</p>
+            {activeDays.length === 0 ? (
+              <p className="text-sm text-fg-muted py-6">Nothing recorded in this range.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-[13px]">
+                  <thead>
+                    <tr className="text-[11px] text-fg-muted">
+                      <th className="font-medium py-2 pr-3">Day</th>
+                      <th className="font-medium py-2 pr-3">QR scans</th>
+                      <th className="font-medium py-2 pr-3">Services opened</th>
+                      <th className="font-medium py-2">Bookings</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {activeDays.map(day => (
+                      <tr key={day.day} style={{ borderTop: '1px solid var(--border)' }}>
+                        <td className="py-2 pr-3 text-fg">{day.label}</td>
+                        <td className="py-2 pr-3 tabular-nums text-fg">{day.scans}</td>
+                        <td className="py-2 pr-3 tabular-nums text-fg">{day.views}</td>
+                        <td className="py-2 tabular-nums text-fg">{day.bookings}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+export default function ServicesPage() {
+  const user = useAuth(s => s.user)
+  const role = user?.role
+  const desk = useDeskSalon()
+  const salon = desk.salons.find(item => item.id === desk.salonId) || desk.salons[0]
+  const publicUrl = cataloguePublicUrl(salon?.slug)
+  const openUrl = catalogueOpenUrl(salon?.slug)
+  const [qr, setQr] = useState('')
+  const [copied, setCopied] = useState(false)
+  const [reportOpen, setReportOpen] = useState(false)
+  const [reportDays, setReportDays] = useState(30)
+  const [report, setReport] = useState(null)
+  const [reportError, setReportError] = useState('')
+  const [bgOpen, setBgOpen] = useState(false)
+  const [hoursOpen, setHoursOpen] = useState(false)
+  const [opensAt, setOpensAt] = useState('')
+  const [closesAt, setClosesAt] = useState('')
+  const [savingLook, setSavingLook] = useState(false)
+  const [lookError, setLookError] = useState('')
+  const [hoursNote, setHoursNote] = useState('')
+  const [bgNote, setBgNote] = useState('')
+  const bootstrap = useAuth(s => s.bootstrap)
+  const canEdit = role !== 'staff'
+  const currentBg = catalogueBackground(salon?.catalogueBg)
+
+  useEffect(() => {
+    setOpensAt(String(salon?.opensAt || '').slice(0, 5))
+    setClosesAt(String(salon?.closesAt || '').slice(0, 5))
+  }, [salon?.id, salon?.opensAt, salon?.closesAt])
+
+  const saveSalonLook = async (payload) => {
+    if (!desk.salonId) return
+    setSavingLook(true)
+    setLookError('')
+    try {
+      await patch(`/salons/${desk.salonId}`, payload)
+      await bootstrap()
+      if (payload.opensAt && payload.closesAt) {
+        setHoursNote('Saved. Customers will see Open or Closed, and the closing time, on the catalogue.')
+      }
+      if (payload.catalogueBg) {
+        const chosen = catalogueBackground(payload.catalogueBg)
+        setBgNote(`Saved. Customers will see the ${chosen.name} background on the catalogue.`)
+      }
+    } catch (err) {
+      setLookError(err.message || 'Could not save')
+    } finally {
+      setSavingLook(false)
+    }
+  }
+
+  const hoursLabel = (value) => {
+    const raw = String(value || '').slice(0, 5)
+    if (!/^\d{2}:\d{2}$/.test(raw)) return ''
+    const [hour, minute] = raw.split(':').map(Number)
+    const suffix = hour >= 12 ? 'PM' : 'AM'
+    return `${hour % 12 || 12}:${String(minute).padStart(2, '0')} ${suffix}`
+  }
+
+  useEffect(() => {
+    if (!publicUrl) { setQr(''); return }
+    let live = true
+    QRCode.toDataURL(publicUrl, { width: 168, margin: 1 }).then(url => { if (live) setQr(url) }).catch(() => { if (live) setQr('') })
+    return () => { live = false }
+  }, [publicUrl])
+
+  useEffect(() => {
+    if (!reportOpen || !desk.salonId) return
+    let live = true
+    setReport(null)
+    setReportError('')
+    get(`/catalogue-report?salonId=${desk.salonId}&days=${reportDays}`)
+      .then(data => { if (live) setReport(data) })
+      .catch(err => { if (live) setReportError(err.message) })
+    return () => { live = false }
+  }, [reportOpen, reportDays, desk.salonId])
+
+  return (
+    <div className="space-y-4">
+      <p className="text-[13px] text-fg-muted">Each service price can include GST or exclude GST. Including GST is the default.</p>
+      {publicUrl && (
+        <div className="rounded-2xl p-4 flex flex-wrap items-center gap-4" style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}>
+          {qr ? <img src={qr} alt="Customer catalogue QR" className="w-[84px] h-[84px] rounded-xl" /> : <div className="w-[84px] h-[84px] rounded-xl" style={{ background: 'var(--surface)' }} />}
+          <div className="min-w-0 flex-1">
+            <p className="text-[14px] font-semibold text-fg">Customer catalogue</p>
+            <p className="text-[12px] text-fg mt-1 break-all">{publicUrl}</p>
+            <div className="flex flex-wrap gap-2 mt-2">
+              <button
+                type="button"
+                className="btn-ghost px-3 py-1.5 rounded-lg text-[12px] inline-flex items-center gap-1.5"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(publicUrl)
+                    setCopied(true)
+                    setTimeout(() => setCopied(false), 1500)
+                  } catch { /* clipboard may be blocked */ }
+                }}
+              >
+                <Copy size={13} /> {copied ? 'Copied' : 'Copy link'}
+              </button>
+              <a href={openUrl || publicUrl} target="_blank" rel="noreferrer" className="btn-ghost px-3 py-1.5 rounded-lg text-[12px] inline-flex items-center gap-1.5">
+                <ExternalLink size={13} /> Open catalogue
+              </a>
+              <button
+                type="button"
+                className="btn-ghost px-3 py-1.5 rounded-lg text-[12px] inline-flex items-center gap-1.5"
+                aria-expanded={reportOpen}
+                onClick={() => setReportOpen(open => !open)}
+                style={reportOpen ? { background: 'var(--danger)', borderColor: 'var(--danger)', color: '#fff' } : undefined}
+              >
+                <FileText size={13} /> {reportOpen ? 'Close report' : 'Catalogue report'}
+              </button>
+              {canEdit && (
+                <button
+                  type="button"
+                  className="btn-ghost px-3 py-1.5 rounded-lg text-[12px] inline-flex items-center gap-1.5"
+                  aria-expanded={bgOpen}
+                  onClick={() => { setBgOpen(open => !open); setHoursOpen(false); setBgNote('') }}
+                  style={bgOpen ? { background: 'var(--text-primary)', borderColor: 'var(--text-primary)', color: '#fff' } : undefined}
+                >
+                  <Image size={13} /> {bgOpen ? 'Close background' : 'Background'}
+                </button>
+              )}
+              {canEdit && (
+                <button
+                  type="button"
+                  className="btn-ghost px-3 py-1.5 rounded-lg text-[12px] inline-flex items-center gap-1.5"
+                  aria-expanded={hoursOpen}
+                  onClick={() => { setHoursOpen(open => !open); setBgOpen(false); setHoursNote(''); setBgNote('') }}
+                  style={hoursOpen ? { background: 'var(--text-primary)', borderColor: 'var(--text-primary)', color: '#fff' } : undefined}
+                >
+                  <Clock size={13} /> {hoursOpen ? 'Close hours' : 'Hours'}
+                </button>
+              )}
+            </div>
+            {lookError && <p className="text-[12px] mt-2" style={{ color: 'var(--danger)' }}>{lookError}</p>}
+            {salon?.opensAt && salon?.closesAt && (
+              <p className="text-[12px] text-fg-muted mt-2">
+                Customers see {hoursLabel(salon.opensAt)} to {hoursLabel(salon.closesAt)} on the catalogue, including closing time.
+              </p>
+            )}
+            <p className="text-[12px] text-fg-muted mt-1">
+              Customers see the {currentBg.name} background on the catalogue.
+            </p>
+            {hoursOpen && canEdit && (
+              <div className="mt-3 flex flex-wrap items-end gap-2">
+                <label className="text-[12px] text-fg-muted">
+                  Opening time
+                  <input type="time" value={opensAt} onChange={e => setOpensAt(e.target.value)} className="input-field text-sm mt-1 block" />
+                </label>
+                <label className="text-[12px] text-fg-muted">
+                  Closing time
+                  <input type="time" value={closesAt} onChange={e => setClosesAt(e.target.value)} className="input-field text-sm mt-1 block" />
+                </label>
+                <button
+                  type="button"
+                  disabled={savingLook || !opensAt || !closesAt}
+                  className="btn-primary px-3 py-1.5 rounded-lg text-[12px]"
+                  onClick={() => saveSalonLook({ opensAt, closesAt })}
+                >
+                  Save hours
+                </button>
+                <p className="text-[12px] text-fg-muted w-full">
+                  After you save, customers see Open or Closed and the closing time on the public catalogue. Appointments can be booked until closing time.
+                </p>
+                {hoursNote && <p className="text-[12px] w-full" style={{ color: 'var(--success)' }}>{hoursNote}</p>}
+              </div>
+            )}
+            {bgOpen && canEdit && (
+              <div className="mt-3">
+                <p className="text-[12px] text-fg-muted mb-2">
+                  Choose a background. After you save, customers see it on the public catalogue header.
+                </p>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  {CATALOGUE_BACKGROUNDS.map(item => {
+                    const on = currentBg.id === item.id
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        disabled={savingLook}
+                        onClick={() => saveSalonLook({ catalogueBg: item.id })}
+                        className="rounded-xl overflow-hidden text-left"
+                        style={{ border: on ? '2px solid var(--text-primary)' : '1px solid var(--card-border)' }}
+                      >
+                        <img src={item.image} alt="" className="w-full h-16 object-cover" />
+                        <span className="block px-2 py-1.5 text-[11px] font-medium text-fg">{item.name}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+                {bgNote && <p className="text-[12px] mt-2" style={{ color: 'var(--success)' }}>{bgNote}</p>}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+      {reportOpen ? (
+        <CatalogueReport report={report} error={reportError} days={reportDays} onDays={setReportDays} />
+      ) : (
+        <div className="space-y-4">
+          <SalonPicker {...desk} />
+          <CatalogueSetup salonId={desk.salonId} canEdit={canEdit} />
+        </div>
+      )}
+    </div>
+  )
+}

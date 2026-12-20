@@ -1,0 +1,604 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { ArrowLeft, FolderPlus, Pencil, Plus, Search, Trash2 } from 'lucide-react'
+import { del, get, patch, post } from '../../lib/api'
+import { categoryIcon, categoryShortName, inferForWhom } from '../../data/serviceCatalogue'
+import { inr } from '../../pages/dashboard/useDeskSalon.jsx'
+
+const GST_RATES = [5, 12, 18, 0]
+const DURATIONS = [15, 20, 30, 45, 60, 90, 120]
+
+function durationOptions(current) {
+  const minutes = Number(current)
+  const list = DURATIONS.includes(minutes) || !minutes ? [...DURATIONS] : [...DURATIONS, minutes]
+  return list.sort((a, b) => a - b)
+}
+const emptyService = {
+  name: '',
+  categoryId: '',
+  durationMinutes: 30,
+  price: '',
+  gstRate: 5,
+  gstIncluded: true,
+  forWhom: 'all',
+  description: '',
+}
+
+function namesMatch(a, b) {
+  return String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase()
+}
+
+function Field({ label, hint, children }) {
+  return (
+    <label className="block">
+      <span className="flex items-baseline justify-between gap-2 mb-1.5">
+        <span className="text-[12px] font-medium text-fg">{label}</span>
+        {hint && <span className="text-[11px] text-fg-muted">{hint}</span>}
+      </span>
+      {children}
+    </label>
+  )
+}
+
+export default function CatalogueSetup({ salonId, canEdit = true, compact = false }) {
+  const [suggestions, setSuggestions] = useState([])
+  const [categories, setCategories] = useState(null)
+  const [services, setServices] = useState(null)
+  const [query, setQuery] = useState('')
+  const [openKey, setOpenKey] = useState('')
+  const [error, setError] = useState('')
+  const [formError, setFormError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [serviceOpen, setServiceOpen] = useState(false)
+  const [categoryOpen, setCategoryOpen] = useState(false)
+  const [editing, setEditing] = useState(null)
+  const [form, setForm] = useState(emptyService)
+  const [categoryName, setCategoryName] = useState('')
+
+  const load = useCallback(async () => {
+    if (!salonId) return
+    const q = `salonId=${salonId}`
+    try {
+      const [packs, cats, rows] = await Promise.all([
+        get('/catalogue-suggestions').catch(() => []),
+        get(`/service-categories?${q}`).catch(() => []),
+        get(`/services?${q}`),
+      ])
+      setSuggestions(packs || [])
+      setCategories(cats || [])
+      setServices(rows || [])
+      setError('')
+    } catch (err) {
+      setError(err.message)
+    }
+  }, [salonId])
+
+  useEffect(() => { load() }, [load])
+
+  const salonNames = useMemo(
+    () => new Set((services || []).map(row => String(row.name || '').trim().toLowerCase())),
+    [services],
+  )
+
+  const tiles = useMemo(() => {
+    const used = new Set()
+    const fromSuggestions = (suggestions || []).map(pack => {
+      const match = (categories || []).find(cat => namesMatch(cat.name, pack.label) || namesMatch(cat.name, pack.name))
+      if (match) used.add(String(match.id))
+      const count = match
+        ? (services || []).filter(row => String(row.categoryId) === String(match.id)).length
+        : 0
+      return {
+        key: match ? String(match.id) : `suggest:${pack.label}`,
+        id: match?.id || null,
+        name: match?.name || pack.label,
+        label: pack.label,
+        icon: match?.icon || pack.icon,
+        sortOrder: pack.sortOrder ?? 0,
+        selected: Boolean(match),
+        count,
+        suggestion: pack,
+      }
+    })
+    const extras = (categories || [])
+      .filter(cat => !used.has(String(cat.id)))
+      .map(cat => ({
+        key: String(cat.id),
+        id: cat.id,
+        name: cat.name,
+        label: categoryShortName(cat.name),
+        icon: cat.icon,
+        sortOrder: cat.sortOrder ?? 999,
+        selected: true,
+        count: (services || []).filter(row => String(row.categoryId) === String(cat.id)).length,
+        suggestion: null,
+      }))
+    return [...fromSuggestions, ...extras].sort((a, b) => a.sortOrder - b.sortOrder || a.label.localeCompare(b.label))
+  }, [suggestions, categories, services])
+
+  const openTile = tiles.find(tile => (
+    tile.key === openKey
+    || (tile.id && String(tile.id) === String(openKey))
+    || `suggest:${tile.label}` === openKey
+  )) || null
+
+  const searchHits = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return []
+    const hits = []
+    for (const pack of suggestions || []) {
+      for (const item of pack.services || []) {
+        if (!String(item.name || '').toLowerCase().includes(q)) continue
+        hits.push({
+          kind: salonNames.has(String(item.name).toLowerCase()) ? 'owned' : 'suggestion',
+          name: item.name,
+          category: pack.label,
+          durationMinutes: item.durationMinutes,
+          price: item.price,
+          forWhom: item.forWhom,
+          pack,
+        })
+      }
+    }
+    for (const row of services || []) {
+      if (!`${row.name} ${row.category || ''}`.toLowerCase().includes(q)) continue
+      if (hits.some(hit => namesMatch(hit.name, row.name))) continue
+      hits.push({
+        kind: 'owned',
+        name: row.name,
+        category: row.category,
+        durationMinutes: row.durationMinutes,
+        price: row.price,
+        row,
+      })
+    }
+    return hits
+  }, [query, suggestions, services, salonNames])
+
+  const ensureCategory = async (tile) => {
+    if (tile.id) return tile.id
+    const created = await post('/service-categories', {
+      salonId,
+      name: tile.label,
+      icon: tile.icon || 'sparkles',
+      sortOrder: tile.sortOrder || 0,
+    })
+    return created.id
+  }
+
+  const openCategory = async (tile) => {
+    setError('')
+    try {
+      let id = tile.id
+      if (canEdit && !id) {
+        id = await ensureCategory(tile)
+        await load()
+      }
+      setOpenKey(id ? String(id) : tile.key)
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  const startAdd = ({ name = '', categoryId = '', durationMinutes = 30, price = '', description = '', forWhom = '' } = {}) => {
+    const categoryName = (categories || []).find(cat => String(cat.id) === String(categoryId || openTile?.id))?.name || openTile?.label || ''
+    setEditing(null)
+    setForm({
+      ...emptyService,
+      name,
+      categoryId: categoryId || openTile?.id || (categories || [])[0]?.id || '',
+      durationMinutes,
+      price,
+      description,
+      forWhom: forWhom || inferForWhom(name, categoryName),
+    })
+    setFormError('')
+    setServiceOpen(true)
+  }
+
+  const startEdit = (row) => {
+    setEditing(row.id)
+    setForm({
+      name: row.name,
+      categoryId: row.categoryId || '',
+      durationMinutes: row.durationMinutes,
+      price: row.price,
+      gstRate: row.gstRate ?? 5,
+      gstIncluded: row.gstIncluded !== false,
+      forWhom: row.forWhom || inferForWhom(row.name, row.category),
+      description: row.description || '',
+    })
+    setFormError('')
+    setServiceOpen(true)
+  }
+
+  const saveService = async (e) => {
+    e.preventDefault()
+    if (!salonId) return
+    const name = form.name.trim()
+    if (!name) { setFormError('Enter a service name'); return }
+    if (salonNames.has(name.toLowerCase()) && !(editing && namesMatch((services || []).find(row => row.id === editing)?.name, name))) {
+      setFormError('A service with this name already exists')
+      return
+    }
+    setSaving(true)
+    setFormError('')
+    try {
+      let categoryId = form.categoryId
+      if (!categoryId && openTile) categoryId = await ensureCategory(openTile)
+      const selected = (categories || []).find(cat => String(cat.id) === String(categoryId))
+      const body = {
+        name,
+        categoryId: categoryId || null,
+        category: selected?.name || openTile?.label || 'General',
+        durationMinutes: Number(form.durationMinutes),
+        price: Number(form.price),
+        gstRate: form.gstIncluded ? 18 : (Number(form.gstRate) || 0),
+        gstIncluded: Boolean(form.gstIncluded),
+        forWhom: form.forWhom || 'all',
+        description: form.description.trim() || null,
+      }
+      if (editing) await patch(`/services/${editing}`, body)
+      else await post('/services', { ...body, salonId })
+      setServiceOpen(false)
+      setEditing(null)
+      load()
+    } catch (err) {
+      setFormError(err.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const saveCategory = async (e) => {
+    e.preventDefault()
+    const name = categoryName.trim()
+    if (!name) { setFormError('Enter a category name'); return }
+    setSaving(true)
+    setFormError('')
+    try {
+      const created = await post('/service-categories', {
+        salonId,
+        name,
+        icon: 'sparkles',
+        sortOrder: 200,
+      })
+      setCategoryOpen(false)
+      setCategoryName('')
+      setOpenKey(String(created.id))
+      load()
+    } catch (err) {
+      setFormError(err.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const removeService = async (row) => {
+    if (!window.confirm(`Remove “${row.name}” from the catalogue?`)) return
+    setError('')
+    try {
+      await del(`/services/${row.id}`)
+      load()
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  const removeCategory = async (tile) => {
+    if (!tile.id) return
+    if (!window.confirm(`Remove “${tile.label}” and its services from this salon?`)) return
+    setError('')
+    try {
+      await del(`/service-categories/${tile.id}`)
+      if (openKey === tile.key) setOpenKey('')
+      load()
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  const toggleActive = async (row) => {
+    try {
+      await patch(`/services/${row.id}`, { isActive: !row.isActive })
+      load()
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  const categoryServices = useMemo(() => {
+    if (!openTile?.id) return []
+    return (services || []).filter(row => String(row.categoryId) === String(openTile.id))
+  }, [openTile, services])
+
+  const unusedSuggestions = useMemo(() => {
+    const pack = openTile?.suggestion
+    if (!pack) return []
+    return (pack.services || []).filter(item => !salonNames.has(String(item.name).toLowerCase()))
+  }, [openTile, salonNames])
+
+  if (!salonId) return <p className="text-sm text-fg-muted">No salon is linked to this account yet.</p>
+  if (categories === null || services === null) {
+    return <div className="rounded-2xl h-40 animate-pulse" style={{ background: 'var(--surface)' }} />
+  }
+
+  return (
+    <div className="space-y-4">
+      {!compact && (
+        <div>
+          <h2 className="text-[22px] font-semibold text-fg tracking-tight">Salon catalogue</h2>
+          <p className="text-[13px] text-fg-muted mt-0.5">Pick the categories you offer, then add only the services you provide.</p>
+        </div>
+      )}
+
+      {error && <p className="text-sm" style={{ color: 'var(--danger)' }}>{error}</p>}
+
+      <div className="flex flex-col sm:flex-row gap-2">
+        <div className="relative flex-1">
+          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-fg-muted pointer-events-none" />
+          <input
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            placeholder="Search services across every category"
+            aria-label="Search catalogue"
+            className="input-field pl-9 text-sm py-2 w-full"
+          />
+        </div>
+        {canEdit && (
+          <div className="flex gap-2">
+            <button type="button" onClick={() => { setCategoryName(''); setFormError(''); setCategoryOpen(true) }} className="btn-ghost px-3 py-2 rounded-xl text-sm inline-flex items-center gap-1.5">
+              <FolderPlus size={15} /> Category
+            </button>
+            <button type="button" onClick={() => startAdd()} className="btn-primary px-3 py-2 rounded-xl text-sm inline-flex items-center gap-1.5">
+              <Plus size={15} /> Add service
+            </button>
+          </div>
+        )}
+      </div>
+
+      {query.trim() ? (
+        <div className="rounded-2xl overflow-hidden" style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}>
+          {searchHits.length === 0 ? (
+            <div className="p-5">
+              <p className="text-sm text-fg">No service named “{query.trim()}”.</p>
+              {canEdit && (
+                <button type="button" onClick={() => startAdd({ name: query.trim() })} className="btn-primary mt-3 px-3 py-2 rounded-xl text-sm">
+                  Add “{query.trim()}”
+                </button>
+              )}
+            </div>
+          ) : searchHits.map(hit => (
+            <div key={`${hit.kind}-${hit.category}-${hit.name}`} className="px-4 py-3 flex flex-wrap items-center gap-3" style={{ borderBottom: '1px solid var(--border)' }}>
+              <div className="min-w-0 flex-1">
+                <p className="text-[14px] font-medium text-fg">{hit.name}</p>
+                <p className="text-[12px] text-fg-muted">{hit.category} · {hit.durationMinutes} min · {inr.format(hit.price || 0)}</p>
+              </div>
+              {hit.kind === 'suggestion' && canEdit ? (
+                <button
+                  type="button"
+                  className="btn-primary px-3 py-1.5 rounded-lg text-[12px]"
+                  onClick={async () => {
+                    const tile = tiles.find(item => item.label === hit.category) || { label: hit.category, icon: hit.pack?.icon, sortOrder: hit.pack?.sortOrder }
+                    const categoryId = await ensureCategory(tile)
+                    await load()
+                    startAdd({ name: hit.name, categoryId, durationMinutes: hit.durationMinutes, price: hit.price, forWhom: hit.forWhom })
+                  }}
+                >
+                  Add
+                </button>
+              ) : (
+                <span className="text-[12px] text-fg-muted">Already in catalogue</span>
+              )}
+            </div>
+          ))}
+        </div>
+      ) : openTile ? (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={() => setOpenKey('')} className="btn-ghost px-3 py-2 rounded-xl text-sm inline-flex items-center gap-1.5">
+              <ArrowLeft size={15} /> Categories
+            </button>
+            <div className="min-w-0 flex-1">
+              <p className="text-[18px] font-semibold text-fg">{openTile.label}</p>
+              <p className="text-[12px] text-fg-muted">{categoryServices.length} service{categoryServices.length === 1 ? '' : 's'} in this salon</p>
+            </div>
+            {canEdit && openTile.id && (
+              <button type="button" onClick={() => removeCategory(openTile)} className="btn-ghost px-3 py-2 rounded-xl text-sm" style={{ color: 'var(--danger)' }}>
+                Remove category
+              </button>
+            )}
+          </div>
+
+          {categoryServices.length > 0 && (
+            <div className="rounded-2xl overflow-hidden" style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}>
+              {categoryServices.map(row => (
+                <div key={row.id} className="px-4 py-3 flex flex-wrap items-center gap-3" style={{ borderBottom: '1px solid var(--border)' }}>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[14px] font-medium text-fg">{row.name}</p>
+                    <p className="text-[12px] text-fg-muted">
+                      {inr.format(row.price || 0)} · {row.durationMinutes} min · {row.forWhom === 'women' ? 'Women' : row.forWhom === 'men' ? 'Men' : 'All'} · {row.gstIncluded ? 'Including GST' : `Excluding GST ${Number(row.gstRate) || 0}%`} · {row.isActive === false ? 'Inactive' : 'Active'}
+                    </p>
+                    {row.description && <p className="text-[12px] text-fg-muted mt-0.5">{row.description}</p>}
+                  </div>
+                  {canEdit && (
+                    <div className="flex items-center gap-1.5">
+                      <button type="button" onClick={() => toggleActive(row)} className="btn-ghost px-2.5 py-1.5 rounded-lg text-[12px]">
+                        {row.isActive === false ? 'Activate' : 'Deactivate'}
+                      </button>
+                      <button type="button" onClick={() => startEdit(row)} className="btn-ghost px-2.5 py-1.5 rounded-lg text-[12px] inline-flex items-center gap-1">
+                        <Pencil size={13} /> Edit
+                      </button>
+                      <button type="button" onClick={() => removeService(row)} className="btn-ghost px-2.5 py-1.5 rounded-lg text-[12px] inline-flex items-center gap-1" style={{ color: 'var(--danger)' }}>
+                        <Trash2 size={13} /> Remove
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {canEdit && unusedSuggestions.length > 0 && (
+            <div>
+              <p className="text-[13px] font-medium text-fg mb-2">Suggested services</p>
+              <div className="grid sm:grid-cols-2 gap-2">
+                {unusedSuggestions.map(item => (
+                  <button
+                    key={item.name}
+                    type="button"
+                    onClick={async () => {
+                      const categoryId = await ensureCategory(openTile)
+                      startAdd({ name: item.name, categoryId, durationMinutes: item.durationMinutes, price: item.price, forWhom: item.forWhom })
+                    }}
+                    className="text-left rounded-2xl p-3"
+                    style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}
+                  >
+                    <p className="text-[14px] font-medium text-fg">{item.name}</p>
+                    <p className="text-[12px] text-fg-muted mt-0.5">Suggested {inr.format(item.price)} · {item.durationMinutes} min</p>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {categoryServices.length === 0 && unusedSuggestions.length === 0 && (
+            <p className="text-sm text-fg-muted">No services in this category yet. Add one to get started.</p>
+          )}
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3">
+          {tiles.map(tile => {
+            const Icon = categoryIcon(tile.icon)
+            return (
+              <button
+                key={tile.key}
+                type="button"
+                onClick={() => openCategory(tile)}
+                className="text-left rounded-2xl p-4 min-h-[112px]"
+                style={{
+                  background: 'var(--card-bg)',
+                  border: tile.selected ? '1px solid var(--brand)' : '1px solid var(--card-border)',
+                }}
+              >
+                <span className="inline-flex items-center justify-center w-9 h-9 rounded-xl mb-3" style={{ background: 'var(--surface)' }}>
+                  <Icon size={16} />
+                </span>
+                <p className="text-[15px] font-semibold text-fg">{tile.label}</p>
+                <p className="text-[12px] text-fg-muted mt-1">
+                  {tile.selected ? `${tile.count} service${tile.count === 1 ? '' : 's'}` : 'Tap to set up'}
+                </p>
+              </button>
+            )
+          })}
+        </div>
+      )}
+
+      {serviceOpen && (
+        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center p-4" style={{ background: 'rgba(10,10,10,0.35)' }}>
+          <form onSubmit={saveService} className="w-full max-w-md rounded-2xl p-5 space-y-3" style={{ background: 'var(--card-bg)' }}>
+            <p className="text-[16px] font-semibold text-fg">{editing ? 'Edit service' : 'Add service'}</p>
+            {formError && <p className="text-sm" style={{ color: 'var(--danger)' }}>{formError}</p>}
+            <Field label="Service name">
+              <input className="input-field w-full" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} />
+            </Field>
+            <Field label="Category">
+              <select className="input-field w-full" value={form.categoryId} onChange={e => setForm({ ...form, categoryId: e.target.value })}>
+                <option value="">Select category</option>
+                {(categories || []).map(cat => <option key={cat.id} value={cat.id}>{categoryShortName(cat.name)}</option>)}
+              </select>
+            </Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Price" hint={form.gstIncluded ? '₹ including GST' : '₹ excluding GST'}>
+                <input className="input-field w-full" type="number" min="0" value={form.price} onChange={e => setForm({ ...form, price: e.target.value })} />
+              </Field>
+              <Field label="Duration" hint="minutes">
+                <select className="input-field w-full" value={form.durationMinutes} onChange={e => setForm({ ...form, durationMinutes: e.target.value })}>
+                  {durationOptions(form.durationMinutes).map(mins => (
+                    <option key={mins} value={mins}>{mins} min</option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+            <div>
+              <p className="text-[12px] font-medium text-fg mb-1.5">GST</p>
+              <div className="grid grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => setForm({ ...form, gstIncluded: true, gstRate: 18 })}
+                  className="px-3 py-2 rounded-xl text-sm font-medium"
+                  style={form.gstIncluded
+                    ? { background: '#111', color: '#fff' }
+                    : { background: 'var(--card-bg)', border: '1px solid var(--card-border)', color: 'var(--text-primary)' }}
+                >
+                  Including GST
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setForm({ ...form, gstIncluded: false, gstRate: form.gstIncluded ? 5 : form.gstRate })}
+                  className="px-3 py-2 rounded-xl text-sm font-medium"
+                  style={!form.gstIncluded
+                    ? { background: '#111', color: '#fff' }
+                    : { background: 'var(--card-bg)', border: '1px solid var(--card-border)', color: 'var(--text-primary)' }}
+                >
+                  Excluding GST
+                </button>
+              </div>
+            </div>
+            {!form.gstIncluded && (
+              <Field label="GST percentage">
+                <select className="input-field w-full" value={form.gstRate} onChange={e => setForm({ ...form, gstRate: e.target.value })}>
+                  {GST_RATES.map(rate => <option key={rate} value={rate}>{rate}%</option>)}
+                </select>
+              </Field>
+            )}
+            <div>
+              <p className="text-[12px] font-medium text-fg mb-1.5">For</p>
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  ['all', 'All'],
+                  ['women', 'Women'],
+                  ['men', 'Men'],
+                ].map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setForm({ ...form, forWhom: id })}
+                    className="px-3 py-2 rounded-xl text-sm font-medium"
+                    style={form.forWhom === id
+                      ? { background: '#111', color: '#fff' }
+                      : { background: 'var(--card-bg)', border: '1px solid var(--card-border)', color: 'var(--text-primary)' }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <Field label="Description" hint="optional">
+              <textarea className="input-field w-full min-h-[72px]" value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} />
+            </Field>
+            <div className="flex gap-2 pt-1">
+              <button type="button" onClick={() => setServiceOpen(false)} className="btn-ghost flex-1 px-3 py-2 rounded-xl text-sm">Cancel</button>
+              <button type="submit" disabled={saving} className="btn-primary flex-1 px-3 py-2 rounded-xl text-sm">{saving ? 'Saving…' : 'Save'}</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {categoryOpen && (
+        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center p-4" style={{ background: 'rgba(10,10,10,0.35)' }}>
+          <form onSubmit={saveCategory} className="w-full max-w-md rounded-2xl p-5 space-y-3" style={{ background: 'var(--card-bg)' }}>
+            <p className="text-[16px] font-semibold text-fg">Add category</p>
+            {formError && <p className="text-sm" style={{ color: 'var(--danger)' }}>{formError}</p>}
+            <Field label="Category name">
+              <input className="input-field w-full" value={categoryName} onChange={e => setCategoryName(e.target.value)} />
+            </Field>
+            <div className="flex gap-2 pt-1">
+              <button type="button" onClick={() => setCategoryOpen(false)} className="btn-ghost flex-1 px-3 py-2 rounded-xl text-sm">Cancel</button>
+              <button type="submit" disabled={saving} className="btn-primary flex-1 px-3 py-2 rounded-xl text-sm">{saving ? 'Saving…' : 'Save'}</button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  )
+}
