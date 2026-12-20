@@ -44,8 +44,8 @@ class Settings(BaseSettings):
     login_rate_window_seconds: int = 60
 
     # CORS / frontend
-    cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:5173"]
-    frontend_url: str = "http://localhost:5173"
+    cors_origins: Annotated[list[str], NoDecode] = ["https://manage.keeng.app"]
+    frontend_url: str = "https://manage.keeng.app"
 
     # Email
     email_backend: Literal["console", "smtp"] = "console"
