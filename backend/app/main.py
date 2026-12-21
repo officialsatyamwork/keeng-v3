@@ -11,13 +11,34 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
+from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.api.routes import auth, bookings, commerce, dashboard, onboarding, platform, salons, settings, subscriptions, users, whatsapp
 from app.core.config import get_settings
 from app.core.errors import register_error_handlers
 from app.core.logging import request_id_ctx, setup_logging
 from app.db.session import dispose_engine, get_engine, get_sessionmaker
-from app.services.uploads import uploads_root
+from app.services.uploads import MAX_LOGO_BYTES, uploads_root
+
+# A 1.5 MB logo is posted as a base64 data-URL, about 4/3 larger, plus JSON overhead.
+MAX_REQUEST_BYTES = ((MAX_LOGO_BYTES + 2) // 3) * 4 + 64_000
+
+
+class _RequestSizeLimitMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next):
+        raw_length = request.headers.get("content-length")
+        if raw_length:
+            try:
+                length = int(raw_length)
+            except ValueError:
+                length = 0
+            if length > MAX_REQUEST_BYTES:
+                return JSONResponse(
+                    {"error": {"code": "payload_too_large", "message": "Request is too large"}},
+                    status_code=413,
+                )
+        return await call_next(request)
+
 
 log = logging.getLogger("app.access")
 job_log = logging.getLogger("app.whatsapp")
@@ -103,6 +124,7 @@ def create_app() -> FastAPI:
     )
 
     app.add_middleware(GZipMiddleware, minimum_size=1024)
+    app.add_middleware(_RequestSizeLimitMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=s.cors_origins,

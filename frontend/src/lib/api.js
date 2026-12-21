@@ -44,6 +44,12 @@ async function raw(path, { method = 'GET', body, headers = {}, auth = true, sign
   }
   if (res.status === 204) return { res, data: null }
   const data = await res.json().catch(() => null)
+  if (res.status === 413 && !data?.error) {
+    return {
+      res,
+      data: { error: { code: 'payload_too_large', message: 'The logo upload is too large for the server. Use an image under 1.5 MB.' } },
+    }
+  }
   return { res, data }
 }
 

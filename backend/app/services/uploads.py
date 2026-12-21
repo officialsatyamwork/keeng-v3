@@ -11,7 +11,8 @@ from app.core.config import get_settings
 from app.core.errors import AppError
 
 _DATA_URL = re.compile(r"^data:(image/(?:png|jpeg|jpg|webp));base64,(.+)$", re.IGNORECASE | re.DOTALL)
-_MAX_BYTES = 1_500_000  # ~1.5 MB
+MAX_LOGO_BYTES = 1_500_000  # 1.5 MB
+_MAX_BYTES = MAX_LOGO_BYTES
 
 
 def uploads_root() -> Path:
