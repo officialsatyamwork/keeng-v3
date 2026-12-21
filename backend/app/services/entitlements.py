@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import Forbidden
@@ -171,21 +172,37 @@ async def ensure_master_admin(db: AsyncSession) -> None:
 
 
 async def ensure_defaults(db: AsyncSession) -> BillingConfig:
+    # Concurrent API workers can both miss the singleton row; ignore the loser.
+    await db.execute(
+        pg_insert(BillingConfig)
+        .values(id=1, trial_days_x=DEFAULT_TRIAL_DAYS, pro_plan_amount_y=DEFAULT_PRO_AMOUNT)
+        .on_conflict_do_nothing(index_elements=["id"])
+    )
     config = await db.get(BillingConfig, 1)
     if config is None:
-        config = BillingConfig(id=1, trial_days_x=DEFAULT_TRIAL_DAYS, pro_plan_amount_y=DEFAULT_PRO_AMOUNT)
-        db.add(config)
-        await db.flush()
-    existing = {row.key: row for row in (await db.scalars(select(Feature))).all()}
-    for key, label, group, desc, order in FEATURE_DEFS:
-        row = existing.get(key)
-        if row is None:
-            db.add(Feature(key=key, label=label, group_key=group, description=desc, sort_order=order))
-        else:
-            row.label = label
-            row.group_key = group
-            row.description = desc
-            row.sort_order = order
+        raise RuntimeError("billing_config row 1 is missing after seed")
+    feature_rows = [
+        {
+            "key": key,
+            "label": label,
+            "group_key": group,
+            "description": desc,
+            "sort_order": order,
+        }
+        for key, label, group, desc, order in FEATURE_DEFS
+    ]
+    feature_insert = pg_insert(Feature).values(feature_rows)
+    await db.execute(
+        feature_insert.on_conflict_do_update(
+            index_elements=["key"],
+            set_={
+                "label": feature_insert.excluded.label,
+                "group_key": feature_insert.excluded.group_key,
+                "description": feature_insert.excluded.description,
+                "sort_order": feature_insert.excluded.sort_order,
+            },
+        )
+    )
     await db.flush()
     tenants = (await db.scalars(select(Tenant))).all()
     for tenant in tenants:
