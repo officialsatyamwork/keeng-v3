@@ -98,7 +98,7 @@ export default function ServicePicker({
       </div>
 
       {!q && (
-        <div className={`flex flex-wrap flex-shrink-0 ${compact ? 'gap-1' : 'gap-1'}`}>
+        <div className={`flex flex-wrap items-center flex-shrink-0 ${compact ? 'gap-1' : 'gap-1'}`}>
           {groups.map(group => {
             const selected = active && group.name === active.name
             return (
@@ -123,13 +123,13 @@ export default function ServicePicker({
         style={{ border: '1px solid var(--border)', background: 'var(--card-bg, #fff)' }}
       >
         <div
-          className={`${compact ? 'px-2.5 py-1' : 'px-3 py-2'} flex items-center justify-between gap-2 flex-shrink-0`}
+          className={`${compact ? 'px-2.5 py-1' : 'px-3 py-2'} grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 flex-shrink-0`}
           style={{ borderBottom: '1px solid var(--border)', background: 'var(--surface)' }}
         >
           <p className="text-[12px] font-semibold text-fg truncate">
             {q ? `Results for “${query.trim()}”` : (active?.name || 'Services')}
           </p>
-          <p className="text-[11px] text-fg-muted tabular-nums flex-shrink-0">
+          <p className="text-[11px] text-fg-muted tabular-nums text-right">
             {list.length} {list.length === 1 ? 'service' : 'services'}
           </p>
         </div>
@@ -139,7 +139,7 @@ export default function ServicePicker({
             {q ? `No services match “${query.trim()}”.` : 'No services in this category.'}
           </p>
         ) : (
-          <div className={`${compact ? 'min-h-0 flex-1 overflow-y-auto' : 'max-h-[320px] overflow-y-auto'} divide-y`} style={{ borderColor: 'var(--border)' }}>
+          <div className={`${compact ? 'min-h-0 flex-1 overflow-y-auto' : 'max-h-[348px] overflow-y-auto'} divide-y`} style={{ borderColor: 'var(--border)' }}>
             {list.map(service => {
               const selected = multi
                 ? multi.has(String(service.id))
@@ -150,34 +150,38 @@ export default function ServicePicker({
                   key={service.id}
                   onClick={() => onChange(service.id)}
                   aria-pressed={selected}
-                  className={`w-full text-left ${compact ? 'px-2.5 py-1' : 'px-3 py-2.5'} flex items-center gap-3 transition-colors hover:opacity-95`}
+                  className={`w-full text-left ${compact ? 'px-2.5 py-1' : 'px-3 py-2.5'} grid grid-cols-[16px_minmax(0,1fr)_auto] grid-rows-[auto_auto] items-center gap-x-3 transition-colors hover:opacity-95`}
                   style={selected ? { background: SELECT_SOFT } : undefined}
                 >
                   <span
-                    className="w-4 h-4 rounded flex-shrink-0 flex items-center justify-center"
+                    className="row-span-2 w-4 h-4 rounded flex-shrink-0 flex items-center justify-center self-center"
                     style={selected
                       ? { background: SELECT, color: '#fff' }
                       : { border: '1.5px solid var(--border)', background: 'transparent' }}
                   >
                     {selected && <Check size={10} strokeWidth={3} />}
                   </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-[13px] font-medium text-fg truncate">{service.name}</span>
-                    {q && (
-                      <span className="block text-[11px] text-fg-muted mt-0.5">
-                        {categoryShortName(service._group || service.category || '')}
-                      </span>
+                  <span className="col-start-2 row-start-1 min-w-0 text-[13px] font-medium text-fg truncate leading-5">
+                    {service.name}
+                  </span>
+                  {q ? (
+                    <span className="col-start-2 row-start-2 min-w-0 text-[11px] text-fg-muted truncate leading-4">
+                      {categoryShortName(service._group || service.category || '')}
+                    </span>
+                  ) : (
+                    <span className="col-start-2 row-start-2" aria-hidden="true" />
+                  )}
+                  <span className="col-start-3 row-start-1 text-right leading-5">
+                    {service.priceLabel ? (
+                      <span className="block text-[12px] font-semibold text-fg whitespace-nowrap">{service.priceLabel}</span>
+                    ) : hidePrice ? (
+                      <span className="block text-[11px] text-fg-muted whitespace-nowrap">Amount entered on the visit</span>
+                    ) : (
+                      <span className="block text-[13px] font-semibold text-fg tabular-nums whitespace-nowrap">{inr.format(service.price)}</span>
                     )}
                   </span>
-                  <span className="text-right flex-shrink-0">
-                    {service.priceLabel ? (
-                      <span className="block text-[12px] font-semibold text-fg">{service.priceLabel}</span>
-                    ) : hidePrice ? (
-                      <span className="block text-[11px] text-fg-muted">Amount entered on the visit</span>
-                    ) : (
-                      <span className="block text-[13px] font-semibold text-fg tabular-nums">{inr.format(service.price)}</span>
-                    )}
-                    <span className="block text-[11px] text-fg-muted tabular-nums">{service.durationMinutes} min</span>
+                  <span className="col-start-3 row-start-2 text-right text-[11px] text-fg-muted tabular-nums leading-4 whitespace-nowrap">
+                    {service.durationMinutes} min
                   </span>
                 </button>
               )

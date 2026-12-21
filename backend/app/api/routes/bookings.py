@@ -1051,7 +1051,9 @@ async def list_staff(
     if user.role == Role.staff:
         q = q.where(User.id == user.id)
     people = (await db.scalars(q)).all()
-    show_pay = user.role in CATALOGUE or user.role == Role.staff
+    from app.services.entitlements import payroll_unlocked
+
+    show_pay = (user.role in CATALOGUE or user.role == Role.staff) and await payroll_unlocked(db, user)
     ids = [person.id for person in people]
     skills = (
         await db.execute(
@@ -1152,6 +1154,9 @@ async def update_staff(user_id: uuid.UUID, body: StaffPatch, user: CurrentUser, 
     require_role(user, *CATALOGUE)
     salon = await ensure_salon_access(db, user, salon_id)
     await _assert_staff(db, salon, user_id)
+    from app.services.entitlements import ensure_payroll
+
+    await ensure_payroll(db, user)
     data = body.model_dump(exclude_unset=True)
     if not data:
         raise Conflict("Enter a service or product percent", code="percent_required")
@@ -1271,6 +1276,9 @@ async def pay_staff_month(user_id: uuid.UUID, body: PayoutIn, user: CurrentUser,
     require_role(user, *CATALOGUE)
     salon = await ensure_salon_access(db, user, body.salon_id)
     await _assert_staff(db, salon, user_id)
+    from app.services.entitlements import ensure_payroll
+
+    await ensure_payroll(db, user)
     start, end = _month_bounds(body.month)
     existing = await db.scalar(
         select(StaffPayout).where(
@@ -1321,6 +1329,9 @@ async def staff_payslip(
         raise Forbidden("You do not have permission to do this")
     salon = await ensure_salon_access(db, user, salon_id)
     person = await _assert_staff(db, salon, user_id)
+    from app.services.entitlements import ensure_payroll
+
+    await ensure_payroll(db, user)
     from app.services.money import month_payroll, payslip_pdf
 
     start, end = _month_bounds(month)

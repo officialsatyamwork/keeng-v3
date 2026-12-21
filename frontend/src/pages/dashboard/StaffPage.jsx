@@ -53,15 +53,15 @@ function monthKey() {
 }
 
 export default function StaffPage() {
-  const role = useAuth(s => s.user?.role)
-  const featureState = useAuth(s => s.featureState)
-  const homeOn = useAuth(s => s.user?.featureFlags?.homeService) !== false
+  const user = useAuth(s => s.user)
+  const role = user?.role
+  const homeOn = user?.featureFlags?.homeService !== false
   const canEdit = ['super_admin', 'admin', 'manager', 'employee'].includes(role)
   const canManage = ['platform_admin', 'super_admin', 'admin', 'manager'].includes(role)
   const roleChoices = staffRoleChoices(role)
-  // payroll features locked during trial (staff name+role are always free)
-  const payrollState = featureState('billing') // billing group = operations = trial-gated
-  const payrollLocked = payrollState?.allowed === false
+  // Staff name and role stay on the trial. Payroll columns need a paid Pro plan.
+  const paid = user?.subscription?.status === 'active' || Boolean(user?.subscription?.prepaid)
+  const payrollLocked = !user?.isMasterAdmin && !paid
   const lockMsg = 'Payroll and commission are available on the Pro Plan.'
   const desk = useDeskSalon()
   const [rows, setRows] = useState(null)
@@ -218,7 +218,11 @@ export default function StaffPage() {
 
   return (
     <div className="space-y-5">
-      <p className="text-[13px] text-fg-muted">People who do the work, and how they are paid. Tick Available for home so they appear on a home booking. Commission is counted from paid service and product lines on bills.</p>
+      <p className="text-[13px] text-fg-muted">
+        {payrollLocked
+          ? 'People who do the work. Month pay, commission, payout status, home availability, and staff editing are on the Pro Plan.'
+          : 'People who do the work, and how they are paid. Tick Available for home so they appear on a home booking. Commission is counted from paid service and product lines on bills.'}
+      </p>
       <div className="flex flex-wrap items-center gap-3">
         <SalonPicker {...desk} />
         {canManage && (
@@ -244,7 +248,7 @@ export default function StaffPage() {
         rows={people}
         keyField="userId"
         empty="No staff assigned to this salon yet."
-        onRowClick={row => setSelectedId(row.userId)}
+        onRowClick={payrollLocked ? undefined : row => setSelectedId(row.userId)}
         columns={[
           {
             key: 'fullName',
@@ -311,9 +315,13 @@ export default function StaffPage() {
             render: () => <span className="text-fg-muted text-[11px]">Pro</span>,
           }] : []),
           {
-            key: 'actions',
-            label: 'Actions',
-            render: row => payrollLocked ? null : (
+            key: payrollLocked ? 'edit' : 'actions',
+            label: payrollLocked
+              ? <span className="inline-flex items-center gap-0.5">Edit<ProLock message={lockMsg} /></span>
+              : 'Actions',
+            render: row => payrollLocked
+              ? <span className="text-fg-muted text-[11px]">Pro</span>
+              : (
               <div onClick={e => e.stopPropagation()}>
                 <button type="button" className="btn-ghost px-2.5 py-1 rounded-lg text-[12px]" onClick={() => setSelectedId(row.userId)}>
                   {selectedId === row.userId ? 'Editing' : 'Edit'}

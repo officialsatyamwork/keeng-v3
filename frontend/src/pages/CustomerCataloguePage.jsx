@@ -630,7 +630,7 @@ export default function CustomerCataloguePage() {
   return (
     <div className="min-h-screen" style={{ background: '#fff', color: '#111' }}>
       <div ref={stickyHeaderRef} className="sticky top-0 z-30 bg-[#F5F5F4] sm:bg-white" style={{ borderBottom: '1px solid #EEE' }}>
-        <div className="max-w-[1264px] mx-auto px-4 sm:px-6 h-16 flex items-center gap-3 bg-[#F5F5F4] sm:bg-white">
+        <div className="max-w-[1264px] mx-auto px-4 sm:px-6 min-h-16 py-2 flex items-center gap-3 bg-[#F5F5F4] sm:bg-white">
           <div className="flex items-center gap-2 min-w-0 flex-1 sm:flex-none sm:max-w-[42%]">
             {salon.logoUrl ? (
               <img src={salon.logoUrl} alt="" className="h-9 sm:h-10 w-auto max-w-[72px] object-contain flex-shrink-0" />
@@ -639,7 +639,7 @@ export default function CustomerCataloguePage() {
                 {(displaySalonName(salon.name) || 'S').slice(0, 1)}
               </span>
             )}
-            <p className="text-[22px] sm:text-[24px] font-bold tracking-tight truncate" style={{ color: '#111' }}>{displaySalonName(salon.name)}</p>
+            <p className="text-[20px] sm:text-[24px] font-bold tracking-tight leading-tight break-words" style={{ color: '#111' }}>{displaySalonName(salon.name)}</p>
           </div>
           <div className="relative hidden sm:block flex-1 max-w-xl mx-auto">
             <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" style={{ color: '#8A8A87' }} />
@@ -719,7 +719,7 @@ export default function CustomerCataloguePage() {
       <header className="relative overflow-hidden" style={{ color: '#fff' }}>
         <img src={background.image} alt="" className="absolute inset-0 w-full h-full object-cover" />
         <div className="absolute inset-0" style={{ background: 'linear-gradient(90deg, rgba(8,8,8,0.78) 0%, rgba(8,8,8,0.48) 58%, rgba(8,8,8,0.28) 100%)' }} />
-        <div className="relative max-w-[1264px] mx-auto px-4 sm:px-6 pt-5 sm:pt-8 pb-7 sm:pb-5 min-h-[245px]">
+        <div className="relative max-w-[1264px] mx-auto px-3 sm:px-6 pt-3 sm:pt-8 pb-6 sm:pb-5 sm:min-h-[245px]">
           <div className="flex items-center justify-between gap-3 min-h-10 sm:min-h-0">
             <div className="flex items-center gap-2 min-w-0">
               <Scissors size={15} className="flex-shrink-0" />
@@ -742,7 +742,7 @@ export default function CustomerCataloguePage() {
             </button>
           </div>
 
-          <div className="mt-2 min-w-0">
+          <div className="-mt-1 sm:mt-2 min-w-0">
             <h1 className="font-bold tracking-tight leading-none" style={{ fontSize: 'clamp(32px, 3.5vw, 44px)', lineHeight: 1.05 }}>{displaySalonName(salon.name)}</h1>
             {place && (
               <p className="mt-2 inline-flex items-center gap-1.5 min-w-0 text-[12px] sm:text-[14px]" style={{ color: 'rgba(255,255,255,0.86)' }}>
@@ -812,7 +812,7 @@ export default function CustomerCataloguePage() {
             )}
           </div>
         </div>
-        <svg className="absolute left-0 right-0 bottom-[-1px] w-full h-10" viewBox="0 0 1440 48" preserveAspectRatio="none" aria-hidden="true">
+        <svg className="absolute left-0 right-0 bottom-[-1px] w-full h-8 sm:h-10" viewBox="0 0 1440 48" preserveAspectRatio="none" aria-hidden="true">
           <path d="M0 48 V22 C 360 2, 1080 2, 1440 22 V48 Z" fill="#fff" />
         </svg>
       </header>

@@ -55,7 +55,7 @@ function bannerCopy(sub, amount) {
     return {
       tone: 'info',
       title: `Free Trial – ${dayLabel(days)}`,
-      subtitle: 'Staff & Commission, Team, Branches, and all Operations features are included. Catalogue stays free forever.',
+      subtitle: 'Staff, Team, Branches, and all Operations features are included. Payroll and commission are on the Pro Plan. Catalogue stays free forever.',
       expiry: expiry ? `Trial expires on ${expiry}.` : 'Catalogue access remains free forever.',
       progress: elapsedDayProgress(days, sub.trialDays),
     }

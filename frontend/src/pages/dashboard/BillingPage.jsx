@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { Plus, Printer, Search, X } from 'lucide-react'
+import { MoreHorizontal, Plus, Printer, Search, X } from 'lucide-react'
 import { get, patch, post } from '../../lib/api'
 import useDeskPath from '../../hooks/useDeskPath'
 import DataTable from '../../components/ui/DataTable'
@@ -267,6 +267,7 @@ export default function BillingPage() {
   const [savedConfirm, setSavedConfirm] = useState(null)
   const [payConfirm, setPayConfirm] = useState(null)
   const [heldPackages, setHeldPackages] = useState([])
+  const [showAddExtras, setShowAddExtras] = useState(false)
 
   const load = useCallback(() => {
     if (!desk.salonId) return
@@ -1179,8 +1180,8 @@ export default function BillingPage() {
   }
 
   const editor = (
-    <div className="grid lg:grid-cols-2 gap-5">
-      <div className="space-y-4">
+    <div className="billing-editor grid lg:grid-cols-2 gap-5 items-start">
+      <div className="space-y-4 min-w-0">
         {(picked || customerId) && (walletBalance > 0 || loyaltyPoints > 0 || customerPacks.length > 0) && (
           <div className="rounded-xl px-4 py-3 space-y-1.5" style={{ background: 'var(--brand-soft)', border: '1px solid var(--border-brand)' }}>
             <p className="text-[12px] font-semibold text-fg">
@@ -1200,6 +1201,12 @@ export default function BillingPage() {
 
         <section className="rounded-xl p-4 sm:p-5 space-y-3.5" style={{ background: 'var(--bg-2)', border: '1px solid var(--border)' }}>
           <p className="text-[13px] font-semibold text-fg">Services</p>
+          <SearchSelect
+            value={form.staffUserId}
+            placeholder="Who did this service"
+            onChange={staffUserId => setForm(f => ({ ...f, staffUserId }))}
+            options={staff.map(person => ({ value: person.userId, label: person.fullName }))}
+          />
           <ServicePicker
             services={services.map(service => {
               const visit = homeVisitFor(form.customerId || viewing?.customerId, service.id, form.staffUserId)
@@ -1235,23 +1242,41 @@ export default function BillingPage() {
               />
             </label>
           ))}
-          <SearchSelect
-            value={form.staffUserId}
-            placeholder="Who did this service"
-            onChange={staffUserId => setForm(f => ({ ...f, staffUserId }))}
-            options={staff.map(person => ({ value: person.userId, label: person.fullName }))}
-          />
         </section>
+      </div>
 
+      <div className="space-y-3 min-w-0">
         <section className="rounded-xl p-4 sm:p-5 space-y-3.5" style={{ background: 'var(--bg-2)', border: '1px solid var(--border)' }}>
-          <div>
-            <p className="text-[13px] font-semibold text-fg">Add items</p>
-            <p className="text-[12px] text-fg-muted mt-0.5">Products and discount</p>
-          </div>
+          {viewing && (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShowAddExtras(open => !open)}
+                aria-label={showAddExtras ? 'Close products and discount' : 'Products and discount'}
+                aria-expanded={showAddExtras}
+                className={`w-8 h-8 rounded-lg inline-flex items-center justify-center flex-shrink-0 transition-colors ${showAddExtras ? 'bg-fg/10 text-fg' : 'text-fg hover:bg-fg/5'}`}
+                style={{ border: '1px solid var(--border)' }}
+              >
+                {showAddExtras ? <X size={16} /> : <MoreHorizontal size={16} />}
+              </button>
+            </div>
+          )}
 
           {!viewing && (
             <div className="space-y-2.5">
-              <p className="text-[12px] font-medium text-fg-2">Customer</p>
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-[12px] font-medium text-fg-2">Customer</p>
+                <button
+                  type="button"
+                  onClick={() => setShowAddExtras(open => !open)}
+                  aria-label={showAddExtras ? 'Close products and discount' : 'Products and discount'}
+                  aria-expanded={showAddExtras}
+                  className={`w-8 h-8 rounded-lg inline-flex items-center justify-center flex-shrink-0 transition-colors ${showAddExtras ? 'bg-fg/10 text-fg' : 'text-fg hover:bg-fg/5'}`}
+                  style={{ border: '1px solid var(--border)' }}
+                >
+                  {showAddExtras ? <X size={16} /> : <MoreHorizontal size={16} />}
+                </button>
+              </div>
               {picked || form.customerId ? (
                 <div className="flex items-center justify-between gap-2 rounded-xl px-3 py-2.5" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
                   <p className="text-[13px] text-fg min-w-0">
@@ -1337,32 +1362,27 @@ export default function BillingPage() {
             </div>
           )}
 
-          <DataTable
-            rows={products.filter(row => row.stock > 0)}
-            keyField="id"
-            empty="No products in stock."
-            onRowClick={row => add('product', row)}
-            columns={[
-              { key: 'name', label: 'Product' },
-              { key: 'price', label: 'Price', align: 'right', render: row => inr.format(row.price) },
-              { key: 'stock', label: 'Stock', align: 'right' },
-            ]}
-          />
-          {!viewing && (
+          {showAddExtras && (
             <>
-              <label className="block text-[12px] text-fg-muted">Discount %
-                <input type="number" min="0" max="100" className="input-field text-sm mt-1" value={form.discount} onChange={e => setForm(f => ({ ...f, discount: e.target.value }))} />
-              </label>
-              <label className="flex items-center gap-2 text-sm text-fg-2">
-                <input type="checkbox" checked={form.payNow} onChange={e => setForm(f => ({ ...f, payNow: e.target.checked }))} />
-                Take payment now
-              </label>
+              <DataTable
+                rows={products.filter(row => row.stock > 0)}
+                keyField="id"
+                empty="No products in stock."
+                onRowClick={row => add('product', row)}
+                columns={[
+                  { key: 'name', label: 'Product' },
+                  { key: 'price', label: 'Price', align: 'right', render: row => inr.format(row.price) },
+                  { key: 'stock', label: 'Stock', align: 'right' },
+                ]}
+              />
+              {!viewing && (
+                <label className="block text-[12px] text-fg-muted">Discount %
+                  <input type="number" min="0" max="100" className="input-field text-sm mt-1" value={form.discount} onChange={e => setForm(f => ({ ...f, discount: e.target.value }))} />
+                </label>
+              )}
             </>
           )}
         </section>
-      </div>
-
-      <div className="space-y-3">
         {viewing?.status === 'paid' && (
           <div className="rounded-xl p-4 space-y-2" style={{ background: 'var(--bg-2)', border: '1px solid var(--border)' }}>
             <p className="text-[13px] font-semibold text-fg">Payment mode</p>

@@ -784,3 +784,21 @@ select, textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="ra
     display: none !important;
   }
 }
+
+/* Billing editor: slightly smaller type across the create/view bill grid. */
+.billing-editor .input-field,
+.billing-editor .text-sm {
+  font-size: 13px;
+}
+.billing-editor .text-\[15px\] { font-size: 14px; }
+.billing-editor .text-\[14px\] { font-size: 13px; }
+.billing-editor .text-\[13px\] { font-size: 12px; }
+.billing-editor .text-\[12\.5px\] { font-size: 11.5px; }
+.billing-editor .text-\[12px\] { font-size: 11px; }
+.billing-editor .text-\[11\.5px\] { font-size: 10.5px; }
+.billing-editor .text-\[11px\] { font-size: 10px; }
+.billing-editor .text-\[22px\] { font-size: 20px; }
+.billing-editor .text-\[18px\] { font-size: 16px; }
+.billing-editor .data-table th { font-size: 10px; }
+.billing-editor .data-table td { font-size: 12.5px; }
+.billing-editor .btn-primary { font-size: 12px; }

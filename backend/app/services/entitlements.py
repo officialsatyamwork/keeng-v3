@@ -512,6 +512,31 @@ async def decide(db: AsyncSession, user: User, feature: str) -> AccessDecision:
     return blocked("locked", "This feature is locked for this salon.")
 
 
+async def payroll_unlocked(db: AsyncSession, user: User) -> bool:
+    """Month pay, commission, payouts, and payslips are Pro-only. Trial keeps staff names and roles."""
+    if user.role == Role.customer or user.tenant_id is None:
+        return False
+    if await is_master_admin(db, user):
+        return True
+    tenant = await db.get(Tenant, user.tenant_id)
+    if tenant is None:
+        return False
+    config = await get_config(db)
+    sub = await ensure_subscription(db, tenant, config=config)
+    refresh_status(sub)
+    return paid_active(sub)
+
+
+async def ensure_payroll(db: AsyncSession, user: User) -> None:
+    if await payroll_unlocked(db, user):
+        return
+    raise Forbidden(
+        "Payroll and commission are available on the Pro Plan.",
+        code="pro_required",
+        details={"feature": "staff", "group": "business", "reason": "pro_required"},
+    )
+
+
 async def ensure_feature(db: AsyncSession, user: User, feature: str) -> AccessDecision:
     decision = await decide(db, user, feature)
     if not decision.allowed:
@@ -597,7 +622,7 @@ def _status_message(sub: TenantSubscription, days_left: int | None, amount: floa
         return "Activate the 14-day trial to unlock appointments, customers, staff, commission, and bills. Catalogue stays free."
     if status == "trial":
         left = 0 if days_left is None else max(days_left, 0)
-        return f"Free trial: {left} day{'s' if left != 1 else ''} remaining. Staff & Commission, Team, and Branches are included. Catalogue stays free."
+        return f"Free trial: {left} day{'s' if left != 1 else ''} remaining. Staff, Team, and Branches are included. Payroll and commission are on the Pro Plan. Catalogue stays free."
     if status == "active":
         left = 0 if days_left is None else max(days_left, 0)
         return f"Pro subscription is active. {left} day{'s' if left != 1 else ''} remaining."

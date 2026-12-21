@@ -201,3 +201,54 @@ async def test_master_admin_adds_salon_to_client_business(client):
     )
     assert deactivated.status_code == 200
     assert deactivated.json()["plan"] == "free"
+
+
+async def test_payroll_is_locked_on_the_trial_and_open_on_pro(client):
+    from tests.conftest import grant_pro
+
+    owner = await register_owner(client, email="payroll-trial@glow.in", phone="9000005657", grant_pro_plan=False)
+    token = owner["accessToken"]
+    salon = owner["user"]["salons"][0]["id"]
+    staff = await invite_and_accept(
+        client, token, email="payroll-staff@glow.in", role="staff", salon_ids=[salon],
+    )
+    staff_id = staff["user"]["id"]
+
+    listed = await client.get(f"{API}/staff", params={"salonId": salon}, headers=auth(token))
+    assert listed.status_code == 200, listed.text
+    row = next(item for item in listed.json() if item["userId"] == staff_id)
+    assert row["fullName"]
+    assert row["monthPay"] is None
+    assert row["commissionPercent"] is None
+    assert row["payoutStatus"] is None
+
+    patched = await client.patch(
+        f"{API}/staff/{staff_id}",
+        params={"salonId": salon},
+        headers=auth(token),
+        json={"commissionPercent": 20},
+    )
+    assert patched.status_code == 403
+    assert "Pro Plan" in patched.json()["error"]["message"]
+
+    payout = await client.post(
+        f"{API}/staff/{staff_id}/payout",
+        headers=auth(token),
+        json={"salonId": salon, "month": "2026-12"},
+    )
+    assert payout.status_code == 403
+
+    payslip = await client.get(
+        f"{API}/staff/{staff_id}/payslip",
+        params={"salonId": salon, "month": "2026-12"},
+        headers=auth(token),
+    )
+    assert payslip.status_code == 403
+
+    await grant_pro(owner["user"]["tenant"]["id"])
+    opened = await client.get(f"{API}/staff", params={"salonId": salon}, headers=auth(token))
+    assert opened.status_code == 200, opened.text
+    paid_row = next(item for item in opened.json() if item["userId"] == staff_id)
+    assert paid_row["monthPay"] is not None
+    assert paid_row["commissionPercent"] is not None
+    assert paid_row["payoutStatus"] == "unpaid"
