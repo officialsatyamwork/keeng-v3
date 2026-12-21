@@ -133,11 +133,21 @@ async def test_me_requires_valid_token(client):
     assert r.status_code == 401 and r.json()["error"]["code"] == "invalid_token"
 
 
+async def test_refresh_without_cookie_is_unauthorized(client):
+    r = await client.post(f"{API}/auth/refresh")
+    assert r.status_code == 401
+    assert r.json()["error"]["code"] == "no_refresh_token"
+
+
 async def test_refresh_keeps_the_session_until_logout(client):
     await register_owner(client)
     rt = client.cookies.get("keeng_rt")
     first = await client.post(f"{API}/auth/refresh")
     assert first.status_code == 200 and first.json()["accessToken"]
+    set_cookie = first.headers.get("set-cookie", "")
+    assert "keeng_rt=" in set_cookie
+    assert "HttpOnly" in set_cookie
+    assert "Path=/api/v1/auth" in set_cookie
     again = await client.post(f"{API}/auth/refresh")
     assert again.status_code == 200 and again.json()["accessToken"]
     assert client.cookies.get("keeng_rt") == rt
@@ -326,6 +336,40 @@ async def test_reinvited_super_admin_can_activate_with_password_only(client):
     reaccepted = await client.post(f"{API}/auth/accept-invite", json={"token": again, "password": PASSWORD})
     assert reaccepted.status_code == 200, reaccepted.text
     assert reaccepted.json()["user"]["role"] == "super_admin"
+
+
+async def test_refresh_cookie_ignores_a_domain_that_does_not_match_the_host(client, monkeypatch):
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "refresh_cookie_domain", "localhost")
+    r = await client.post(
+        f"{API}/auth/register",
+        json={
+            "name": "Geeta",
+            "email": "cookie-domain@glow.in",
+            "phone": "9876500999",
+            "businessName": "Glow Salon",
+            "businessType": "Salon",
+            "password": PASSWORD,
+        },
+    )
+    assert r.status_code == 201, r.text
+    set_cookie = r.headers.get("set-cookie", "")
+    assert "keeng_rt=" in set_cookie
+    assert "Domain=" not in set_cookie
+    refreshed = await client.post(f"{API}/auth/refresh")
+    assert refreshed.status_code == 200, refreshed.text
+
+
+def test_samesite_none_requires_secure_cookie(monkeypatch):
+    from pydantic import ValidationError
+
+    from app.core.config import Settings
+
+    monkeypatch.setenv("REFRESH_COOKIE_SAMESITE", "none")
+    monkeypatch.setenv("REFRESH_COOKIE_SECURE", "false")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
 
 
 def test_production_refuses_default_secret(monkeypatch):

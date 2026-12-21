@@ -98,7 +98,28 @@ async def build_me(db: DB, user: User) -> MeOut:
     )
 
 
-def _set_refresh_cookie(response: Response, raw: str) -> None:
+def _request_host(request: Request) -> str:
+    forwarded = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip()
+    host = forwarded or (request.headers.get("host") or "")
+    return host.split(":")[0].lower()
+
+
+def _refresh_cookie_domain(request: Request) -> str | None:
+    """Use the configured cookie domain only when it matches this request host.
+
+    A leftover Domain=localhost (or any other host) makes the browser drop the
+    cookie, so login looks fine and /auth/refresh then returns 401.
+    """
+    configured = (get_settings().refresh_cookie_domain or "").strip().lstrip(".").lower()
+    if not configured:
+        return None
+    host = _request_host(request)
+    if host == configured or host.endswith("." + configured):
+        return configured
+    return None
+
+
+def _set_refresh_cookie(response: Response, raw: str, request: Request) -> None:
     s = get_settings()
     response.set_cookie(
         s.refresh_cookie_name,
@@ -107,21 +128,28 @@ def _set_refresh_cookie(response: Response, raw: str) -> None:
         httponly=True,
         secure=s.refresh_cookie_secure,
         samesite=s.refresh_cookie_samesite,
-        domain=s.refresh_cookie_domain,
+        domain=_refresh_cookie_domain(request),
         path=f"{s.api_prefix}/auth",
     )
 
 
-def _clear_refresh_cookie(response: Response) -> None:
+def _clear_refresh_cookie(response: Response, request: Request) -> None:
     s = get_settings()
-    response.delete_cookie(s.refresh_cookie_name, path=f"{s.api_prefix}/auth", domain=s.refresh_cookie_domain)
+    response.delete_cookie(
+        s.refresh_cookie_name,
+        path=f"{s.api_prefix}/auth",
+        domain=_refresh_cookie_domain(request),
+        secure=s.refresh_cookie_secure,
+        httponly=True,
+        samesite=s.refresh_cookie_samesite,
+    )
 
 
 async def _session_response(db: DB, request: Request, response: Response, user: User, *, family=None) -> TokenOut:
     raw = await tokens.issue_refresh_token(
         db, user, family_id=family, user_agent=request.headers.get("user-agent"), ip=client_ip(request)
     )
-    _set_refresh_cookie(response, raw)
+    _set_refresh_cookie(response, raw, request)
     access, ttl = create_access_token(
         user_id=user.id, role=user.role.value, tenant_id=user.tenant_id, token_version=user.token_version
     )
@@ -269,8 +297,10 @@ async def refresh(request: Request, response: Response, db: DB) -> TokenOut:
     try:
         user = await tokens.active_refresh_user(db, raw)
     except Unauthorized:
-        _clear_refresh_cookie(response)
+        _clear_refresh_cookie(response, request)
         raise
+    # Keep the same refresh token, but rewrite the cookie so flags stay current.
+    _set_refresh_cookie(response, raw, request)
     access, ttl = create_access_token(
         user_id=user.id, role=user.role.value, tenant_id=user.tenant_id, token_version=user.token_version
     )
@@ -282,7 +312,7 @@ async def logout(request: Request, response: Response, db: DB) -> MessageOut:
     raw = request.cookies.get(get_settings().refresh_cookie_name)
     if raw:
         await tokens.revoke_by_raw(db, raw)
-    _clear_refresh_cookie(response)
+    _clear_refresh_cookie(response, request)
     return MessageOut(message="Signed out")
 
 

@@ -16,16 +16,11 @@ _MAX_BYTES = MAX_LOGO_BYTES
 
 
 def uploads_root() -> Path:
-    root = Path(__file__).resolve().parents[2] / "uploads"
-    try:
-        root.mkdir(parents=True, exist_ok=True)
-        (root / "salons").mkdir(parents=True, exist_ok=True)
-    except PermissionError:
-        # Image should pre-create /app/uploads (see Dockerfile). Fall back for read-only boots.
-        alt = Path("/tmp/keeng-uploads")
-        alt.mkdir(parents=True, exist_ok=True)
-        (alt / "salons").mkdir(parents=True, exist_ok=True)
-        return alt
+    """Persistent directory for salon logos. Never falls back to a temp folder."""
+    configured = (get_settings().uploads_dir or "").strip()
+    root = Path(configured) if configured else Path(__file__).resolve().parents[2] / "uploads"
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "salons").mkdir(parents=True, exist_ok=True)
     return root
 
 

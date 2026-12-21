@@ -20,6 +20,7 @@ _RESERVED = {
     "dashboard",
     "static",
     "cdn",
+    "manage",
 }
 
 

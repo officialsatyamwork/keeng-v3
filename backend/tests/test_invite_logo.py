@@ -72,6 +72,10 @@ async def test_accept_invite_with_logo_under_limit(client):
     logo = await client.get(salon["logoUrl"])
     assert logo.status_code == 200
     assert logo.content.startswith(_PNG[:8])
+    # Reload must still resolve the same stored file.
+    again = await client.get(salon["logoUrl"])
+    assert again.status_code == 200
+    assert again.content == logo.content
 
 
 async def test_accept_invite_rejects_logo_over_1_5_mb(client):

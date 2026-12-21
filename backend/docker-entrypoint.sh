@@ -5,4 +5,5 @@ set -e
 if [ "${RUN_MIGRATIONS:-true}" = "true" ]; then
   alembic upgrade head
 fi
+mkdir -p "${UPLOADS_DIR:-/app/uploads}/salons"
 exec "$@"

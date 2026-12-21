@@ -115,8 +115,11 @@ function DeskGate({ mode }) {
 
 export default function App() {
   const bootstrap = useAuth(s => s.bootstrap)
-  useEffect(() => { bootstrap() }, [bootstrap])
   const salonHost = catalogueSlugFromHost()
+  useEffect(() => {
+    // Public catalogue hosts have no desk session; skip refresh so guests do not hit 401.
+    if (!salonHost) bootstrap()
+  }, [bootstrap, salonHost])
 
   if (salonHost) {
     return (

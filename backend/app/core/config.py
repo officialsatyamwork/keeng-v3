@@ -36,8 +36,11 @@ class Settings(BaseSettings):
     invite_ttl_hours: int = 168
     refresh_cookie_name: str = "keeng_rt"
     refresh_cookie_secure: bool = True
-    refresh_cookie_samesite: Literal["lax", "strict", "none"] = "strict"
+    # Lax keeps the cookie on same-site reloads and top-level returns from email links.
+    refresh_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
     refresh_cookie_domain: str | None = None
+    # Absolute path for salon logos. Docker should mount a volume here.
+    uploads_dir: str | None = None
 
     # Rate limiting (per process; use a shared store such as Redis when running several instances)
     login_rate_limit: int = 10
@@ -45,6 +48,8 @@ class Settings(BaseSettings):
 
     # CORS / frontend
     cors_origins: Annotated[list[str], NoDecode] = ["https://manage.keeng.app"]
+    # Salon catalogues are served from slug.manage.keeng.app; keep the desk origin above.
+    cors_origin_regex: str | None = r"https://[a-z0-9-]+\.manage\.keeng\.app"
     frontend_url: str = "https://manage.keeng.app"
 
     # Email
@@ -104,6 +109,9 @@ class Settings(BaseSettings):
         "sandesh_api_key",
         "sandesh_base_url",
         "sandesh_campaign",
+        "refresh_cookie_domain",
+        "uploads_dir",
+        "cors_origin_regex",
         mode="before",
     )
     @classmethod
@@ -136,6 +144,8 @@ class Settings(BaseSettings):
                 raise ValueError("JWT_SECRET must be set to a strong random value in production")
             if self.debug:
                 raise ValueError("DEBUG must be false in production")
+        if self.refresh_cookie_samesite == "none" and not self.refresh_cookie_secure:
+            raise ValueError("REFRESH_COOKIE_SAMESITE=none requires REFRESH_COOKIE_SECURE=true")
         return self
 
     @property
