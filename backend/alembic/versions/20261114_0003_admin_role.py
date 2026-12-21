@@ -16,7 +16,10 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    op.execute("ALTER TYPE user_role ADD VALUE IF NOT EXISTS 'admin'")
+    # 0018 compares users.role to 'admin'. Commit the new label first so an
+    # existing database can upgrade 0003 and 0018 in one Alembic run.
+    with op.get_context().autocommit_block():
+        op.execute("ALTER TYPE user_role ADD VALUE IF NOT EXISTS 'admin'")
 
 
 def downgrade() -> None:

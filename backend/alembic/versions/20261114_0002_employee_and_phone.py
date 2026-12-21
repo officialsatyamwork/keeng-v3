@@ -16,9 +16,10 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    # PostgreSQL allows ADD VALUE inside a transaction from version 12.
-    # The new value is not used in this migration, so it is safe here.
-    op.execute("ALTER TYPE user_role ADD VALUE IF NOT EXISTS 'employee'")
+    # Commit the new label before later revisions use it. PostgreSQL rejects
+    # unsafe use of a new enum value in the same transaction that added it.
+    with op.get_context().autocommit_block():
+        op.execute("ALTER TYPE user_role ADD VALUE IF NOT EXISTS 'employee'")
     op.create_unique_constraint("uq_users_phone", "users", ["phone"])
 
 
