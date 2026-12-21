@@ -241,9 +241,13 @@ async def _get_manageable(db: DB, actor: User, user_id: uuid.UUID) -> User:
         if target.role not in _manageable_roles(actor):
             raise Forbidden("Only the owner can change this user")
         mine = set(await accessible_salon_ids(db, actor))
-        if not set(await _salon_ids_of(db, target.id)) & mine:
-            raise NotFound("User not found")
-        return target
+        theirs = set(await _salon_ids_of(db, target.id))
+        if theirs & mine:
+            return target
+        # Removed members may have no salon left after access was cleared.
+        if not target.is_active and not theirs:
+            return target
+        raise NotFound("User not found")
     raise Forbidden("You do not have permission to do this")
 
 
@@ -272,7 +276,14 @@ async def list_users(
 
     if actor.role != Role.platform_admin:
         scope = await accessible_salon_ids(db, actor)
-        stmt = stmt.where(User.id.in_(select(Membership.user_id).where(Membership.salon_id.in_(scope))))
+        member_ids = select(Membership.user_id).where(Membership.salon_id.in_(scope))
+        assigned_ids = select(Membership.user_id)
+        stmt = stmt.where(
+            or_(
+                User.id.in_(member_ids),
+                (User.is_active.is_(False) & User.id.notin_(assigned_ids)),
+            )
+        )
         visible = _manageable_roles(actor) | {actor.role}
         stmt = stmt.where(User.role.in_(visible))
     if salon_id:
@@ -447,35 +458,27 @@ async def create_user(body: UserCreateIn, actor: CurrentUser, request: Request, 
 
 @router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_user(user_id: uuid.UUID, actor: CurrentUser, request: Request, db: DB) -> None:
-    """Remove a team member: clear salon access, free email/phone, deactivate permanently."""
+    """Permanently delete a team member who is already in Removed."""
     require_role(actor, Role.platform_admin, Role.super_admin, Role.admin, Role.manager)
     target = await _get_manageable(db, actor, user_id)
     if target.id == actor.id:
         raise AppError("You cannot remove your own account", code="self_delete")
     if target.role == Role.platform_admin:
         raise AppError("The platform admin cannot be removed", code="owner_delete")
+    if target.is_active:
+        raise AppError("Move this account to Removed before deleting it permanently", code="not_removed")
 
-    for m in list(await db.scalars(select(Membership).where(Membership.user_id == target.id))):
-        await db.delete(m)
     await tokens.revoke_all_for_user(db, target.id)
-    target.token_version += 1
-    target.is_active = False
-    target.password_hash = None
-    target.branch_limit = None
-    # Free unique email/phone so the same person can be invited again.
-    target.email = f"deleted+{target.id}@removed.invalid"
-    target.phone = None
-    target.hex_code = None
-    target.sponsor_id = None
     audit(
         db,
         actor=actor,
         action="user.delete",
         target_type="user",
         target_id=target.id,
-        meta={"email_freed": True},
+        meta={"email": target.email, "permanent": True},
         ip=client_ip(request),
     )
+    await db.delete(target)
     await db.commit()
 
 

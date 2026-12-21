@@ -326,3 +326,19 @@ async def test_owner_dashboard_cards_and_modules(client):
     assert set(mods) == {"dashboard", "branches", "marketing", "settings"}
     assert mods["branches"]["available"]
     assert "billing" not in mods and "appointments" not in mods
+
+
+async def test_permanent_delete_only_after_removed(client):
+    s = await _setup(client)
+    staff_id = s["staff"]["user"]["id"]
+    active = await client.delete(f"{API}/users/{staff_id}", headers=auth(s["ot"]))
+    assert active.status_code == 400
+    assert active.json()["error"]["code"] == "not_removed"
+
+    disabled = await client.patch(f"{API}/users/{staff_id}", headers=auth(s["ot"]), json={"isActive": False})
+    assert disabled.status_code == 200
+    gone = await client.delete(f"{API}/users/{staff_id}", headers=auth(s["ot"]))
+    assert gone.status_code == 204, gone.text
+    assert (await client.get(f"{API}/users/{staff_id}", headers=auth(s["ot"]))).status_code == 404
+    listed = await client.get(f"{API}/users", params={"pageSize": 100}, headers=auth(s["ot"]))
+    assert staff_id not in {row["id"] for row in listed.json()["items"]}

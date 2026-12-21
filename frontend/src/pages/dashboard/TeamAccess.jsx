@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Plus, X, Loader2, Search, Copy, Check, Pencil, Mail, KeyRound, UserX, UserCheck, Store } from 'lucide-react'
-import { get, patch, post, put } from '../../lib/api'
+import { Plus, X, Loader2, Search, Copy, Check, Pencil, Mail, KeyRound, UserX, UserCheck, Store, Trash2 } from 'lucide-react'
+import { del, get, patch, post, put } from '../../lib/api'
 
 function SelectedSalons({ ids, names, onRemove, onAdd, addOptions, disabled, limit, compact = false, stacked = false }) {
   const atLimit = typeof limit === 'number' && ids.length >= limit
@@ -188,6 +188,11 @@ export default function TeamAccess() {
     setRoleFilter('removed')
     flash(`${u.fullName || u.email} moved to Removed`)
   })
+  const permanentlyDelete = (u) => run(u.id, async () => {
+    await del(`/users/${u.id}`)
+    setUsers(list => (list || []).filter(x => x.id !== u.id))
+    flash(`${u.fullName || u.email} deleted permanently`)
+  })
 
   const askConfirm = (type, user) => setConfirm({ type, user })
 
@@ -200,6 +205,7 @@ export default function TeamAccess() {
       setRoleFilter('removed')
     }
     if (type === 'remove') await removeAndDelete(user)
+    if (type === 'delete') await permanentlyDelete(user)
   }
 
   const openEdit = (u) => {
@@ -638,6 +644,14 @@ export default function TeamAccess() {
         danger: true,
       })
     }
+    if (editable && !u.isActive) {
+      items.push({
+        label: 'Remove account',
+        icon: Trash2,
+        onClick: () => askConfirm('delete', u),
+        danger: true,
+      })
+    }
     if (!items.length) return null
     return (
       <div className="flex justify-end items-center gap-1.5" onClick={e => e.stopPropagation()}>
@@ -702,12 +716,14 @@ export default function TeamAccess() {
           >
             <div>
               <h3 className="text-[15px] font-semibold text-fg">
-                {confirm.type === 'remove' ? 'Remove account?' : 'Disable login?'}
+                {confirm.type === 'delete' ? 'Delete account permanently?' : confirm.type === 'remove' ? 'Remove account?' : 'Disable login?'}
               </h3>
               <p className="text-[13px] text-fg-2 mt-1.5">
-                {confirm.type === 'remove'
-                  ? `Remove salon access for ${confirm.user.fullName || confirm.user.email} and move them to Removed? You can enable them again from that tab.`
-                  : `Disable login for ${confirm.user.fullName || confirm.user.email}? They move to Removed until you enable them again.`}
+                {confirm.type === 'delete'
+                  ? `Delete ${confirm.user.fullName || confirm.user.email} from the database? This cannot be undone.`
+                  : confirm.type === 'remove'
+                    ? `Remove salon access for ${confirm.user.fullName || confirm.user.email} and move them to Removed? You can enable them again from that tab.`
+                    : `Disable login for ${confirm.user.fullName || confirm.user.email}? They move to Removed until you enable them again.`}
               </p>
             </div>
             <div className="flex justify-end gap-2">
@@ -720,7 +736,7 @@ export default function TeamAccess() {
                 className="px-3.5 py-1.5 rounded-lg text-[13px] font-medium"
                 style={{ background: 'var(--danger-soft)', color: 'var(--danger)' }}
               >
-                {confirm.type === 'remove' ? 'Remove account' : 'Disable'}
+                {confirm.type === 'delete' ? 'Delete permanently' : confirm.type === 'remove' ? 'Remove account' : 'Disable'}
               </button>
             </div>
           </div>
