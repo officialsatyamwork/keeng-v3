@@ -10,6 +10,7 @@ import ServicePicker from '../../components/ui/ServicePicker'
 import RowMenu from '../../components/ui/RowMenu'
 import { useAuth } from '../../store/auth'
 import MoveDialog from './MoveDialog.jsx'
+import DemoDataBanner from '../../components/dashboard/DemoDataBanner'
 import { SalonPicker, inr, useDeskSalon, visitAmount } from './useDeskSalon.jsx'
 
 const STATUSES = ['all', 'booked', 'confirmed', 'checked_in', 'in_service', 'billed', 'no_show', 'cancelled']
@@ -460,6 +461,7 @@ export default function AppointmentsPage() {
 
   return (
     <div className={open ? 'h-full min-h-0 flex flex-col gap-3' : 'space-y-5 w-full'}>
+      {!open && !isCustomer && <DemoDataBanner onRemoved={() => load()} />}
       {isCustomer && (
         <p className="text-[13px] text-fg-muted">
           Request a salon or home visit. For home, enter the address. The salon types the charge when they accept it, and you see that amount only after it is entered.
@@ -649,6 +651,9 @@ export default function AppointmentsPage() {
               render: row => (
                 <span>
                   <span className="font-semibold text-fg">{row.customerName}</span>
+                  {row.isDemo && (
+                    <span className="block text-[11px] font-semibold" style={{ color: '#B45309' }}>Demo appointment</span>
+                  )}
                   {isFreshRow(row) && (
                     <span className="block text-[11px] font-semibold" style={{ color: 'var(--brand)' }}>New</span>
                   )}

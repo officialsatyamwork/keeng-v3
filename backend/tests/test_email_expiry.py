@@ -200,9 +200,9 @@ def test_public_website_uses_hosted_logo_without_attaching_it():
         trial_days=14,
         plan_label="14-day Operations trial",
         expired_on=datetime(2026, 12, 19, tzinfo=UTC),
-        renew_url="https://keeng.app/SA-ABC/dashboard/plan",
-        website_url="https://keeng.app",
+        renew_url="https://manage.keeng.app/SA-ABC/dashboard/plan",
+        website_url="https://manage.keeng.app",
         preferences_url="mailto:hello@keeng.in?subject=Keeng%20notification%20preferences",
     )
-    assert 'src="https://keeng.app/keeng-logo.png"' in html
+    assert 'src="https://manage.keeng.app/keeng-logo.png"' in html
     assert "cid:keeng-logo" not in html

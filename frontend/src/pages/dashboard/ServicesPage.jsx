@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
-import QRCode from 'qrcode'
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { Clock, Copy, ExternalLink, FileText, Image } from 'lucide-react'
+import { Clock, Copy, Download, ExternalLink, FileText, Image, Pencil } from 'lucide-react'
 import { get, patch } from '../../lib/api'
 import CatalogueSetup from '../../components/catalogue/CatalogueSetup'
 import { CATALOGUE_BACKGROUNDS, catalogueBackground } from '../../data/catalogueBackgrounds'
+import { buildCatalogueQrImage, downloadCatalogueQrPoster } from '../../lib/catalogueQrPoster'
 import { catalogueOpenUrl, cataloguePublicUrl } from '../../lib/paths'
 import { useAuth } from '../../store/auth'
 import { SalonPicker, useDeskSalon } from './useDeskSalon.jsx'
@@ -218,18 +218,23 @@ export default function ServicesPage() {
   const openUrl = catalogueOpenUrl(salon?.slug)
   const [qr, setQr] = useState('')
   const [copied, setCopied] = useState(false)
+  const [downloading, setDownloading] = useState(false)
+  const [downloadError, setDownloadError] = useState('')
   const [reportOpen, setReportOpen] = useState(false)
   const [reportDays, setReportDays] = useState(30)
   const [report, setReport] = useState(null)
   const [reportError, setReportError] = useState('')
   const [bgOpen, setBgOpen] = useState(false)
   const [hoursOpen, setHoursOpen] = useState(false)
+  const [phoneOpen, setPhoneOpen] = useState(false)
   const [opensAt, setOpensAt] = useState('')
   const [closesAt, setClosesAt] = useState('')
+  const [phone, setPhone] = useState('')
   const [savingLook, setSavingLook] = useState(false)
   const [lookError, setLookError] = useState('')
   const [hoursNote, setHoursNote] = useState('')
   const [bgNote, setBgNote] = useState('')
+  const [phoneNote, setPhoneNote] = useState('')
   const bootstrap = useAuth(s => s.bootstrap)
   const canEdit = role !== 'staff'
   const currentBg = catalogueBackground(salon?.catalogueBg)
@@ -237,7 +242,8 @@ export default function ServicesPage() {
   useEffect(() => {
     setOpensAt(String(salon?.opensAt || '').slice(0, 5))
     setClosesAt(String(salon?.closesAt || '').slice(0, 5))
-  }, [salon?.id, salon?.opensAt, salon?.closesAt])
+    setPhone(String(salon?.phone || '').replace(/\D/g, '').slice(0, 10))
+  }, [salon?.id, salon?.opensAt, salon?.closesAt, salon?.phone])
 
   const saveSalonLook = async (payload) => {
     if (!desk.salonId) return
@@ -253,6 +259,9 @@ export default function ServicesPage() {
         const chosen = catalogueBackground(payload.catalogueBg)
         setBgNote(`Saved. Customers will see the ${chosen.name} background on the catalogue.`)
       }
+      if (payload.phone) {
+        setPhoneNote(`Saved. Customers will see ${payload.phone} on the catalogue, and Call Now will use this number.`)
+      }
     } catch (err) {
       setLookError(err.message || 'Could not save')
     } finally {
@@ -260,20 +269,14 @@ export default function ServicesPage() {
     }
   }
 
-  const hoursLabel = (value) => {
-    const raw = String(value || '').slice(0, 5)
-    if (!/^\d{2}:\d{2}$/.test(raw)) return ''
-    const [hour, minute] = raw.split(':').map(Number)
-    const suffix = hour >= 12 ? 'PM' : 'AM'
-    return `${hour % 12 || 12}:${String(minute).padStart(2, '0')} ${suffix}`
-  }
-
   useEffect(() => {
     if (!publicUrl) { setQr(''); return }
     let live = true
-    QRCode.toDataURL(publicUrl, { width: 168, margin: 1 }).then(url => { if (live) setQr(url) }).catch(() => { if (live) setQr('') })
+    buildCatalogueQrImage({ url: publicUrl, salonName: salon?.name || 'Salon', size: 336 })
+      .then(url => { if (live) setQr(url) })
+      .catch(() => { if (live) setQr('') })
     return () => { live = false }
-  }, [publicUrl])
+  }, [publicUrl, salon?.name])
 
   useEffect(() => {
     if (!reportOpen || !desk.salonId) return
@@ -309,6 +312,29 @@ export default function ServicesPage() {
               >
                 <Copy size={13} /> {copied ? 'Copied' : 'Copy link'}
               </button>
+              <button
+                type="button"
+                className="btn-ghost px-3 py-1.5 rounded-lg text-[12px] inline-flex items-center gap-1.5"
+                disabled={downloading}
+                onClick={async () => {
+                  setDownloading(true)
+                  setDownloadError('')
+                  try {
+                    const slug = String(salon?.slug || 'salon').trim() || 'salon'
+                    await downloadCatalogueQrPoster({
+                      url: publicUrl,
+                      salonName: salon?.name || 'Salon',
+                      fileName: `${slug}-catalogue-qr.png`,
+                    })
+                  } catch (err) {
+                    setDownloadError(err.message || 'Could not download the QR poster')
+                  } finally {
+                    setDownloading(false)
+                  }
+                }}
+              >
+                <Download size={13} /> {downloading ? 'Preparing…' : 'Download QR'}
+              </button>
               <a href={openUrl || publicUrl} target="_blank" rel="noreferrer" className="btn-ghost px-3 py-1.5 rounded-lg text-[12px] inline-flex items-center gap-1.5">
                 <ExternalLink size={13} /> Open catalogue
               </a>
@@ -326,7 +352,7 @@ export default function ServicesPage() {
                   type="button"
                   className="btn-ghost px-3 py-1.5 rounded-lg text-[12px] inline-flex items-center gap-1.5"
                   aria-expanded={bgOpen}
-                  onClick={() => { setBgOpen(open => !open); setHoursOpen(false); setBgNote('') }}
+                  onClick={() => { setBgOpen(open => !open); setHoursOpen(false); setPhoneOpen(false); setBgNote('') }}
                   style={bgOpen ? { background: 'var(--text-primary)', borderColor: 'var(--text-primary)', color: '#fff' } : undefined}
                 >
                   <Image size={13} /> {bgOpen ? 'Close background' : 'Background'}
@@ -337,22 +363,26 @@ export default function ServicesPage() {
                   type="button"
                   className="btn-ghost px-3 py-1.5 rounded-lg text-[12px] inline-flex items-center gap-1.5"
                   aria-expanded={hoursOpen}
-                  onClick={() => { setHoursOpen(open => !open); setBgOpen(false); setHoursNote(''); setBgNote('') }}
+                  onClick={() => { setHoursOpen(open => !open); setBgOpen(false); setPhoneOpen(false); setHoursNote(''); setBgNote('') }}
                   style={hoursOpen ? { background: 'var(--text-primary)', borderColor: 'var(--text-primary)', color: '#fff' } : undefined}
                 >
                   <Clock size={13} /> {hoursOpen ? 'Close hours' : 'Hours'}
                 </button>
               )}
+              {canEdit && (
+                <button
+                  type="button"
+                  className="btn-ghost px-3 py-1.5 rounded-lg text-[12px] inline-flex items-center gap-1.5"
+                  aria-expanded={phoneOpen}
+                  onClick={() => { setPhoneOpen(open => !open); setBgOpen(false); setHoursOpen(false); setPhoneNote(''); setHoursNote(''); setBgNote('') }}
+                  style={phoneOpen ? { background: 'var(--text-primary)', borderColor: 'var(--text-primary)', color: '#fff' } : undefined}
+                >
+                  <Pencil size={13} /> {phoneOpen ? 'Close edit' : 'Edit'}
+                </button>
+              )}
             </div>
+            {downloadError && <p className="text-[12px] mt-2" style={{ color: 'var(--danger)' }}>{downloadError}</p>}
             {lookError && <p className="text-[12px] mt-2" style={{ color: 'var(--danger)' }}>{lookError}</p>}
-            {salon?.opensAt && salon?.closesAt && (
-              <p className="text-[12px] text-fg-muted mt-2">
-                Customers see {hoursLabel(salon.opensAt)} to {hoursLabel(salon.closesAt)} on the catalogue, including closing time.
-              </p>
-            )}
-            <p className="text-[12px] text-fg-muted mt-1">
-              Customers see the {currentBg.name} background on the catalogue.
-            </p>
             {hoursOpen && canEdit && (
               <div className="mt-3 flex flex-wrap items-end gap-2">
                 <label className="text-[12px] text-fg-muted">
@@ -401,6 +431,33 @@ export default function ServicesPage() {
                   })}
                 </div>
                 {bgNote && <p className="text-[12px] mt-2" style={{ color: 'var(--success)' }}>{bgNote}</p>}
+              </div>
+            )}
+            {phoneOpen && canEdit && (
+              <div className="mt-3 flex flex-wrap items-end gap-2">
+                <label className="text-[12px] text-fg-muted">
+                  Catalogue phone
+                  <input
+                    inputMode="numeric"
+                    value={phone}
+                    onChange={e => setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                    className="input-field text-sm mt-1 block"
+                    placeholder="10 digits"
+                    maxLength={10}
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={savingLook || !/^\d{10}$/.test(phone)}
+                  className="btn-primary px-3 py-1.5 rounded-lg text-[12px]"
+                  onClick={() => saveSalonLook({ phone })}
+                >
+                  Save phone
+                </button>
+                <p className="text-[12px] text-fg-muted w-full">
+                  After you save, customers see this number on the public catalogue, and Call Now dials it.
+                </p>
+                {phoneNote && <p className="text-[12px] w-full" style={{ color: 'var(--success)' }}>{phoneNote}</p>}
               </div>
             )}
           </div>

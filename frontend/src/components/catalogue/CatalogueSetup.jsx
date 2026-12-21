@@ -47,6 +47,7 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
   const [openKey, setOpenKey] = useState('')
   const [error, setError] = useState('')
   const [formError, setFormError] = useState('')
+  const [priceError, setPriceError] = useState(false)
   const [saving, setSaving] = useState(false)
   const [serviceOpen, setServiceOpen] = useState(false)
   const [categoryOpen, setCategoryOpen] = useState(false)
@@ -192,6 +193,7 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
       forWhom: forWhom || inferForWhom(name, categoryName),
     })
     setFormError('')
+    setPriceError(false)
     setServiceOpen(true)
   }
 
@@ -208,6 +210,7 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
       description: row.description || '',
     })
     setFormError('')
+    setPriceError(false)
     setServiceOpen(true)
   }
 
@@ -216,6 +219,12 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
     if (!salonId) return
     const name = form.name.trim()
     if (!name) { setFormError('Enter a service name'); return }
+    if (form.price === '' || form.price == null || Number.isNaN(Number(form.price))) {
+      setPriceError(true)
+      setFormError('Enter a price')
+      return
+    }
+    setPriceError(false)
     if (salonNames.has(name.toLowerCase()) && !(editing && namesMatch((services || []).find(row => row.id === editing)?.name, name))) {
       setFormError('A service with this name already exists')
       return
@@ -371,7 +380,11 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
             <div key={`${hit.kind}-${hit.category}-${hit.name}`} className="px-4 py-3 flex flex-wrap items-center gap-3" style={{ borderBottom: '1px solid var(--border)' }}>
               <div className="min-w-0 flex-1">
                 <p className="text-[14px] font-medium text-fg">{hit.name}</p>
-                <p className="text-[12px] text-fg-muted">{hit.category} · {hit.durationMinutes} min · {inr.format(hit.price || 0)}</p>
+                <p className="text-[12px] text-fg-muted">
+                  {hit.kind === 'suggestion'
+                    ? `${hit.category} · ${hit.durationMinutes} min`
+                    : `${hit.category} · ${hit.durationMinutes} min · ${inr.format(hit.price || 0)}`}
+                </p>
               </div>
               {hit.kind === 'suggestion' && canEdit ? (
                 <button
@@ -381,7 +394,7 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
                     const tile = tiles.find(item => item.label === hit.category) || { label: hit.category, icon: hit.pack?.icon, sortOrder: hit.pack?.sortOrder }
                     const categoryId = await ensureCategory(tile)
                     await load()
-                    startAdd({ name: hit.name, categoryId, durationMinutes: hit.durationMinutes, price: hit.price, forWhom: hit.forWhom })
+                    startAdd({ name: hit.name, categoryId, durationMinutes: hit.durationMinutes, forWhom: hit.forWhom })
                   }}
                 >
                   Add
@@ -448,13 +461,13 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
                     type="button"
                     onClick={async () => {
                       const categoryId = await ensureCategory(openTile)
-                      startAdd({ name: item.name, categoryId, durationMinutes: item.durationMinutes, price: item.price, forWhom: item.forWhom })
+                      startAdd({ name: item.name, categoryId, durationMinutes: item.durationMinutes, forWhom: item.forWhom })
                     }}
                     className="text-left rounded-2xl p-3"
                     style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}
                   >
                     <p className="text-[14px] font-medium text-fg">{item.name}</p>
-                    <p className="text-[12px] text-fg-muted mt-0.5">Suggested {inr.format(item.price)} · {item.durationMinutes} min</p>
+                    <p className="text-[12px] text-fg-muted mt-0.5">{item.durationMinutes} min</p>
                   </button>
                 ))}
               </div>
@@ -509,7 +522,19 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
             </Field>
             <div className="grid grid-cols-2 gap-3">
               <Field label="Price" hint={form.gstIncluded ? '₹ including GST' : '₹ excluding GST'}>
-                <input className="input-field w-full" type="number" min="0" value={form.price} onChange={e => setForm({ ...form, price: e.target.value })} />
+                <input
+                  className={`input-field w-full${priceError ? ' input-error' : ''}`}
+                  type="number"
+                  min="0"
+                  value={form.price}
+                  placeholder="Enter price"
+                  aria-invalid={priceError}
+                  onChange={e => {
+                    setForm({ ...form, price: e.target.value })
+                    if (priceError) setPriceError(false)
+                    if (formError === 'Enter a price') setFormError('')
+                  }}
+                />
               </Field>
               <Field label="Duration" hint="minutes">
                 <select className="input-field w-full" value={form.durationMinutes} onChange={e => setForm({ ...form, durationMinutes: e.target.value })}>

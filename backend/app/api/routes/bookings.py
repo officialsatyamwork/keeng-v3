@@ -269,6 +269,7 @@ def _appt_out(
         home_charge_set=False if hide else priced,
         home_charge_pending=is_home and (hide or not priced),
         notes=appt.notes,
+        is_demo=bool(getattr(appt, "is_demo", False)),
     )
 
 
@@ -292,7 +293,7 @@ async def _load_appt(db: DB, appt_id: uuid.UUID):
 async def _assert_staff(db: DB, salon: Salon, staff_id: uuid.UUID) -> User:
     person = await db.get(User, staff_id)
     member = await db.get(Membership, (staff_id, salon.id))
-    if person is None or not person.is_active or person.role not in {Role.staff, Role.employee} or member is None:
+    if person is None or not person.is_active or person.role not in {Role.staff, Role.employee, Role.manager} or member is None:
         raise NotFound("Staff member not found")
     return person
 
@@ -847,6 +848,7 @@ async def _customer_outs(db: DB, rows: list[Customer]) -> list[CustomerOut]:
                 usual_staff=usual,
                 due_back=days_since is not None and days_since >= 21 and not upcoming,
                 share_across_branches=row.share_across_branches,
+                is_demo=bool(getattr(row, "is_demo", False)),
                 recent_visits=[
                     VisitBrief(
                         id=appt.id,
@@ -887,6 +889,11 @@ async def create_customer(body: CustomerIn, user: CurrentUser, db: DB) -> Custom
     found = await find_customer(db, name=body.full_name, phone=body.phone, email=email)
     if found:
         raise Conflict(duplicate_message(found, phone=body.phone, email=email), code="customer_exists")
+    if body.is_demo:
+        from app.services.entitlements import salon_onboarding_open
+
+        if not await salon_onboarding_open(db, user):
+            raise Forbidden("Demo customers can only be added during salon setup")
     row = await reuse_or_create(
         db,
         salon,
@@ -898,6 +905,11 @@ async def create_customer(body: CustomerIn, user: CurrentUser, db: DB) -> Custom
         allergies=body.allergies,
         preferences=body.preferences,
     )
+    if body.is_demo:
+        row.is_demo = True
+        if not row.notes:
+            row.notes = "Demo customer — sample profile for onboarding."
+        await db.flush()
     return (await _customer_outs(db, [row]))[0]
 
 
@@ -1016,15 +1028,23 @@ async def update_my_profile(body: MyProfileIn, user: CurrentUser, db: DB) -> MyP
 
 
 @router.get("/staff", response_model=list[StaffOut])
-async def list_staff(user: CurrentUser, db: DB, salon_id: uuid.UUID = Query(alias="salonId")) -> list[StaffOut]:
+async def list_staff(
+    user: CurrentUser,
+    db: DB,
+    salon_id: uuid.UUID = Query(alias="salonId"),
+    include_managers: bool = Query(False, alias="includeManagers"),
+) -> list[StaffOut]:
     salon = await _salon_for_read(db, user, salon_id)
+    roles = [Role.staff, Role.employee]
+    if include_managers:
+        roles.append(Role.manager)
     q = (
         select(User)
         .join(Membership, Membership.user_id == User.id)
         .where(
             Membership.salon_id == salon.id,
             User.is_active.is_(True),
-            User.role.in_([Role.staff, Role.employee]),
+            User.role.in_(roles),
         )
         .order_by(User.full_name)
     )
@@ -1541,6 +1561,23 @@ async def create_appointment(body: AppointmentIn, user: CurrentUser, db: DB) -> 
         # Customer and other roles can request a home visit. They do not set the price.
         home_charge = 0
         home_charge_set = False
+    if body.is_demo:
+        from app.services.entitlements import salon_onboarding_open
+
+        if not await salon_onboarding_open(db, user):
+            raise Forbidden("Demo appointments can only be booked during salon setup")
+        existing_demo = await db.scalar(
+            select(Appointment).where(
+                Appointment.salon_id == salon.id,
+                Appointment.is_demo.is_(True),
+                Appointment.service_id == service.id,
+                Appointment.starts_at == starts,
+            ).limit(1)
+        )
+        if existing_demo is not None:
+            loaded = await _load_appt(db, existing_demo.id)
+            return _appt_out(*loaded, viewer=user)
+
     await _assert_available(db, staff_id, salon.id, starts, ends)
     await _overlap(db, staff_id, starts, ends, place=place)
 
@@ -1562,6 +1599,10 @@ async def create_appointment(body: AppointmentIn, user: CurrentUser, db: DB) -> 
             raise Conflict("Choose a customer or enter a name", code="customer_required")
         await claim_account(db, customer)
 
+    notes = body.notes
+    if body.is_demo:
+        notes = notes or "Demo appointment — sample booking, not a real customer visit."
+
     appt = Appointment(
         tenant_id=salon.tenant_id,
         salon_id=salon.id,
@@ -1572,27 +1613,29 @@ async def create_appointment(body: AppointmentIn, user: CurrentUser, db: DB) -> 
         ends_at=ends,
         status=AppointmentStatus.booked,
         source=source,
-        notes=body.notes,
+        notes=notes,
         place=place,
         address=(body.address or "").strip() or None,
         home_charge=home_charge if place == "home" else 0,
         home_charge_set=home_charge_set if place == "home" else False,
+        is_demo=bool(body.is_demo),
     )
     db.add(appt)
     await db.flush()
     loaded = await _load_appt(db, appt.id)
-    await announce_visit(
-        db,
-        salon=loaded[3],
-        customer=loaded[1],
-        service=loaded[2],
-        staff=loaded[4],
-        event="booked",
-        when=loaded[0].starts_at,
-    )
-    from app.services.whatsapp import notify_booked
+    if not body.is_demo:
+        await announce_visit(
+            db,
+            salon=loaded[3],
+            customer=loaded[1],
+            service=loaded[2],
+            staff=loaded[4],
+            event="booked",
+            when=loaded[0].starts_at,
+        )
+        from app.services.whatsapp import notify_booked
 
-    await notify_booked(db, appointment=loaded[0], customer=loaded[1], service=loaded[2], salon=loaded[3])
+        await notify_booked(db, appointment=loaded[0], customer=loaded[1], service=loaded[2], salon=loaded[3])
     return _appt_out(*loaded, viewer=user)
 
 

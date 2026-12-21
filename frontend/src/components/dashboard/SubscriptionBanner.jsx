@@ -23,9 +23,15 @@ function elapsedDayProgress(remainingDays, totalDays) {
   return Math.min(100, Math.max(0, (currentDay / total) * 100))
 }
 
+function accessEnd(sub) {
+  if (sub.status === 'trial' || sub.status === 'pending_trial') return sub.trialExpiresAt || sub.expiresAt
+  return sub.expiresAt || sub.trialExpiresAt
+}
+
 function periodProgress(sub) {
   const start = sub.startsAt ? new Date(sub.startsAt).getTime() : null
-  const end = (sub.expiresAt || sub.trialExpiresAt) ? new Date(sub.expiresAt || sub.trialExpiresAt).getTime() : null
+  const endValue = accessEnd(sub)
+  const end = endValue ? new Date(endValue).getTime() : null
   if (start && end && end > start) {
     const totalDays = Math.max(1, Math.round((end - start) / 86400000))
     return elapsedDayProgress(sub.remainingDays, totalDays)
@@ -35,7 +41,7 @@ function periodProgress(sub) {
 
 function bannerCopy(sub, amount) {
   const days = sub.remainingDays
-  const expiry = formatDate(sub.expiresAt || sub.trialExpiresAt)
+  const expiry = formatDate(accessEnd(sub))
   if (sub.status === 'pending_trial') {
     return {
       tone: 'info',
@@ -97,7 +103,7 @@ export default function SubscriptionBanner() {
   const [error, setError] = useState('')
   const sub = user?.subscription
   const dismissKey = user?.id && sub
-    ? `keeng.subBanner.${user.id}.${sub.status}.${sub.expiresAt || sub.trialExpiresAt || ''}`
+    ? `keeng.subBanner.${user.id}.${sub.status}.${accessEnd(sub) || ''}`
     : ''
   const [dismissed, setDismissed] = useState(false)
 

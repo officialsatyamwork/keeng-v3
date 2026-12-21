@@ -1,63 +1,52 @@
-# Keeng — run on both hosts
+# Keeng — run on the server
 
 | URL | Role |
 |---|---|
-| http://103.30.72.18:8080/dashboard | App (HTTP / IP) |
-| https://keeng.app/ | Same app (HTTPS / domain) |
+| https://manage.keeng.app/ | Salon desk (login, dashboard, invites) |
+| https://salon-name.keeng.app/catalogue | Customer catalogue |
 
-Both must hit **this Docker stack** (nginx + API + Postgres).
+Both must hit **this Docker stack** (nginx + API + Postgres). Apex `keeng.app` stays the marketing site.
 
-## 1. Point keeng.app at the server
+## 1. Point manage.keeng.app at the server
 
-Right now `https://keeng.app` may still be Framer. For the salon app:
-
-1. DNS `A` record: `keeng.app` → `103.30.72.18`
-2. Put TLS in front (Caddy / Cloudflare / nginx) proxying to `127.0.0.1:8080`
-3. Keep port **8080** open for the IP URL
+1. DNS `A` record: `manage.keeng.app` → the server IP
+2. DNS for salon catalogues: `*.keeng.app` → the same server, except reserved hosts
+3. Put TLS in front (Caddy / Cloudflare / nginx) proxying to `127.0.0.1:8080`
 
 ## 2. Deploy
 
 ```bash
 cd /path/to/keeng_pre_prod_final
-cp .env.server .env
+cp .env.example .env
 # set SMTP_*, PLATFORM_ADMIN_*, secrets
 
 docker compose up -d --build
 docker compose exec api python -m app.scripts.bootstrap_platform   # first time only
 ```
 
-## 3. Dual-host settings (already in `.env.server`)
+## 3. Host settings
 
 ```env
-CORS_ORIGINS=http://103.30.72.18:8080,https://keeng.app,https://www.keeng.app
-FRONTEND_URL=https://keeng.app
-PUBLIC_URL=https://keeng.app
-REFRESH_COOKIE_SECURE=false
+CORS_ORIGINS=https://manage.keeng.app
+FRONTEND_URL=https://manage.keeng.app
+PUBLIC_URL=https://manage.keeng.app
+REFRESH_COOKIE_SECURE=true
 REFRESH_COOKIE_SAMESITE=lax
 ```
 
-- **CORS** allows both browser origins.
-- **Cookie Secure=false** so login works on HTTP IP *and* HTTPS domain.
-- Invite / email links use `https://keeng.app`.
-
-When you drop the IP URL and only use HTTPS:
-
-```env
-REFRESH_COOKIE_SECURE=true
-CORS_ORIGINS=https://keeng.app,https://www.keeng.app
-```
+- **CORS** allows the desk origin.
+- Invite / email links use `https://manage.keeng.app`.
+- Customer catalogue links stay on `https://salon-name.keeng.app/catalogue`.
 
 ## 4. Smoke check
 
 ```bash
-curl -s http://103.30.72.18:8080/health
-curl -s http://103.30.72.18:8080/ready
-curl -sI https://keeng.app/dashboard | head
+curl -s http://127.0.0.1:8080/health
+curl -s http://127.0.0.1:8080/ready
+curl -sI https://manage.keeng.app/dashboard | head
 ```
 
 Open:
 
-- http://103.30.72.18:8080/login
-- http://103.30.72.18:8080/dashboard
-- https://keeng.app/login
-- https://keeng.app/dashboard
+- https://manage.keeng.app/login
+- https://manage.keeng.app/dashboard

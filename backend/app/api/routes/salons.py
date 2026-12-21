@@ -122,7 +122,7 @@ async def create_salon(body: SalonCreateIn, user: CurrentUser, request: Request,
     tenant_id = user.tenant_id
     if await is_website_owner(db, user):
         if body.tenant_id is None:
-            from app.services.entitlements import start_trial
+            from app.services.entitlements import prepare_pending_trial
 
             tenant = Tenant(
                 name=body.name,
@@ -132,7 +132,7 @@ async def create_salon(body: SalonCreateIn, user: CurrentUser, request: Request,
             )
             db.add(tenant)
             await db.flush()
-            await start_trial(db, tenant)
+            await prepare_pending_trial(db, tenant)
             tenant_id = tenant.id
         else:
             tenant = await db.get(Tenant, body.tenant_id)

@@ -56,11 +56,11 @@ export default function SalonPlanPage() {
         <div className="grid sm:grid-cols-3 gap-3">
           <div className="rounded-xl p-3" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
             <p className="text-[11px] text-fg-muted">Start</p>
-            <p className="text-sm font-medium text-fg mt-1">{fmt(plan?.startsAt || plan?.trialStartedAt)}</p>
+            <p className="text-sm font-medium text-fg mt-1">{fmt(plan?.status === 'trial' || plan?.status === 'pending_trial' ? (plan?.trialStartedAt || plan?.startsAt) : (plan?.startsAt || plan?.trialStartedAt))}</p>
           </div>
           <div className="rounded-xl p-3" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
             <p className="text-[11px] text-fg-muted">Expiry</p>
-            <p className="text-sm font-medium text-fg mt-1">{fmt(plan?.expiresAt || plan?.trialExpiresAt)}</p>
+            <p className="text-sm font-medium text-fg mt-1">{fmt(plan?.status === 'trial' || plan?.status === 'pending_trial' ? (plan?.trialExpiresAt || plan?.expiresAt) : (plan?.expiresAt || plan?.trialExpiresAt))}</p>
           </div>
           <div className="rounded-xl p-3" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
             <p className="text-[11px] text-fg-muted">Pro price</p>

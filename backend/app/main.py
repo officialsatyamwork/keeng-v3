@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
-from app.api.routes import auth, bookings, commerce, dashboard, platform, salons, settings, subscriptions, users, whatsapp
+from app.api.routes import auth, bookings, commerce, dashboard, onboarding, platform, salons, settings, subscriptions, users, whatsapp
 from app.core.config import get_settings
 from app.core.errors import register_error_handlers
 from app.core.logging import request_id_ctx, setup_logging
@@ -148,7 +148,7 @@ def create_app() -> FastAPI:
 
     register_error_handlers(app)
 
-    for r in (auth.router, users.router, salons.router, salons.public_router, settings.router, dashboard.router, bookings.router, bookings.public_router, commerce.router, whatsapp.router, platform.router, subscriptions.router):
+    for r in (auth.router, users.router, salons.router, salons.public_router, settings.router, dashboard.router, bookings.router, bookings.public_router, commerce.router, whatsapp.router, platform.router, subscriptions.router, onboarding.router):
         app.include_router(r, prefix=s.api_prefix)
 
     uploads_dir = uploads_root()

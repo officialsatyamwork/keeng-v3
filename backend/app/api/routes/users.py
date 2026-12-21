@@ -331,7 +331,32 @@ async def create_user(body: UserCreateIn, actor: CurrentUser, request: Request, 
         salon_ids = await _check_salons(db, actor, role, body.salon_ids)
 
     tenant_id = await _tenant_id_for_salons(db, actor, salon_ids)
-    existing = await db.scalar(select(User).where(func.lower(User.email) == body.email.lower()))
+    onboarding = bool(body.onboarding)
+    if onboarding:
+        from app.services.entitlements import salon_onboarding_open
+
+        if not await salon_onboarding_open(db, actor):
+            raise Forbidden("Onboarding staff can only be added during salon setup")
+    email = str(body.email).lower() if body.email else None
+    send_invite = bool(body.send_invite) and not onboarding
+    if not email:
+        if not onboarding or not body.phone:
+            raise AppError("Email is required", code="email_required")
+        email = f"staff.{body.phone}.{uuid.uuid4().hex[:8]}@staff.keeng.local"
+        send_invite = False
+    if onboarding and body.phone:
+        existing_phone = await db.scalar(select(User).where(User.phone == body.phone, User.is_active.is_(True)))
+        if existing_phone is not None:
+            member = None
+            if salon_ids:
+                member = await db.get(Membership, (existing_phone.id, salon_ids[0]))
+            if existing_phone.tenant_id == tenant_id and member is not None:
+                existing_phone.full_name = body.full_name
+                existing_phone.role = role
+                existing_phone.job_title = body.job_title or role.value.replace("_", " ").title()
+                await db.flush()
+                return await _to_out(db, existing_phone)
+    existing = await db.scalar(select(User).where(func.lower(User.email) == email))
     if role == Role.super_admin:
         await _ensure_one_super_admin_per_salon(
             db, salon_ids, except_user_id=existing.id if existing else None
@@ -382,11 +407,11 @@ async def create_user(body: UserCreateIn, actor: CurrentUser, request: Request, 
     else:
         user = User(
             tenant_id=tenant_id,
-            email=body.email,
+            email=email,
             phone=body.phone,
             full_name=body.full_name,
             role=role,
-            job_title=body.job_title,
+            job_title=body.job_title or (role.value.replace("_", " ").title() if onboarding else None),
             branch_limit=branch_limit,
             sponsor_id=sponsor_id,
             hex_code=await allocate_user_hex(db, role),
@@ -399,21 +424,25 @@ async def create_user(body: UserCreateIn, actor: CurrentUser, request: Request, 
     db.add_all([Membership(user_id=user.id, salon_id=sid, granted_by_id=actor.id) for sid in salon_ids])
     if role == Role.super_admin:
         await apply_owner_phone_to_salons(db, salon_ids, user.phone)
-    raw = await tokens.issue_one_time_token(db, user, TokenPurpose.invite)
+    raw = await tokens.issue_one_time_token(db, user, TokenPurpose.invite) if send_invite else None
     audit(
         db,
         actor=actor,
         action=action,
         target_type="user",
         target_id=user.id,
-        meta={"role": role.value, "salon_ids": [str(s) for s in salon_ids]},
+        meta={"role": role.value, "salon_ids": [str(s) for s in salon_ids], "onboarding": onboarding},
         ip=client_ip(request),
     )
     tenant = await db.get(Tenant, tenant_id)
     await db.commit()
-    emailed = await mailer.send_invite(user.email, user.full_name, tenant.name if tenant else "Your salon", raw)
+    emailed = False
+    invite_link = None
+    if send_invite and raw:
+        emailed = await mailer.send_invite(user.email, user.full_name, tenant.name if tenant else "Your salon", raw)
+        invite_link = mailer.invite_link(raw)
     out = await _to_out(db, user)
-    return out.model_copy(update={"invite_link": mailer.invite_link(raw), "invite_email_sent": emailed})
+    return out.model_copy(update={"invite_link": invite_link, "invite_email_sent": emailed})
 
 
 @router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)

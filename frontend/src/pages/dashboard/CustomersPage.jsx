@@ -144,6 +144,7 @@ export default function CustomersPage() {
             render: row => (
               <div>
                 <p className="text-fg font-semibold">{row.fullName}</p>
+                {row.isDemo && <p className="text-[11px] font-semibold" style={{ color: '#B45309' }}>Demo customer</p>}
                 {row.email && <p className="text-[12px] text-fg-muted">{row.email}</p>}
               </div>
             ),

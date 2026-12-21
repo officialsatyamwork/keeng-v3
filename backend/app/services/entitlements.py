@@ -68,7 +68,19 @@ _SKIP_PREFIXES = (
     "/api/v1/me/",
     "/api/v1/notifications",
     "/api/v1/subscription",
+    "/api/v1/onboarding",
 )
+
+
+_ONBOARDING_FEATURES = {
+    "operations",
+    "appointments",
+    "calendar",
+    "customers",
+    "staff",
+    "users",
+    "dashboard",
+}
 
 _PATH_FEATURES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"^/api/v1/service-categories"), "catalogue"),
@@ -258,6 +270,50 @@ async def start_trial(db: AsyncSession, tenant: Tenant) -> TenantSubscription:
     return row
 
 
+async def prepare_pending_trial(db: AsyncSession, tenant: Tenant) -> TenantSubscription:
+    """Hold the 14-day clock until the salon owner finishes onboarding."""
+    config = await get_config(db)
+    start = _now()
+    expires = start + timedelta(days=int(config.trial_days_x))
+    tenant.license_plan = "basic"
+    row = await db.get(TenantSubscription, tenant.id)
+    if row is None:
+        row = TenantSubscription(
+            tenant_id=tenant.id,
+            plan="free",
+            trial_started_at=start,
+            trial_expires_at=expires,
+            prepaid=False,
+            trial_activated=False,
+            status="pending_trial",
+            starts_at=None,
+            expires_at=None,
+        )
+        db.add(row)
+    elif not row.trial_activated and not paid_active(row):
+        row.plan = "free"
+        row.trial_activated = False
+        row.status = "pending_trial"
+        row.prepaid = False
+        row.suspended_at = None
+        row.cancelled_at = None
+    await db.flush()
+    return row
+
+
+async def salon_onboarding_open(db: AsyncSession, user: User) -> bool:
+    """True while a Super Admin still needs to finish first-time salon setup."""
+    if user.role != Role.super_admin or user.tenant_id is None:
+        return False
+    if user.terms_accepted_at is None:
+        return True
+    tenant = await db.get(Tenant, user.tenant_id)
+    if tenant is None:
+        return False
+    sub = await ensure_subscription(db, tenant)
+    return not bool(sub.trial_activated)
+
+
 async def is_master_admin(db: AsyncSession, user: User) -> bool:
     if user.role != Role.platform_admin or user.tenant_id is None:
         return False
@@ -336,6 +392,14 @@ def remaining_days(sub: TenantSubscription, now: datetime | None = None) -> int 
 _TRIAL_FREE_BUSINESS = {"staff", "users"}
 
 
+def _lapsed_paid_plan(sub: TenantSubscription) -> bool:
+    """A finished paid period stays locked. A downgrade during an open paid window is not a lapse."""
+    if not sub.prepaid_at or paid_active(sub):
+        return False
+    end = _aware(sub.expires_at)
+    return bool(end and end <= _now())
+
+
 def plan_allows(group: str, sub: TenantSubscription, feature: str = "") -> bool:
     if group in {"catalogue", "dashboard"}:
         return True
@@ -346,7 +410,7 @@ def plan_allows(group: str, sub: TenantSubscription, feature: str = "") -> bool:
         if pro:
             return True
         # A lapsed paid plan does not fall back to leftover trial days.
-        if sub.prepaid_at and not pro:
+        if _lapsed_paid_plan(sub):
             return False
         return trial_active(sub)
     if group == "business":
@@ -354,7 +418,7 @@ def plan_allows(group: str, sub: TenantSubscription, feature: str = "") -> bool:
         if feature in _TRIAL_FREE_BUSINESS:
             if pro:
                 return True
-            if sub.prepaid_at and not pro:
+            if _lapsed_paid_plan(sub):
                 return False
             return trial_active(sub)
         return pro
@@ -402,6 +466,13 @@ async def decide(db: AsyncSession, user: User, feature: str) -> AccessDecision:
         return blocked("flag_off", f"{label.replace('_', ' ').title()} is turned off for this salon.")
     if flags.get(feature) is True or flags.get(group) is True:
         return allowed("flag_on")
+    onboarding = (
+        user.role == Role.super_admin
+        and (user.terms_accepted_at is None or not bool(sub.trial_activated))
+        and feature in _ONBOARDING_FEATURES
+    )
+    if onboarding:
+        return allowed("onboarding")
     if plan_allows(group, sub, feature):
         return allowed("plan")
     if group == "operations" or (group == "business" and feature in _TRIAL_FREE_BUSINESS):
@@ -494,8 +565,8 @@ async def subscription_payload(db: AsyncSession, user: User) -> dict | None:
         "trialStartedAt": sub.trial_started_at,
         "trialExpiresAt": sub.trial_expires_at,
         "trialActive": trial_active(sub),
-        "startsAt": sub.starts_at,
-        "expiresAt": sub.expires_at or sub.trial_expires_at,
+        "startsAt": sub.starts_at if paid_active(sub) else (sub.trial_started_at or sub.starts_at),
+        "expiresAt": sub.expires_at if paid_active(sub) else (sub.trial_expires_at or sub.expires_at),
         "remainingDays": days_left,
         "paymentStatus": "paid" if paid_active(sub) else ("unpaid" if status != "trial" else "trial"),
         "catalogueLifetime": True,

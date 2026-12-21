@@ -248,7 +248,15 @@ async def send_booking(to: str, subject: str, body: str) -> None:
 
 
 # Live React desk (not the Framer marketing site on apex keeng.app).
-_APP_ORIGIN = "https://login.keeng.app"
+_APP_ORIGIN = "https://manage.keeng.app"
+_LEGACY_DESK_ORIGINS = {
+    "https://keeng.app",
+    "http://keeng.app",
+    "https://www.keeng.app",
+    "http://www.keeng.app",
+    "https://login.keeng.app",
+    "http://login.keeng.app",
+}
 
 
 def public_frontend_url() -> str:
@@ -256,27 +264,27 @@ def public_frontend_url() -> str:
 
     Local/dev keeps FRONTEND_URL (e.g. http://localhost:5173) so the token is
     opened against the same API/DB that issued it. Production rewrites IP,
-    localhost mistakes, and the Framer apex to login.keeng.app.
+    localhost mistakes, the Framer apex, and the old login host to manage.keeng.app.
     """
     s = get_settings()
     # FRONTEND_URL must be one origin. If someone pasted a CORS list, pick the desk host.
     raw = (s.frontend_url or "").strip()
     candidates = [p.strip().rstrip("/") for p in raw.split(",") if p.strip()]
-    preferred = next((u for u in candidates if "login.keeng.app" in u), None)
+    preferred = next((u for u in candidates if "manage.keeng.app" in u), None)
     url = preferred or (candidates[0] if candidates else "")
 
     # Dev/test: never rewrite to production — that makes every invite look "expired".
     if s.environment in {"development", "test"}:
         return url or "http://localhost:5173"
 
-    # Production: never email IP / localhost / apex Framer site invite links.
+    # Production: never email IP / localhost / apex Framer / old login-host invite links.
     if (
         not url
         or "103.30.72.18" in url
         or url.startswith("http://localhost")
         or url.startswith("http://127.")
         or "," in url
-        or url.rstrip("/") in {"https://keeng.app", "http://keeng.app", "https://www.keeng.app", "http://www.keeng.app"}
+        or url.rstrip("/") in _LEGACY_DESK_ORIGINS
     ):
         return _APP_ORIGIN
     return url

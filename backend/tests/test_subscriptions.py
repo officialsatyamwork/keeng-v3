@@ -195,6 +195,34 @@ async def test_expired_paid_subscription_locks_operations(client):
     assert inventory.status_code == 403
 
 
+async def test_downgrade_during_trial_keeps_appointments_open(client):
+    owner = await register_owner(client, email="downgrade-trial@glow.in", phone="9000001313", grant_pro_plan=False)
+    master = await _master(client)
+    tenant_id = owner["user"]["tenant"]["id"]
+    salon_id = owner["user"]["salons"][0]["id"]
+    upgraded = await client.post(
+        f"{API}/platform/subscriptions/{tenant_id}/upgrade",
+        headers=auth(master["accessToken"]),
+    )
+    assert upgraded.status_code == 200, upgraded.text
+    downgraded = await client.post(
+        f"{API}/platform/subscriptions/{tenant_id}/downgrade",
+        headers=auth(master["accessToken"]),
+    )
+    assert downgraded.status_code == 200, downgraded.text
+    assert downgraded.json()["status"] == "trial"
+    opened = await client.get(
+        f"{API}/appointments",
+        params={"salonId": salon_id},
+        headers=auth(owner["accessToken"]),
+    )
+    assert opened.status_code == 200, opened.text
+    me = (await client.get(f"{API}/auth/me", headers=auth(owner["accessToken"]))).json()
+    assert me["featureAccess"]["appointments"]["allowed"] is True
+    assert me["subscription"]["status"] == "trial"
+    assert me["subscription"]["expiresAt"] == me["subscription"]["trialExpiresAt"]
+
+
 async def test_platform_subscription_list_shows_main_super_admin_only(client):
     owner = await register_owner(client, email="split-owner@glow.in", phone="9000004545", grant_pro_plan=True)
     salon_id = owner["user"]["salons"][0]["id"]

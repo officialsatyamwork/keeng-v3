@@ -1,0 +1,324 @@
+"""Salon Super Admin onboarding progress, demo sample data, and trial start."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+
+from fastapi import APIRouter, Request
+from pydantic import Field
+from sqlalchemy import func, select
+
+from app.api.deps import DB, CurrentUser, client_ip
+from app.core.errors import AppError, Forbidden, NotFound
+from app.models import Appointment, Customer, Membership, Notice, Role, Salon, Service, Tenant, User
+from app.schemas import Camel
+from app.services.access import accessible_salon_ids, require_role
+from app.services.audit import audit
+from app.services.entitlements import ensure_subscription, refresh_status
+from app.services.subscriptions import activate_trial_for_tenant
+
+router = APIRouter(prefix="/onboarding", tags=["onboarding"])
+
+DEMO_CUSTOMER_NAME = "Demo Customer"
+DEMO_CUSTOMER_NOTE = "Demo customer — sample profile for onboarding. Not a real client."
+
+
+class OnboardingDraftIn(Camel):
+    step: int | None = Field(default=None, ge=3, le=7)
+    draft: dict | None = None
+
+
+class DemoCustomerIn(Camel):
+    salon_id: uuid.UUID
+
+
+class OnboardingCompleteIn(Camel):
+    accepted_terms: bool = False
+
+
+def _require_owner(user: User) -> None:
+    require_role(user, Role.super_admin)
+    if user.tenant_id is None:
+        raise Forbidden("No salon is linked to this account")
+
+
+async def _salon_for(db: DB, user: User) -> Salon:
+    ids = await accessible_salon_ids(db, user)
+    if not ids:
+        raise NotFound("Salon not found")
+    salon = await db.get(Salon, ids[0])
+    if salon is None:
+        raise NotFound("Salon not found")
+    return salon
+
+
+async def _unique_demo_phone(db: DB) -> str:
+    for n in range(1, 10000):
+        phone = f"90000{n:05d}"
+        taken_customer = await db.scalar(select(Customer.id).where(Customer.phone == phone))
+        taken_user = await db.scalar(select(User.id).where(User.phone == phone))
+        if taken_customer is None and taken_user is None:
+            return phone
+    raise AppError("Could not allocate a demo phone number", code="demo_phone")
+
+
+async def _staff_rows(db: DB, salon: Salon) -> list[dict]:
+    people = (
+        await db.scalars(
+            select(User)
+            .join(Membership, Membership.user_id == User.id)
+            .where(
+                Membership.salon_id == salon.id,
+                User.is_active.is_(True),
+                User.role.in_([Role.staff, Role.employee, Role.manager]),
+            )
+            .order_by(User.full_name)
+        )
+    ).all()
+    return [
+        {
+            "id": str(person.id),
+            "fullName": person.full_name,
+            "phone": person.phone,
+            "role": person.role.value,
+        }
+        for person in people
+    ]
+
+
+async def _customer_rows(db: DB, salon: Salon) -> list[dict]:
+    rows = (
+        await db.scalars(
+            select(Customer).where(Customer.salon_id == salon.id).order_by(Customer.full_name)
+        )
+    ).all()
+    return [
+        {
+            "id": str(row.id),
+            "fullName": row.full_name,
+            "phone": row.phone,
+            "isDemo": bool(row.is_demo),
+        }
+        for row in rows
+    ]
+
+
+async def _service_rows(db: DB, salon: Salon) -> list[dict]:
+    rows = (
+        await db.scalars(
+            select(Service)
+            .where(Service.salon_id == salon.id, Service.is_active.is_(True))
+            .order_by(Service.name)
+        )
+    ).all()
+    return [
+        {
+            "id": str(row.id),
+            "name": row.name,
+            "durationMinutes": row.duration_minutes,
+            "price": float(row.price),
+            "category": row.category,
+            "categoryId": str(row.category_id) if row.category_id else None,
+        }
+        for row in rows
+    ]
+
+
+async def _demo_appointment(db: DB, salon: Salon) -> dict | None:
+    rows = (
+        await db.scalars(
+            select(Appointment)
+            .where(Appointment.salon_id == salon.id, Appointment.is_demo.is_(True))
+            .order_by(Appointment.starts_at)
+        )
+    ).all()
+    if not rows:
+        return None
+    row = rows[0]
+    customer = await db.get(Customer, row.customer_id)
+    staff = await db.get(User, row.staff_user_id) if row.staff_user_id else None
+    names = []
+    for item in rows:
+        service = await db.get(Service, item.service_id)
+        if service and service.name not in names:
+            names.append(service.name)
+    return {
+        "id": str(row.id),
+        "customerId": str(row.customer_id),
+        "customerName": customer.full_name if customer else "Demo Customer",
+        "serviceId": str(row.service_id),
+        "serviceName": ", ".join(names),
+        "staffUserId": str(row.staff_user_id) if row.staff_user_id else None,
+        "staffName": staff.full_name if staff else None,
+        "startsAt": row.starts_at.isoformat(),
+        "isDemo": True,
+    }
+
+
+async def _has_demo_data(db: DB, salon: Salon) -> bool:
+    demo_customer = await db.scalar(
+        select(func.count()).select_from(Customer).where(Customer.salon_id == salon.id, Customer.is_demo.is_(True))
+    )
+    demo_appt = await db.scalar(
+        select(func.count()).select_from(Appointment).where(Appointment.salon_id == salon.id, Appointment.is_demo.is_(True))
+    )
+    return bool((demo_customer or 0) + (demo_appt or 0))
+
+
+async def _payload(db: DB, user: User) -> dict:
+    salon = await _salon_for(db, user)
+    tenant = await db.get(Tenant, user.tenant_id)
+    sub = await ensure_subscription(db, tenant) if tenant else None
+    status = refresh_status(sub) if sub else None
+    step = user.onboarding_step or 3
+    return {
+        "step": step,
+        "draft": user.onboarding_draft or {},
+        "salonId": str(salon.id),
+        "salonName": salon.name,
+        "staff": await _staff_rows(db, salon),
+        "customers": await _customer_rows(db, salon),
+        "services": await _service_rows(db, salon),
+        "demoAppointment": await _demo_appointment(db, salon),
+        "hasDemoData": await _has_demo_data(db, salon),
+        "termsAccepted": user.terms_accepted_at is not None,
+        "trialActivated": bool(sub.trial_activated) if sub else False,
+        "trialStatus": status,
+        "trialStartedAt": sub.trial_started_at.isoformat() if sub and sub.trial_activated else None,
+        "trialExpiresAt": sub.trial_expires_at.isoformat() if sub and sub.trial_activated else None,
+    }
+
+
+@router.get("")
+async def get_onboarding(user: CurrentUser, db: DB) -> dict:
+    _require_owner(user)
+    return await _payload(db, user)
+
+
+@router.patch("")
+async def save_onboarding(body: OnboardingDraftIn, user: CurrentUser, db: DB) -> dict:
+    _require_owner(user)
+    if body.step is not None:
+        user.onboarding_step = body.step
+    if body.draft is not None:
+        current = dict(user.onboarding_draft or {})
+        current.update(body.draft)
+        user.onboarding_draft = current
+    await db.flush()
+    return await _payload(db, user)
+
+
+@router.post("/demo-customer")
+async def ensure_demo_customer(body: DemoCustomerIn, user: CurrentUser, db: DB) -> dict:
+    _require_owner(user)
+    salon = await _salon_for(db, user)
+    if salon.id != body.salon_id:
+        raise Forbidden("You can only add a demo customer to your salon")
+    existing = await db.scalar(
+        select(Customer).where(Customer.salon_id == salon.id, Customer.is_demo.is_(True)).limit(1)
+    )
+    if existing is None:
+        existing = Customer(
+            tenant_id=salon.tenant_id,
+            salon_id=salon.id,
+            full_name=DEMO_CUSTOMER_NAME,
+            phone=await _unique_demo_phone(db),
+            notes=DEMO_CUSTOMER_NOTE,
+            is_demo=True,
+        )
+        db.add(existing)
+        await db.flush()
+    return {
+        "id": str(existing.id),
+        "fullName": existing.full_name,
+        "phone": existing.phone,
+        "isDemo": True,
+    }
+
+
+@router.get("/demo-data")
+async def demo_data_status(user: CurrentUser, db: DB) -> dict:
+    require_role(user, Role.super_admin, Role.admin, Role.manager)
+    salon = await _salon_for(db, user)
+    return {"hasDemoData": await _has_demo_data(db, salon), "salonId": str(salon.id)}
+
+
+@router.delete("/demo-data")
+async def remove_demo_data(user: CurrentUser, request: Request, db: DB) -> dict:
+    require_role(user, Role.super_admin)
+    salon = await _salon_for(db, user)
+    demo_appts = (
+        await db.scalars(select(Appointment).where(Appointment.salon_id == salon.id, Appointment.is_demo.is_(True)))
+    ).all()
+    for row in demo_appts:
+        await db.delete(row)
+    await db.flush()
+    demo_customers = (
+        await db.scalars(select(Customer).where(Customer.salon_id == salon.id, Customer.is_demo.is_(True)))
+    ).all()
+    removed_customers = 0
+    for row in demo_customers:
+        leftover = await db.scalar(select(func.count()).select_from(Appointment).where(Appointment.customer_id == row.id))
+        if leftover:
+            row.is_demo = False
+            continue
+        await db.delete(row)
+        removed_customers += 1
+    audit(
+        db,
+        actor=user,
+        action="onboarding.remove_demo_data",
+        target_type="salon",
+        target_id=salon.id,
+        ip=client_ip(request),
+    )
+    await db.flush()
+    return {"removedAppointments": len(demo_appts), "removedCustomers": removed_customers, "hasDemoData": False}
+
+
+@router.post("/complete")
+async def complete_onboarding(body: OnboardingCompleteIn, user: CurrentUser, request: Request, db: DB) -> dict:
+    _require_owner(user)
+    tenant = await db.get(Tenant, user.tenant_id)
+    if tenant is None:
+        raise NotFound("Subscription not found")
+    if user.terms_accepted_at is None and not body.accepted_terms:
+        raise AppError("Please accept the Keeng terms to continue", code="terms_required")
+    if user.terms_accepted_at is None:
+        user.terms_accepted_at = datetime.now(UTC)
+        audit(db, actor=user, action="auth.accept_terms", target_type="user", target_id=user.id, ip=client_ip(request))
+    sub = await ensure_subscription(db, tenant)
+    already_active = bool(sub.trial_activated)
+    await activate_trial_for_tenant(db, tenant)
+    user.onboarding_step = 7
+    salon = await _salon_for(db, user)
+    existing_notice = await db.scalar(
+        select(Notice.id).where(
+            Notice.user_id == user.id,
+            Notice.title == "Trial activated",
+        ).limit(1)
+    )
+    if existing_notice is None:
+        db.add(
+            Notice(
+                user_id=user.id,
+                salon_id=salon.id,
+                kind="change",
+                title="Trial activated",
+                body="Your 14-day free trial is now active. Welcome to Keeng.",
+            )
+        )
+    audit(
+        db,
+        actor=user,
+        action="onboarding.complete",
+        target_type="tenant",
+        target_id=tenant.id,
+        meta={"alreadyActive": already_active},
+        ip=client_ip(request),
+    )
+    await db.flush()
+    payload = await _payload(db, user)
+    payload["alreadyActive"] = already_active
+    return payload

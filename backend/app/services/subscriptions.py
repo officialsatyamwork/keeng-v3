@@ -136,6 +136,9 @@ async def downgrade_paid(db: AsyncSession, tenant: Tenant, *, actor_id: uuid.UUI
     sub.suspended_at = None
     tenant.license_plan = "basic"
     refresh_status(sub)
+    if trial_active(sub):
+        sub.starts_at = sub.trial_started_at
+        sub.expires_at = sub.trial_expires_at
     await _record_payment(db, tenant.id, kind="downgrade", amount=0, actor_id=actor_id, status="recorded")
     await db.flush()
     return sub

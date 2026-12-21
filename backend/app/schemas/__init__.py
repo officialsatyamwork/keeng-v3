@@ -167,6 +167,7 @@ class SalonBrief(Camel):
     name: str
     slug: str | None = None
     city: str | None = None
+    phone: str | None = None
     status: SalonStatus
     logo_url: str | None = None
     opens_at: time | None = None
@@ -231,12 +232,22 @@ AssignableRole = Literal["super_admin", "admin", "manager", "employee", "staff"]
 
 class UserCreateIn(Camel):
     full_name: Name
-    email: Email
+    email: Email | None = None
     phone: OptPhone = None
     role: AssignableRole
     job_title: Annotated[str | None, StringConstraints(strip_whitespace=True, max_length=60)] = None
     salon_ids: list[uuid.UUID] = Field(default_factory=list, max_length=200)
     branch_limit: Annotated[int | None, Field(ge=1, le=500)] = None
+    onboarding: bool = False
+    send_invite: bool = True
+
+    @model_validator(mode="after")
+    def _email_or_onboarding_phone(self):
+        if self.email:
+            return self
+        if self.onboarding and self.phone:
+            return self
+        raise ValueError("Email is required")
 
 
 class UserUpdateIn(Camel):
@@ -724,6 +735,7 @@ class CustomerIn(Camel):
     date_of_birth: OptDob = None
     allergies: LongText = None
     preferences: LongText = None
+    is_demo: bool = False
 
 
 class CustomerPatch(Camel):
@@ -775,6 +787,7 @@ class CustomerOut(Camel):
     due_back: bool = False
     share_across_branches: bool = True
     recent_visits: list[VisitBrief] = []
+    is_demo: bool = False
 
 
 class MyProfileIn(Camel):
@@ -882,6 +895,7 @@ class AppointmentIn(Camel):
     address: Annotated[str | None, StringConstraints(strip_whitespace=True, max_length=500)] = None
     home_charge: Annotated[float | None, Field(ge=0, le=10_000_000)] = None
     notes: Annotated[str | None, StringConstraints(strip_whitespace=True, max_length=2000)] = None
+    is_demo: bool = False
 
 
 class AppointmentPatch(Camel):
@@ -915,6 +929,7 @@ class AppointmentOut(Camel):
     home_charge_set: bool = False
     home_charge_pending: bool = False
     notes: str | None
+    is_demo: bool = False
 
 
 class SlotOut(Camel):

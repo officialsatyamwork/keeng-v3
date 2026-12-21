@@ -162,6 +162,9 @@ class User(UUIDPk, Timestamps, Base):
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Set when a Super Admin accepts invite terms during onboarding.
     terms_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Last onboarding screen the Super Admin reached (3 catalogue … 7 trial).
+    onboarding_step: Mapped[int | None] = mapped_column(Integer)
+    onboarding_draft: Mapped[dict | None] = mapped_column(JSONB)
     date_of_birth: Mapped[date | None] = mapped_column(Date)
     allergies: Mapped[str | None] = mapped_column(Text)
     preferences: Mapped[str | None] = mapped_column(Text)
@@ -327,6 +330,8 @@ class Customer(UUIDPk, Timestamps, Base):
     # real_wallet + bonus_wallet. Kept so older screens still show one balance.
     wallet_balance: Mapped[float] = mapped_column(Numeric(12, 2), default=0, server_default="0")
     share_across_branches: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    # Sample profile created during salon onboarding. Not a real customer visit.
+    is_demo: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
 
 
 class StaffProfile(UUIDPk, Timestamps, Base):
@@ -440,6 +445,8 @@ class Appointment(UUIDPk, Timestamps, Base):
     home_charge: Mapped[float] = mapped_column(Numeric(12, 2), default=0, server_default="0")
     # False until a salon role types the charge. A customer request stays unset.
     home_charge_set: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    # Sample booking from onboarding. No invoice, payment, or customer notification.
+    is_demo: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
 
 
 class Notice(UUIDPk, Timestamps, Base):

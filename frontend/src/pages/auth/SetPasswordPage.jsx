@@ -8,6 +8,7 @@ import { needsSalonOnboarding } from '../../lib/onboarding'
 import { deskPath } from '../../lib/paths'
 import { useAuth } from '../../store/auth'
 import { passwordError } from '../../lib/password'
+import TimePicker from '../../components/ui/TimePicker'
 
 const field = {
   width: '100%',
@@ -211,7 +212,7 @@ export default function SetPasswordPage({ mode }) {
               <p className="type-body" style={{ color: '#5C5C5A' }}>{subtitle}</p>
               {needsOnboarding && (
                 <p className="mt-3 text-[12px] font-medium" style={{ color: '#5C5C5A' }}>
-                  Step {step} of 4
+                  Step {step} of 7
                 </p>
               )}
             </div>
@@ -346,20 +347,18 @@ export default function SetPasswordPage({ mode }) {
                     <div className="grid grid-cols-2 gap-3">
                       <div>
                         <label className="type-label block mb-1.5" style={{ color: '#0A0A0A' }}>Opening time</label>
-                        <input
-                          type="time"
+                        <TimePicker
+                          label="Opening time"
                           value={form.opensAt}
-                          onChange={e => setForm({ ...form, opensAt: e.target.value })}
-                          style={field}
+                          onChange={opensAt => setForm(f => ({ ...f, opensAt }))}
                         />
                       </div>
                       <div>
                         <label className="type-label block mb-1.5" style={{ color: '#0A0A0A' }}>Closing time</label>
-                        <input
-                          type="time"
+                        <TimePicker
+                          label="Closing time"
                           value={form.closesAt}
-                          onChange={e => setForm({ ...form, closesAt: e.target.value })}
-                          style={field}
+                          onChange={closesAt => setForm(f => ({ ...f, closesAt }))}
                         />
                       </div>
                     </div>

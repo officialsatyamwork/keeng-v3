@@ -1,0 +1,216 @@
+"""Salon onboarding: pending trial, staff/customer/demo booking, one-time trial start."""
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from tests.conftest import API, auth, last_token_from_email
+from tests.test_plans import _master
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+PASSWORD = "Str0ng-pass!"
+
+
+async def _invite_salon_owner(client, master_token: str) -> dict:
+    salon = await client.post(
+        f"{API}/salons",
+        headers=auth(master_token),
+        json={"name": "Lotus Studio", "city": "Pune", "address": "FC Road", "phone": "9123456701"},
+    )
+    assert salon.status_code == 201, salon.text
+    created = await client.post(
+        f"{API}/users",
+        headers=auth(master_token),
+        json={
+            "fullName": "Asha Owner",
+            "email": "asha-owner@lotus.glow.in",
+            "phone": "9123456702",
+            "role": "super_admin",
+            "salonIds": [salon.json()["id"]],
+            "branchLimit": 1,
+        },
+    )
+    assert created.status_code == 201, created.text
+    token = last_token_from_email()
+    accepted = await client.post(
+        f"{API}/auth/accept-invite",
+        json={"token": token, "password": PASSWORD, "salonName": "Lotus Studio"},
+    )
+    assert accepted.status_code == 200, accepted.text
+    client.cookies.clear()
+    return {
+        "salonId": salon.json()["id"],
+        "token": accepted.json()["accessToken"],
+        "user": accepted.json()["user"],
+        "tenantId": accepted.json()["user"]["tenant"]["id"],
+    }
+
+
+async def test_new_platform_salon_waits_for_trial_and_onboarding_writes(client):
+    master = await _master(client)
+    owner = await _invite_salon_owner(client, master["accessToken"])
+    headers = auth(owner["token"])
+
+    me = (await client.get(f"{API}/auth/me", headers=headers)).json()
+    assert me["subscription"]["trialActivated"] is False
+    assert me["subscription"]["status"] == "pending_trial"
+    assert me["featureAccess"]["operations"]["allowed"] is True
+
+    staff = await client.post(
+        f"{API}/users",
+        headers=headers,
+        json={
+            "fullName": "Neha Staff",
+            "phone": "9123456703",
+            "role": "staff",
+            "salonIds": [owner["salonId"]],
+            "onboarding": True,
+            "sendInvite": False,
+        },
+    )
+    assert staff.status_code == 201, staff.text
+    again = await client.post(
+        f"{API}/users",
+        headers=headers,
+        json={
+            "fullName": "Neha Staff",
+            "phone": "9123456703",
+            "role": "staff",
+            "salonIds": [owner["salonId"]],
+            "onboarding": True,
+        },
+    )
+    assert again.status_code == 201, again.text
+    assert again.json()["id"] == staff.json()["id"]
+
+    customer = await client.post(
+        f"{API}/customers",
+        headers=headers,
+        json={"salonId": owner["salonId"], "fullName": "Riya Shah", "phone": "9123456704"},
+    )
+    assert customer.status_code == 201, customer.text
+
+    demo = await client.post(
+        f"{API}/onboarding/demo-customer",
+        headers=headers,
+        json={"salonId": owner["salonId"]},
+    )
+    assert demo.status_code == 200, demo.text
+    demo_again = await client.post(
+        f"{API}/onboarding/demo-customer",
+        headers=headers,
+        json={"salonId": owner["salonId"]},
+    )
+    assert demo_again.json()["id"] == demo.json()["id"]
+
+    service = await client.post(
+        f"{API}/services",
+        headers=headers,
+        json={
+            "salonId": owner["salonId"],
+            "name": "Haircut",
+            "category": "Hair",
+            "durationMinutes": 30,
+            "price": 499,
+        },
+    )
+    assert service.status_code == 201, service.text
+
+    starts = (datetime.now(UTC) + timedelta(days=1)).replace(hour=6, minute=30, second=0, microsecond=0)
+    booked = await client.post(
+        f"{API}/appointments",
+        headers=headers,
+        json={
+            "salonId": owner["salonId"],
+            "customerId": demo.json()["id"],
+            "serviceId": service.json()["id"],
+            "staffUserId": staff.json()["id"],
+            "startsAt": starts.isoformat().replace("+00:00", "Z"),
+            "isDemo": True,
+        },
+    )
+    assert booked.status_code == 201, booked.text
+    assert booked.json()["isDemo"] is True
+    booked_again = await client.post(
+        f"{API}/appointments",
+        headers=headers,
+        json={
+            "salonId": owner["salonId"],
+            "customerId": demo.json()["id"],
+            "serviceId": service.json()["id"],
+            "staffUserId": staff.json()["id"],
+            "startsAt": starts.isoformat().replace("+00:00", "Z"),
+            "isDemo": True,
+        },
+    )
+    assert booked_again.status_code == 201, booked_again.text
+    assert booked_again.json()["id"] == booked.json()["id"]
+    second = await client.post(
+        f"{API}/services",
+        headers=headers,
+        json={
+            "salonId": owner["salonId"],
+            "name": "Beard Trim",
+            "category": "Hair",
+            "durationMinutes": 15,
+            "price": 199,
+        },
+    )
+    assert second.status_code == 201, second.text
+    booked_second = await client.post(
+        f"{API}/appointments",
+        headers=headers,
+        json={
+            "salonId": owner["salonId"],
+            "customerId": demo.json()["id"],
+            "serviceId": second.json()["id"],
+            "staffUserId": staff.json()["id"],
+            "startsAt": (starts + timedelta(minutes=30)).isoformat().replace("+00:00", "Z"),
+            "isDemo": True,
+        },
+    )
+    assert booked_second.status_code == 201, booked_second.text
+    assert booked_second.json()["id"] != booked.json()["id"]
+    assert booked_second.json()["isDemo"] is True
+
+    saved = await client.patch(
+        f"{API}/onboarding",
+        headers=headers,
+        json={"step": 6, "draft": {"book": {"customerId": demo.json()["id"]}}},
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["step"] == 6
+
+    blocked = await client.post(f"{API}/onboarding/complete", headers=headers, json={"acceptedTerms": False})
+    assert blocked.status_code == 400, blocked.text
+    done = await client.post(f"{API}/onboarding/complete", headers=headers, json={"acceptedTerms": True})
+    assert done.status_code == 200, done.text
+    assert done.json()["trialActivated"] is True
+    first_start = done.json()["trialStartedAt"]
+    again_done = await client.post(f"{API}/onboarding/complete", headers=headers, json={"acceptedTerms": True})
+    assert again_done.status_code == 200, again_done.text
+    assert again_done.json()["trialStartedAt"] == first_start
+
+    me_after = (await client.get(f"{API}/auth/me", headers=headers)).json()
+    assert me_after["termsAcceptedAt"]
+    assert me_after["subscription"]["trialActivated"] is True
+    assert me_after["subscription"]["status"] == "trial"
+
+    notes = await client.get(f"{API}/notifications", headers=headers)
+    assert notes.status_code == 200
+    assert any(item["title"] == "Trial activated" for item in notes.json())
+
+    removed = await client.delete(f"{API}/onboarding/demo-data", headers=headers)
+    assert removed.status_code == 200, removed.text
+    leftover = await client.get(f"{API}/onboarding/demo-data", headers=headers)
+    assert leftover.json()["hasDemoData"] is False
+
+
+async def test_register_owner_still_starts_trial_immediately(client):
+    from tests.conftest import register_owner
+
+    owner = await register_owner(client, email="keep-trial@glow.in", phone="9000001213", grant_pro_plan=False)
+    me = owner["user"]
+    assert me["subscription"]["trialActivated"] is True
+    assert me["subscription"]["trialActive"] is True

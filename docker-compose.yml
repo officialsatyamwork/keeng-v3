@@ -29,10 +29,10 @@ services:
       DEBUG: ${DEBUG:-false}
       DATABASE_URL: postgresql+asyncpg://salon:${POSTGRES_PASSWORD}@db:5432/salon
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
-      # Dual host: IP:8080 (HTTP) + keeng.app (HTTPS). See .env.server.
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://103.30.72.18:8080,https://keeng.app,https://www.keeng.app,https://login.keeng.app}
-      # Invite/reset emails must use the desk host (login.*), not Framer apex keeng.app.
-      FRONTEND_URL: ${FRONTEND_URL:-https://login.keeng.app}
+      # Desk host is manage.keeng.app. Salon catalogues stay on salon.keeng.app.
+      CORS_ORIGINS: ${CORS_ORIGINS:-https://manage.keeng.app}
+      # Invite/reset emails must use the desk host, not Framer apex keeng.app.
+      FRONTEND_URL: ${FRONTEND_URL:-https://manage.keeng.app}
       # false while HTTP IP must keep working; switch to true only when IP is retired.
       REFRESH_COOKIE_SECURE: ${REFRESH_COOKIE_SECURE:-false}
       REFRESH_COOKIE_SAMESITE: ${REFRESH_COOKIE_SAMESITE:-lax}

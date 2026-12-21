@@ -39,6 +39,7 @@ export default function ServicePicker({
   onChange,
   emptyHint,
   hidePrice = false,
+  compact = false,
 }) {
   const [query, setQuery] = useState('')
   const groups = useMemo(() => groupServices(services, categories), [services, categories])
@@ -83,21 +84,21 @@ export default function ServicePicker({
     : (active?.services || []).map(s => ({ ...s, _group: active.name }))
 
   return (
-    <div className="space-y-3">
-      <div className="relative">
-        <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-fg-muted pointer-events-none" />
+    <div className={compact ? 'flex flex-col min-h-0 flex-1 gap-1.5' : 'space-y-3'}>
+      <div className="relative flex-shrink-0">
+        <Search size={compact ? 13 : 15} className="absolute left-3 top-1/2 -translate-y-1/2 text-fg-muted pointer-events-none" />
         <input
           type="search"
           value={query}
           onChange={e => setQuery(e.target.value)}
           placeholder="Search by service name"
-          className="input-field text-sm w-full pl-9"
+          className={`input-field text-sm w-full pl-9 ${compact ? '!min-h-0 !h-8 !py-1' : ''}`}
           aria-label="Search service"
         />
       </div>
 
       {!q && (
-        <div className="flex flex-wrap gap-1">
+        <div className={`flex flex-wrap flex-shrink-0 ${compact ? 'gap-1' : 'gap-1'}`}>
           {groups.map(group => {
             const selected = active && group.name === active.name
             return (
@@ -118,11 +119,11 @@ export default function ServicePicker({
       )}
 
       <div
-        className="rounded-xl overflow-hidden"
+        className={`rounded-xl overflow-hidden ${compact ? 'flex flex-col min-h-0 flex-1' : ''}`}
         style={{ border: '1px solid var(--border)', background: 'var(--card-bg, #fff)' }}
       >
         <div
-          className="px-3 py-2 flex items-center justify-between gap-2"
+          className={`${compact ? 'px-2.5 py-1' : 'px-3 py-2'} flex items-center justify-between gap-2 flex-shrink-0`}
           style={{ borderBottom: '1px solid var(--border)', background: 'var(--surface)' }}
         >
           <p className="text-[12px] font-semibold text-fg truncate">
@@ -138,7 +139,7 @@ export default function ServicePicker({
             {q ? `No services match “${query.trim()}”.` : 'No services in this category.'}
           </p>
         ) : (
-          <div className="max-h-[320px] overflow-y-auto divide-y" style={{ borderColor: 'var(--border)' }}>
+          <div className={`${compact ? 'min-h-0 flex-1 overflow-y-auto' : 'max-h-[320px] overflow-y-auto'} divide-y`} style={{ borderColor: 'var(--border)' }}>
             {list.map(service => {
               const selected = multi
                 ? multi.has(String(service.id))
@@ -149,7 +150,7 @@ export default function ServicePicker({
                   key={service.id}
                   onClick={() => onChange(service.id)}
                   aria-pressed={selected}
-                  className="w-full text-left px-3 py-2.5 flex items-center gap-3 transition-colors hover:opacity-95"
+                  className={`w-full text-left ${compact ? 'px-2.5 py-1' : 'px-3 py-2.5'} flex items-center gap-3 transition-colors hover:opacity-95`}
                   style={selected ? { background: SELECT_SOFT } : undefined}
                 >
                   <span
