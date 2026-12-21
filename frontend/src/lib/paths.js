@@ -30,11 +30,12 @@ export function deskRest(pathname) {
   return stripped.replace(/^\/dashboard/, '') || ''
 }
 
-const CATALOGUE_DOMAIN = 'keeng.app'
+const CATALOGUE_DOMAIN = 'manage.keeng.app'
+const LEGACY_CATALOGUE_DOMAIN = 'keeng.app'
 const MANAGEMENT_DOMAIN = 'manage.keeng.app'
 const RESERVED_SUBDOMAINS = new Set(['www', 'api', 'app', 'login', 'mail', 'admin', 'keeng', 'localhost', 'catalogue', 'dashboard', 'manage'])
 
-/** salonname.keeng.app — the label customers see and share. */
+/** salonname.manage.keeng.app — the label customers see and share. */
 export function cataloguePublicUrl(slug) {
   const name = String(slug || '').trim().toLowerCase()
   return name ? `https://${name}.${CATALOGUE_DOMAIN}/catalogue` : ''
@@ -47,6 +48,7 @@ export function catalogueSlugFromHost(hostname) {
   if (host === MANAGEMENT_DOMAIN) return null
   let sub = ''
   if (host.endsWith(`.${CATALOGUE_DOMAIN}`)) sub = host.slice(0, -(CATALOGUE_DOMAIN.length + 1))
+  else if (host.endsWith(`.${LEGACY_CATALOGUE_DOMAIN}`)) sub = host.slice(0, -(LEGACY_CATALOGUE_DOMAIN.length + 1))
   else if (host.endsWith('.localhost')) sub = host.slice(0, -'.localhost'.length)
   if (!sub || sub.includes('.') || RESERVED_SUBDOMAINS.has(sub)) return null
   return sub
