@@ -135,6 +135,7 @@ class AcceptInviteIn(Camel):
     logo_data_url: Annotated[str | None, StringConstraints(max_length=2_200_000)] = None
     opens_at: time | None = None
     closes_at: time | None = None
+    offers_home_service: bool | None = None
 
 
 class AcceptTermsIn(Camel):
@@ -173,6 +174,7 @@ class SalonBrief(Camel):
     opens_at: time | None = None
     closes_at: time | None = None
     catalogue_bg: str | None = None
+    offers_home_service: bool = True
 
 
 class MeOut(Camel):
@@ -315,6 +317,7 @@ class SalonUpdateIn(Camel):
     opens_at: time | None = None
     closes_at: time | None = None
     catalogue_bg: Annotated[str | None, StringConstraints(strip_whitespace=True, max_length=32)] = None
+    offers_home_service: bool | None = None
     status: SalonStatus | None = None
 
 
@@ -327,6 +330,7 @@ class SalonOut(Camel):
     opens_at: time | None = None
     closes_at: time | None = None
     catalogue_bg: str | None = None
+    offers_home_service: bool = True
     status: SalonStatus
     logo_url: str | None = None
     staff: int = 0
@@ -350,6 +354,7 @@ class PublicSalonOut(Camel):
     address: str | None
     phone: str | None
     business_name: str
+    offers_home_service: bool = True
 
 
 class PublicCatalogueCategory(Camel):
@@ -383,6 +388,7 @@ class PublicCatalogueSalon(Camel):
     opens_at: time | None = None
     closes_at: time | None = None
     catalogue_bg: str | None = None
+    offers_home_service: bool = True
     categories: list[PublicCatalogueCategory]
     services: list[PublicCatalogueService]
 

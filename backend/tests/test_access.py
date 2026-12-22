@@ -342,3 +342,57 @@ async def test_permanent_delete_only_after_removed(client):
     assert (await client.get(f"{API}/users/{staff_id}", headers=auth(s["ot"]))).status_code == 404
     listed = await client.get(f"{API}/users", params={"pageSize": 100}, headers=auth(s["ot"]))
     assert staff_id not in {row["id"] for row in listed.json()["items"]}
+
+
+async def test_permanent_delete_super_admin_also_deletes_their_team(client):
+    s = await _setup(client)
+    sa_id = s["admin"]["user"]["id"]
+    manager_id = s["manager"]["user"]["id"]
+    staff_id = s["staff"]["user"]["id"]
+
+    cleared = await client.put(f"{API}/users/{sa_id}/salons", headers=auth(s["ot"]), json={"salonIds": []})
+    assert cleared.status_code == 200, cleared.text
+    removed = await client.patch(f"{API}/users/{sa_id}", headers=auth(s["ot"]), json={"isActive": False})
+    assert removed.status_code == 200, removed.text
+
+    gone = await client.delete(f"{API}/users/{sa_id}", headers=auth(s["ot"]))
+    assert gone.status_code == 204, gone.text
+    listed = await client.get(f"{API}/users", params={"pageSize": 100}, headers=auth(s["ot"]))
+    ids = {row["id"] for row in listed.json()["items"]}
+    assert sa_id not in ids
+    assert manager_id not in ids
+    assert staff_id not in ids
+    assert (await client.get(f"{API}/users/{manager_id}", headers=auth(s["ot"]))).status_code == 404
+    assert (await client.get(f"{API}/users/{staff_id}", headers=auth(s["ot"]))).status_code == 404
+
+
+async def test_permanent_delete_super_admin_also_deletes_unlinked_salon_team(client):
+    """Staff can lose sponsor_id after salon access is cleared; still drop them with the Super Admin."""
+    import uuid
+
+    from app.db.session import get_sessionmaker
+    from app.models import User
+
+    s = await _setup(client)
+    sa_id = s["admin"]["user"]["id"]
+    manager_id = s["manager"]["user"]["id"]
+    staff_id = s["staff"]["user"]["id"]
+
+    async with get_sessionmaker()() as db:
+        for uid in (manager_id, staff_id):
+            row = await db.get(User, uuid.UUID(uid))
+            row.sponsor_id = None
+        await db.commit()
+
+    cleared = await client.put(f"{API}/users/{sa_id}/salons", headers=auth(s["ot"]), json={"salonIds": []})
+    assert cleared.status_code == 200, cleared.text
+    removed = await client.patch(f"{API}/users/{sa_id}", headers=auth(s["ot"]), json={"isActive": False})
+    assert removed.status_code == 200, removed.text
+
+    gone = await client.delete(f"{API}/users/{sa_id}", headers=auth(s["ot"]))
+    assert gone.status_code == 204, gone.text
+    listed = await client.get(f"{API}/users", params={"pageSize": 100}, headers=auth(s["ot"]))
+    ids = {row["id"] for row in listed.json()["items"]}
+    assert sa_id not in ids
+    assert manager_id not in ids
+    assert staff_id not in ids

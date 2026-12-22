@@ -32,7 +32,7 @@ function Field({ label, hint, children }) {
     <label className="block">
       <span className="flex items-baseline justify-between gap-2 mb-1.5">
         <span className="text-[12px] font-medium text-fg">{label}</span>
-        {hint && <span className="text-[11px] text-fg-muted">{hint}</span>}
+        {hint && <span className="hidden sm:inline text-[11px] text-fg-muted">{hint}</span>}
       </span>
       {children}
     </label>
@@ -407,41 +407,43 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
         </div>
       ) : openTile ? (
         <div className="space-y-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <button type="button" onClick={() => setOpenKey('')} className="btn-ghost px-3 py-2 rounded-xl text-sm inline-flex items-center gap-1.5">
-              <ArrowLeft size={15} /> Categories
-            </button>
-            <div className="min-w-0 flex-1">
-              <p className="text-[18px] font-semibold text-fg">{openTile.label}</p>
-              <p className="text-[12px] text-fg-muted">{categoryServices.length} service{categoryServices.length === 1 ? '' : 's'} in this salon</p>
-            </div>
-            {canEdit && openTile.id && (
-              <button type="button" onClick={() => removeCategory(openTile)} className="btn-ghost px-3 py-2 rounded-xl text-sm" style={{ color: 'var(--danger)' }}>
-                Remove category
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
+            <div className="flex items-center justify-between gap-2 sm:contents">
+              <button type="button" onClick={() => setOpenKey('')} className="btn-ghost px-3 py-2 rounded-xl text-sm inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap">
+                <ArrowLeft size={15} /> Categories
               </button>
-            )}
+              {canEdit && openTile.id && (
+                <button type="button" onClick={() => removeCategory(openTile)} className="btn-ghost px-3 py-2 rounded-xl text-sm shrink-0 whitespace-nowrap sm:order-last" style={{ color: 'var(--danger)' }}>
+                  Remove category
+                </button>
+              )}
+            </div>
+            <div className="min-w-0 sm:flex-1">
+              <p className="text-[16px] sm:text-[18px] font-semibold text-fg leading-tight truncate">{openTile.label}</p>
+              <p className="text-[12px] text-fg-muted whitespace-nowrap">{categoryServices.length} service{categoryServices.length === 1 ? '' : 's'} in this salon</p>
+            </div>
           </div>
 
           {categoryServices.length > 0 && (
             <div className="rounded-2xl overflow-hidden" style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}>
               {categoryServices.map(row => (
-                <div key={row.id} className="px-4 py-3 flex flex-wrap items-center gap-3" style={{ borderBottom: '1px solid var(--border)' }}>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[14px] font-medium text-fg">{row.name}</p>
-                    <p className="text-[12px] text-fg-muted">
+                <div key={row.id} className="px-3 py-3 sm:px-4 sm:flex sm:items-center sm:gap-3" style={{ borderBottom: '1px solid var(--border)' }}>
+                  <div className="min-w-0 sm:flex-1">
+                    <p className="text-[14px] font-medium text-fg leading-snug break-words">{row.name}</p>
+                    <p className="text-[12px] text-fg-muted mt-0.5 leading-snug">
                       {inr.format(row.price || 0)} · {row.durationMinutes} min · {row.forWhom === 'women' ? 'Women' : row.forWhom === 'men' ? 'Men' : 'All'} · {row.gstIncluded ? 'Including GST' : `Excluding GST ${Number(row.gstRate) || 0}%`} · {row.isActive === false ? 'Inactive' : 'Active'}
                     </p>
                     {row.description && <p className="text-[12px] text-fg-muted mt-0.5">{row.description}</p>}
                   </div>
                   {canEdit && (
-                    <div className="flex items-center gap-1.5">
-                      <button type="button" onClick={() => toggleActive(row)} className="btn-ghost px-2.5 py-1.5 rounded-lg text-[12px]">
+                    <div className="mt-2.5 grid grid-cols-3 gap-1.5 sm:mt-0 sm:flex sm:items-center sm:shrink-0">
+                      <button type="button" onClick={() => toggleActive(row)} className="btn-ghost px-2 py-1.5 rounded-lg text-[12px] whitespace-nowrap">
                         {row.isActive === false ? 'Activate' : 'Deactivate'}
                       </button>
-                      <button type="button" onClick={() => startEdit(row)} className="btn-ghost px-2.5 py-1.5 rounded-lg text-[12px] inline-flex items-center gap-1">
+                      <button type="button" onClick={() => startEdit(row)} className="btn-ghost px-2 py-1.5 rounded-lg text-[12px] inline-flex items-center justify-center gap-1 whitespace-nowrap">
                         <Pencil size={13} /> Edit
                       </button>
-                      <button type="button" onClick={() => removeService(row)} className="btn-ghost px-2.5 py-1.5 rounded-lg text-[12px] inline-flex items-center gap-1" style={{ color: 'var(--danger)' }}>
+                      <button type="button" onClick={() => removeService(row)} className="btn-ghost px-2 py-1.5 rounded-lg text-[12px] inline-flex items-center justify-center gap-1 whitespace-nowrap" style={{ color: 'var(--danger)' }}>
                         <Trash2 size={13} /> Remove
                       </button>
                     </div>
@@ -507,8 +509,8 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
       )}
 
       {serviceOpen && (
-        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center p-4" style={{ background: 'rgba(10,10,10,0.35)' }}>
-          <form onSubmit={saveService} className="w-full max-w-md rounded-2xl p-5 space-y-3" style={{ background: 'var(--card-bg)' }}>
+        <div className="fixed inset-0 z-40 flex items-start sm:items-center justify-center px-2 pt-2 pb-2 sm:p-4" style={{ background: 'rgba(10,10,10,0.35)' }}>
+          <form onSubmit={saveService} className="w-full max-w-md max-h-[calc(100dvh-1rem)] sm:max-h-[min(90vh,720px)] overflow-y-auto rounded-2xl p-4 sm:p-5 space-y-2.5 sm:space-y-3" style={{ background: 'var(--card-bg)' }}>
             <p className="text-[16px] font-semibold text-fg">{editing ? 'Edit service' : 'Add service'}</p>
             {formError && <p className="text-sm" style={{ color: 'var(--danger)' }}>{formError}</p>}
             <Field label="Service name">
@@ -520,7 +522,7 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
                 {(categories || []).map(cat => <option key={cat.id} value={cat.id}>{categoryShortName(cat.name)}</option>)}
               </select>
             </Field>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-2 sm:gap-3">
               <Field label="Price" hint={form.gstIncluded ? '₹ including GST' : '₹ excluding GST'}>
                 <input
                   className={`input-field w-full${priceError ? ' input-error' : ''}`}
@@ -546,7 +548,7 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
             </div>
             <div>
               <p className="text-[12px] font-medium text-fg mb-1.5">GST</p>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-2 sm:gap-3">
                 <button
                   type="button"
                   onClick={() => setForm({ ...form, gstIncluded: true, gstRate: 18 })}
@@ -599,9 +601,9 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
               </div>
             </div>
             <Field label="Description" hint="optional">
-              <textarea className="input-field w-full min-h-[72px]" value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} />
+              <textarea className="input-field w-full min-h-[56px] sm:min-h-[72px]" value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} />
             </Field>
-            <div className="flex gap-2 pt-1">
+            <div className="flex gap-2 pt-1 sticky bottom-0" style={{ background: 'var(--card-bg)' }}>
               <button type="button" onClick={() => setServiceOpen(false)} className="btn-ghost flex-1 px-3 py-2 rounded-xl text-sm">Cancel</button>
               <button type="submit" disabled={saving} className="btn-primary flex-1 px-3 py-2 rounded-xl text-sm">{saving ? 'Saving…' : 'Save'}</button>
             </div>
@@ -610,8 +612,8 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
       )}
 
       {categoryOpen && (
-        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center p-4" style={{ background: 'rgba(10,10,10,0.35)' }}>
-          <form onSubmit={saveCategory} className="w-full max-w-md rounded-2xl p-5 space-y-3" style={{ background: 'var(--card-bg)' }}>
+        <div className="fixed inset-0 z-40 flex items-start sm:items-center justify-center px-2 pt-2 pb-2 sm:p-4" style={{ background: 'rgba(10,10,10,0.35)' }}>
+          <form onSubmit={saveCategory} className="w-full max-w-md max-h-[calc(100dvh-1rem)] overflow-y-auto rounded-2xl p-4 sm:p-5 space-y-3" style={{ background: 'var(--card-bg)' }}>
             <p className="text-[16px] font-semibold text-fg">Add category</p>
             {formError && <p className="text-sm" style={{ color: 'var(--danger)' }}>{formError}</p>}
             <Field label="Category name">

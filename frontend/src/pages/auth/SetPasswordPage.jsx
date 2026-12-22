@@ -57,7 +57,7 @@ export default function SetPasswordPage({ mode }) {
   const [params] = useSearchParams()
   const token = (params.get('token') || '').trim()
   const invite = mode === 'invite'
-  const [form, setForm] = useState({ password: '', confirm: '', salonName: '', opensAt: '10:00', closesAt: '19:00' })
+  const [form, setForm] = useState({ password: '', confirm: '', salonName: '', opensAt: '10:00', closesAt: '19:00', offersHomeService: true })
   const [logoDataUrl, setLogoDataUrl] = useState(null)
   const [preview, setPreview] = useState(null)
   const [error, setError] = useState('')
@@ -120,6 +120,7 @@ export default function SetPasswordPage({ mode }) {
         payload.salonName = form.salonName.trim()
         payload.opensAt = form.opensAt
         payload.closesAt = form.closesAt
+        payload.offersHomeService = Boolean(form.offersHomeService)
         if (logoDataUrl) payload.logoDataUrl = logoDataUrl
       }
       await acceptInvite(payload)
@@ -365,6 +366,32 @@ export default function SetPasswordPage({ mode }) {
                     <p className="text-[12px]" style={{ color: '#5C5C5A' }}>
                       Appointments can be booked until closing time.
                     </p>
+                    <div>
+                      <p className="type-label block mb-1.5" style={{ color: '#0A0A0A' }}>Do you offer home services?</p>
+                      <div className="grid grid-cols-2 gap-2">
+                        {[['yes', 'Yes'], ['no', 'No']].map(([key, label]) => {
+                          const on = key === 'yes' ? form.offersHomeService : !form.offersHomeService
+                          return (
+                            <button
+                              key={key}
+                              type="button"
+                              onClick={() => setForm(f => ({ ...f, offersHomeService: key === 'yes' }))}
+                              className="type-label"
+                              style={{
+                                background: on ? '#1A1A1A' : '#F5F5F4',
+                                color: on ? '#FFFFFF' : '#0A0A0A',
+                                borderRadius: '10px',
+                                minHeight: '46px',
+                                border: on ? 'none' : '1px solid rgba(10,10,10,0.12)',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              {label}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
                   </>
                 )}
 

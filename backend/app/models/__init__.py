@@ -196,6 +196,8 @@ class Salon(UUIDPk, Timestamps, Base):
     opens_at: Mapped[time | None] = mapped_column(Time)
     closes_at: Mapped[time | None] = mapped_column(Time)
     catalogue_bg: Mapped[str | None] = mapped_column(String(32))
+    # Existing salons stay on. New owners choose this during setup.
+    offers_home_service: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     status: Mapped[SalonStatus] = mapped_column(_enum(SalonStatus, "salon_status"), default=SalonStatus.active)
 
     tenant: Mapped[Tenant] = relationship(back_populates="salons")

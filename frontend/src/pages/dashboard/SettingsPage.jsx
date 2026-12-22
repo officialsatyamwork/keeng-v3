@@ -36,8 +36,11 @@ const notificationFields = [
 
 export default function SettingsPage() {
   const user = useAuth(s => s.user)
+  const salonId = useAuth(s => s.salonId)
   const featureState = useAuth(s => s.featureState)
   const setSession = useAuth(s => s.setSession)
+  const homeSalon = (user?.salons || []).find(row => row.id === salonId) || user?.salons?.[0] || null
+  const canEditHome = user?.role === 'super_admin'
   const [params] = useSearchParams()
   const tabs = allTabs.filter(t => t.roles.includes(user?.role))
   const requested = params.get('tab')
@@ -68,10 +71,13 @@ export default function SettingsPage() {
   const [saving, setSaving] = useState(false)
   const [resetNote, setResetNote] = useState('')
   const [features, setFeatures] = useState(null)
+  const [homeSalonId, setHomeSalonId] = useState('')
+  const [offersHome, setOffersHome] = useState(true)
+  const [homeSaving, setHomeSaving] = useState(false)
 
   useEffect(() => {
     setError(''); setFieldErrors({}); setSaved(false)
-    if (tab === 'business' && !business) {
+    if (tab === 'business' && !business && !(settingsLocked && proTabs.has('business'))) {
       get('/settings/business')
         .then(b => setBusiness({
           ...b,
@@ -82,6 +88,13 @@ export default function SettingsPage() {
     if (tab === 'notifications' && !notifications) get('/settings/notifications').then(setNotifications).catch(e => setError(e.message))
     if (tab === 'profile' && !profile) get('/me/profile').then(setProfile).catch(e => setError(e.message))
     if (tab === 'features' && !features) get('/settings/features').then(setFeatures).catch(e => setError(e.message))
+    if (tab === 'business' && homeSalon?.id) {
+      const nextId = homeSalonId || homeSalon.id
+      setHomeSalonId(nextId)
+      get(`/salons/${nextId}`)
+        .then(row => setOffersHome(row.offersHomeService !== false))
+        .catch(e => setError(e.message))
+    }
   }, [tab]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSave = async () => {
@@ -228,6 +241,67 @@ export default function SettingsPage() {
                 rows={2} className="input-field text-sm resize-none" />
             </div>
           </>
+        )}
+
+        {tab === 'business' && canEditHome && homeSalon && (
+          <div className={business && !(settingsLocked && proTabs.has('business')) ? 'pt-2' : ''} style={business && !(settingsLocked && proTabs.has('business')) ? { borderTop: '1px solid var(--border)' } : undefined}>
+            <h3 className="font-bold text-fg">Home Services</h3>
+            <p className="text-fg-muted text-xs mt-1">Choose whether customers can book a home visit at this salon.</p>
+            {(user?.salons || []).length > 1 && (
+              <select
+                className="input-field text-sm mt-3"
+                value={homeSalonId || homeSalon.id}
+                onChange={async e => {
+                  const nextId = e.target.value
+                  setHomeSalonId(nextId)
+                  try {
+                    const row = await get(`/salons/${nextId}`)
+                    setOffersHome(row.offersHomeService !== false)
+                  } catch (err) {
+                    setError(err.message)
+                  }
+                }}
+              >
+                {(user.salons || []).map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
+              </select>
+            )}
+            <p className="text-sm text-fg-2 mt-3 mb-1.5">Do you offer home services?</p>
+            <div className="grid grid-cols-2 gap-2 max-w-xs">
+              {[['yes', 'Yes'], ['no', 'No']].map(([key, label]) => {
+                const on = key === 'yes' ? offersHome : !offersHome
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    disabled={homeSaving}
+                    onClick={async () => {
+                      const next = key === 'yes'
+                      if (next === offersHome) return
+                      setHomeSaving(true)
+                      setError('')
+                      try {
+                        const saved = await patch(`/salons/${homeSalonId || homeSalon.id}`, { offersHomeService: next })
+                        setOffersHome(saved.offersHomeService !== false)
+                        setSession(await post('/auth/refresh'))
+                        setSaved(true)
+                        setTimeout(() => setSaved(false), 2000)
+                      } catch (err) {
+                        setError(err.message)
+                      } finally {
+                        setHomeSaving(false)
+                      }
+                    }}
+                    className="px-3 py-2 rounded-xl text-sm font-medium"
+                    style={on
+                      ? { background: 'var(--brand)', color: 'var(--invert-text)' }
+                      : { background: 'var(--surface)', color: 'var(--text-primary)', border: '1px solid var(--border)' }}
+                  >
+                    {label}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
         )}
 
         {tab === 'notifications' && notifications && !(settingsLocked && proTabs.has('notifications')) && (

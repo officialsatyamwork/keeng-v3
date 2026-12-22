@@ -98,6 +98,7 @@ export default function OnboardingPage() {
   const navigate = useNavigate()
   const salon = user?.salons?.[0]
   const salonName = useMemo(() => salon?.name || 'your salon', [salon?.name])
+  const homeOn = user?.featureFlags?.homeService !== false && salon?.offersHomeService !== false
   const [step, setStep] = useState(3)
   const [accepted, setAccepted] = useState(false)
   const [error, setError] = useState('')
@@ -178,6 +179,10 @@ export default function OnboardingPage() {
       setBookStaff(people || [])
     })
   }, [step, salon?.id])
+
+  useEffect(() => {
+    if (!homeOn && book.place === 'home') setBook(b => ({ ...b, place: 'salon', address: '', homeCharge: '', startsAt: '' }))
+  }, [homeOn, book.place])
 
   useEffect(() => {
     if (step !== 6) return undefined
@@ -435,13 +440,13 @@ export default function OnboardingPage() {
     <div
       className={step === 6
         ? 'h-[100dvh] max-h-[100dvh] overflow-y-auto px-3 py-2 sm:px-4 flex flex-col max-lg:h-auto max-lg:max-h-none max-lg:min-h-[100dvh] [@media(max-height:760px)]:h-auto [@media(max-height:760px)]:max-h-none [@media(max-height:760px)]:min-h-[100dvh]'
-        : 'min-h-screen px-4 py-8 sm:px-6'}
+        : 'min-h-screen px-3 py-3 sm:px-6 sm:py-8'}
       style={{ background: '#F5F5F4' }}
     >
       <div className={`${step === 6 ? 'max-w-6xl w-full flex-1 min-h-0 flex flex-col max-lg:min-h-0' : 'max-w-5xl'} mx-auto`}>
-        <img src={logoBlack} alt="Keeng" className={`logo-img ${step === 6 ? 'h-8 mb-2 self-start w-auto' : 'h-14 mb-6'}`} />
+        <img src={logoBlack} alt="Keeng" className={`logo-img ${step === 6 ? 'h-8 mb-2 self-start w-auto' : 'h-10 mb-3 sm:h-14 sm:mb-6'}`} />
         <div
-          className={`rounded-[20px] ${step === 6 ? 'p-3 sm:p-4 flex-1 min-h-0 flex flex-col overflow-hidden max-lg:overflow-visible [@media(max-height:760px)]:overflow-visible' : 'p-5 sm:p-7'}`}
+          className={`rounded-[20px] ${step === 6 ? 'p-3 sm:p-4 flex-1 min-h-0 flex flex-col overflow-hidden max-lg:overflow-visible [@media(max-height:760px)]:overflow-visible' : 'p-4 sm:p-7'}`}
           style={{ background: '#FFFFFF', border: '1px solid rgba(10,10,10,0.08)', boxShadow: '0 12px 40px rgba(0,0,0,0.08)' }}
         >
           <div className={`flex flex-wrap items-center justify-between gap-2 ${step === 6 ? 'mb-1.5' : 'mb-3'}`}>
@@ -476,8 +481,8 @@ export default function OnboardingPage() {
           ) : step === 4 ? (
             <>
               <h1 className="type-h1 mb-1" style={{ color: '#0A0A0A' }}>Add Staff</h1>
-              <p className="type-body mb-2" style={{ color: '#5C5C5A' }}>Add 1 staff member now. You can add more later.</p>
-              <p className="text-[12px] mb-5" style={{ color: '#5C5C5A' }}>Estimated time: 1 minute</p>
+              <p className="type-body mb-1 sm:mb-2" style={{ color: '#5C5C5A' }}>Add 1 staff member now. You can add more later.</p>
+              <p className="text-[12px] mb-3 sm:mb-5" style={{ color: '#5C5C5A' }}>Estimated time: 1 minute</p>
               {staff.length > 0 && (
                 <div className="rounded-2xl p-4 mb-4" style={{ background: '#FAFAF9', border: '1px solid rgba(10,10,10,0.08)' }}>
                   <p className="text-[12px] font-medium mb-2" style={{ color: '#5C5C5A' }}>Already added</p>
@@ -550,8 +555,8 @@ export default function OnboardingPage() {
             </>
           ) : step === 6 ? (
             <div className="flex-1 min-h-0 flex flex-col max-lg:flex-none">
-              <h1 className="text-[20px] leading-6 font-bold tracking-tight mb-0.5" style={{ color: '#0A0A0A' }}>Book Your First Demo Appointment</h1>
-              <p className="text-[12px] mb-2 [@media(max-height:760px)]:hidden" style={{ color: '#5C5C5A' }}>Book your first appointment and experience how easy salon management can be. This sample booking will not create a bill, payment, or customer message.</p>
+              <h1 className="onboard-demo-heading font-bold tracking-tight mb-1.5 sm:mb-0.5" style={{ color: '#0A0A0A' }}>Book Your First Demo Appointment</h1>
+              <p className="hidden sm:block text-[12px] mb-2 [@media(max-height:760px)]:hidden" style={{ color: '#5C5C5A' }}>Book your first appointment and experience how easy salon management can be. This sample booking will not create a bill, payment, or customer message.</p>
               {demoAppointment && (
                 <div className="rounded-2xl p-4 mb-4" style={{ background: '#FAFAF9', border: '1px solid rgba(10,10,10,0.08)' }}>
                   <div className="flex items-center gap-2 mb-1">
@@ -664,7 +669,7 @@ export default function OnboardingPage() {
                           </section>
 
                           <div className="flex flex-col gap-2 min-w-0 min-h-0">
-                            <section className="rounded-xl p-2.5 sm:p-3 space-y-2 min-w-0 flex-shrink-0" style={{ background: '#F7F7F6', border: '1px solid rgba(10,10,10,0.08)' }}>
+                            {homeOn && <section className="rounded-xl p-2.5 sm:p-3 space-y-2 min-w-0 flex-shrink-0" style={{ background: '#F7F7F6', border: '1px solid rgba(10,10,10,0.08)' }}>
                               <div>
                                 <p className="text-[13px] font-semibold tracking-tight" style={{ color: '#0A0A0A' }}>Visit type</p>
                                 <p className="text-[11px] mt-0.5" style={{ color: '#5C5C5A' }}>Salon visit or home visit</p>
@@ -694,7 +699,7 @@ export default function OnboardingPage() {
                                   </label>
                                 </div>
                               )}
-                            </section>
+                            </section>}
 
                             <section className="rounded-xl p-2.5 sm:p-3 space-y-2 min-w-0 flex-1 min-h-0" style={{ background: '#F7F7F6', border: '1px solid rgba(10,10,10,0.08)' }}>
                               <div>
@@ -907,10 +912,10 @@ export default function OnboardingPage() {
                 onClick={finish}
                 disabled={busy}
                 className="type-label w-full flex items-center justify-center gap-2 mb-3"
-                style={{ background: '#16A34A', color: '#FFFFFF', borderRadius: '12px', minHeight: '54px', border: 'none', cursor: busy ? 'wait' : 'pointer', opacity: busy ? 0.7 : 1, fontSize: '16px' }}
+                style={{ background: '#16A34A', color: '#FFFFFF', borderRadius: '12px', minHeight: '54px', border: 'none', cursor: busy ? 'wait' : 'pointer', opacity: busy ? 0.7 : 1, fontSize: '15px', padding: '0 12px', textAlign: 'center' }}
               >
                 {busy && <Loader2 size={16} className="animate-spin" />}
-                ✓ You Are Ready! Start Your 14-Day Free Trial
+                Start My 14-Day Free Trial
               </button>
               <button type="button" onClick={() => go(6)} className="type-label w-full" style={ghostBtn}>Back</button>
             </>

@@ -397,6 +397,8 @@ async def accept_invite(body: AcceptInviteIn, request: Request, response: Respon
             salon.opens_at = body.opens_at
         if body.closes_at:
             salon.closes_at = body.closes_at
+        if body.offers_home_service is not None:
+            salon.offers_home_service = body.offers_home_service
         if user.tenant_id:
             tenant = await db.get(Tenant, user.tenant_id)
             if tenant and (tenant.name == old_name or not tenant.name):

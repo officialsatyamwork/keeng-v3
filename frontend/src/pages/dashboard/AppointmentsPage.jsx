@@ -107,6 +107,8 @@ export default function AppointmentsPage() {
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState('')
   const [options, setOptions] = useState({ salons: [], services: [], categories: [], staff: [], customers: [] })
+  const selectedBookSalon = (isCustomer ? options.salons : desk.salons).find(row => String(row.id) === String(form.salonId || desk.salonId))
+  const homeOn = user?.featureFlags?.homeService !== false && selectedBookSalon?.offersHomeService !== false
   const [moving, setMoving] = useState(null)
   const [bills, setBills] = useState([])
   const [step, setStep] = useState(1)
@@ -279,6 +281,10 @@ export default function AppointmentsPage() {
       isCustomer ? Promise.resolve([]) : get(`/customers?salonId=${salonId}`).catch(() => []),
     ]).then(([services, categories, staff, customers]) => setOptions(o => ({ ...o, services, categories, staff, customers })))
   }, [open, form.salonId, isCustomer])
+
+  useEffect(() => {
+    if (!homeOn && form.place === 'home') setForm(f => ({ ...f, place: 'salon', address: '', homeCharge: '', startsAt: '' }))
+  }, [homeOn, form.place])
 
   const selectedServices = useMemo(
     () => form.serviceIds.map(id => options.services.find(s => s.id === id)).filter(Boolean),
@@ -464,7 +470,9 @@ export default function AppointmentsPage() {
       {!open && !isCustomer && <DemoDataBanner onRemoved={() => load()} />}
       {isCustomer && (
         <p className="text-[13px] text-fg-muted">
-          Request a salon or home visit. For home, enter the address. The salon types the charge when they accept it, and you see that amount only after it is entered.
+          {homeOn
+            ? 'Request a salon or home visit. For home, enter the address. The salon types the charge when they accept it, and you see that amount only after it is entered.'
+            : 'Request a salon visit. Choose a service, stylist, and time.'}
         </p>
       )}
       {statusConfirm && createPortal(
@@ -923,7 +931,7 @@ export default function AppointmentsPage() {
                   </section>
 
                   <div className={isCustomer ? 'contents' : 'flex flex-col gap-5 min-w-0'}>
-                  {user?.featureFlags?.homeService !== false && <section className="rounded-xl p-4 sm:p-5 space-y-3 min-w-0" style={{ background: 'var(--bg-2)', border: '1px solid var(--border)' }}>
+                  {homeOn && <section className="rounded-xl p-4 sm:p-5 space-y-3 min-w-0" style={{ background: 'var(--bg-2)', border: '1px solid var(--border)' }}>
                     <div>
                       <p className="text-[15px] font-semibold text-fg tracking-tight">Visit type</p>
                       <p className="text-[12px] text-fg-muted mt-0.5">Salon visit or home visit</p>

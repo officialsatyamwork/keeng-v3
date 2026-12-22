@@ -57,7 +57,9 @@ export function RequireModule({ module, children }) {
   }
   const state = featureState(module)
   const paid = user?.subscription?.status === 'active' || Boolean(user?.subscription?.prepaid)
-  if (state && state.allowed === false && !(paid && state.reason !== 'flag_off')) {
+  // Super Admins still open Settings so Home Services can be changed without the Pro Plan.
+  const homeSettingsOpen = module === 'settings' && user?.role === 'super_admin' && state?.reason !== 'flag_off'
+  if (state && state.allowed === false && !(paid && state.reason !== 'flag_off') && !homeSettingsOpen) {
     const paywall = ['trial_expired', 'pro_required'].includes(state.reason)
     const canUpgrade = paywall
       && ['super_admin', 'platform_admin'].includes(user?.role)

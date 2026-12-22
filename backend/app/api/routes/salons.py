@@ -67,6 +67,7 @@ def _out(
         opens_at=salon.opens_at,
         closes_at=salon.closes_at,
         catalogue_bg=salon.catalogue_bg,
+        offers_home_service=bool(salon.offers_home_service),
         status=salon.status,
         logo_url=salon.logo_url,
         staff=staff,
@@ -171,11 +172,13 @@ async def update_salon(salon_id: uuid.UUID, body: SalonUpdateIn, user: CurrentUs
     data = body.model_dump(exclude_unset=True)
     if "status" in data and user.role != Role.platform_admin:
         raise Forbidden("Only the owner can open or close a salon")
+    if "offers_home_service" in data and user.role not in {Role.platform_admin, Role.super_admin}:
+        raise Forbidden("Only a Super Admin can change home services")
     allowed_bg = {"classic", "haircut", "floor", "colour", "makeup"}
     if "catalogue_bg" in data and data["catalogue_bg"] and data["catalogue_bg"] not in allowed_bg:
         raise AppError("Choose one of the catalogue backgrounds")
     for k, v in data.items():
-        if v is not None or k in {"opens_at", "closes_at", "catalogue_bg"}:
+        if v is not None or k in {"opens_at", "closes_at", "catalogue_bg", "offers_home_service"}:
             setattr(salon, k, v)
     await db.flush()
     await db.refresh(salon)
@@ -221,7 +224,15 @@ async def public_salons(
         stmt = stmt.where(func.lower(Salon.name).like(like) | func.lower(Tenant.name).like(like))
     rows = (await db.execute(stmt.order_by(Salon.name).offset(offset).limit(limit))).all()
     return [
-        PublicSalonOut(id=s.id, name=s.name, city=s.city, address=s.address, phone=s.phone, business_name=tname)
+        PublicSalonOut(
+            id=s.id,
+            name=s.name,
+            city=s.city,
+            address=s.address,
+            phone=s.phone,
+            business_name=tname,
+            offers_home_service=bool(s.offers_home_service),
+        )
         for s, tname in rows
     ]
 
@@ -229,7 +240,7 @@ async def public_salons(
 async def _catalogue_payload(db: DB, salons: list[Salon], tenant: Tenant | None, group_key: str) -> PublicCatalogueOut:
     from app.services.entitlements import tenant_allows
 
-    home_on = await tenant_allows(db, tenant, "homeService")
+    home_on = await tenant_allows(db, tenant, "homeService") and any(bool(salon.offers_home_service) for salon in salons)
     ids = [salon.id for salon in salons]
     categories = list(
         await db.scalars(
@@ -265,6 +276,7 @@ async def _catalogue_payload(db: DB, salons: list[Salon], tenant: Tenant | None,
                 opens_at=salon.opens_at,
                 closes_at=salon.closes_at,
                 catalogue_bg=salon.catalogue_bg or "classic",
+                offers_home_service=bool(salon.offers_home_service),
                 categories=[
                     PublicCatalogueCategory(
                         id=cat.id, name=cat.name, icon=cat.icon, sort_order=cat.sort_order

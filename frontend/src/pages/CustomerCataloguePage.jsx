@@ -179,6 +179,10 @@ function CatalogueBooking({ token, salon, homeService, services, onClose, onBook
 
   const totalMinutes = services.reduce((sum, row) => sum + (row.durationMinutes || 0), 0)
   const people = place === 'home' ? staff.filter(person => person.availableForHome) : staff
+
+  useEffect(() => {
+    if (!homeService && place === 'home') setPlace('salon')
+  }, [homeService, place])
   const serviceLabel = services.map(row => row.name).join(', ')
 
   useEffect(() => {
@@ -1076,7 +1080,16 @@ export default function CustomerCataloguePage() {
             </button>
             <button
               type="button"
-              onClick={() => { setCartOpen(false); setBooking(true) }}
+              onClick={async () => {
+                setCartOpen(false)
+                try {
+                  const latest = await get(`/public/catalogue/${encodeURIComponent(catalogueId || '')}`, { auth: false })
+                  setData(latest)
+                } catch {
+                  /* keep the catalogue already on screen */
+                }
+                setBooking(true)
+              }}
               className="px-4 py-2 rounded-full text-[14px] font-semibold"
               style={{ background: '#fff', color: '#111' }}
             >
@@ -1089,7 +1102,7 @@ export default function CustomerCataloguePage() {
         <CatalogueBooking
           token={catalogueId}
           salon={salon}
-          homeService={data.homeService !== false}
+          homeService={data.homeService !== false && salon?.offersHomeService !== false}
           services={cart}
           onClose={() => setBooking(false)}
           onBooked={() => { setCart([]); setCartOpen(false) }}

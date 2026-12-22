@@ -1421,6 +1421,8 @@ async def appointment_slots(
 ) -> list[SlotOut]:
     """Open 15-minute starts: shift, minus breaks, leave, and bookings."""
     salon = await _salon_for_read(db, user, salon_id)
+    if place == "home" and not await _home_on(db, salon):
+        raise Conflict("Home service is turned off", code="home_off")
     return await _open_slots(db, salon, service_id, day, staff_user_id, duration_minutes, also_service_id, place)
 
 
@@ -1556,7 +1558,7 @@ async def create_appointment(body: AppointmentIn, user: CurrentUser, db: DB) -> 
 
     tenant = await db.get(Tenant, salon.tenant_id)
     if place == "home":
-        if not await tenant_allows(db, tenant, "homeService"):
+        if not await tenant_allows(db, tenant, "homeService") or not salon.offers_home_service:
             raise Conflict("Home service is turned off", code="home_off")
         profile = await db.scalar(select(StaffProfile).where(StaffProfile.user_id == staff_id))
         if profile is None or not profile.available_for_home:
@@ -2207,7 +2209,7 @@ async def _home_on(db: DB, salon: Salon) -> bool:
     from app.services.entitlements import tenant_allows
 
     tenant = await db.get(Tenant, salon.tenant_id)
-    return await tenant_allows(db, tenant, "homeService")
+    return bool(salon.offers_home_service) and await tenant_allows(db, tenant, "homeService")
 
 
 @public_router.get("/catalogue/{group_hex}/staff", response_model=list[PublicStaffOut])

@@ -190,7 +190,8 @@ export default function TeamAccess() {
   })
   const permanentlyDelete = (u) => run(u.id, async () => {
     await del(`/users/${u.id}`)
-    setUsers(list => (list || []).filter(x => x.id !== u.id))
+    if (u.role === 'super_admin') load()
+    else setUsers(list => (list || []).filter(x => x.id !== u.id))
     flash(`${u.fullName || u.email} deleted permanently`)
   })
 
@@ -720,7 +721,9 @@ export default function TeamAccess() {
               </h3>
               <p className="text-[13px] text-fg-2 mt-1.5">
                 {confirm.type === 'delete'
-                  ? `Delete ${confirm.user.fullName || confirm.user.email} from the database? This cannot be undone.`
+                  ? (confirm.user.role === 'super_admin'
+                    ? `Delete ${confirm.user.fullName || confirm.user.email} from the database? Their admins, managers, employees, and staff will also be deleted. This cannot be undone.`
+                    : `Delete ${confirm.user.fullName || confirm.user.email} from the database? This cannot be undone.`)
                   : confirm.type === 'remove'
                     ? `Remove salon access for ${confirm.user.fullName || confirm.user.email} and move them to Removed? You can enable them again from that tab.`
                     : `Disable login for ${confirm.user.fullName || confirm.user.email}? They move to Removed until you enable them again.`}

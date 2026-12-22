@@ -15,7 +15,7 @@ from sqlalchemy import func, or_, select
 
 from app.api.deps import DB, CurrentUser, client_ip
 from app.core.errors import AppError, Conflict, Forbidden, NotFound
-from app.models import SINGLE_SALON_ROLES, Membership, Role, Salon, Tenant, TokenPurpose, User
+from app.models import SINGLE_SALON_ROLES, AuditLog, Membership, Role, Salon, Tenant, TokenPurpose, User
 from app.schemas import MessageOut, SalonIdsIn, UserCreateIn, UserList, UserOut, UserUpdateIn
 from app.services import email as mailer
 from app.services import tokens
@@ -456,6 +456,105 @@ async def create_user(body: UserCreateIn, actor: CurrentUser, request: Request, 
     return out.model_copy(update={"invite_link": invite_link, "invite_email_sent": emailed})
 
 
+def _salon_ids_from_audit_meta(meta: dict | None) -> set[uuid.UUID]:
+    ids: set[uuid.UUID] = set()
+    if not meta:
+        return ids
+    raw_ids: list = []
+    for key in ("salon_ids", "from", "to"):
+        raw_ids.extend(meta.get(key) or [])
+    if meta.get("salon_id"):
+        raw_ids.append(meta["salon_id"])
+    for raw in raw_ids:
+        try:
+            ids.add(uuid.UUID(str(raw)))
+        except ValueError:
+            continue
+    return ids
+
+
+async def _salon_ids_for_super_admin_group(db: DB, owner: User) -> list[uuid.UUID]:
+    """Current salons plus salons this Super Admin previously held.
+
+    Remove clears salon access before a permanent delete, so memberships alone
+    are not enough to find the rest of the group.
+    """
+    ids = set(await _salon_ids_of(db, owner.id))
+    rows = (
+        await db.scalars(
+            select(AuditLog).where(
+                AuditLog.target_id == str(owner.id),
+                AuditLog.action.in_(
+                    (
+                        "user.create",
+                        "user.reinvite",
+                        "user.set_salons",
+                        "user.assign_salon",
+                        "access.grant",
+                        "access.revoke",
+                    )
+                ),
+            )
+        )
+    ).all()
+    for row in rows:
+        ids.update(_salon_ids_from_audit_meta(row.meta))
+    return list(ids)
+
+
+async def _team_under_super_admin(db: DB, owner: User) -> list[User]:
+    """Desk accounts that belong to this Super Admin's group."""
+    salon_ids = await _salon_ids_for_super_admin_group(db, owner)
+    clauses = [User.sponsor_id == owner.id]
+    if salon_ids:
+        member_ids = select(Membership.user_id).where(Membership.salon_id.in_(salon_ids))
+        clauses.append(User.id.in_(member_ids))
+    rows = (
+        await db.scalars(
+            select(User).where(
+                User.tenant_id == owner.tenant_id,
+                User.role.in_(_DESK_UNDER_SA),
+                User.id != owner.id,
+                or_(*clauses),
+            )
+        )
+    ).all()
+    team: list[User] = []
+    owned = set(salon_ids)
+    for user in rows:
+        if user.sponsor_id == owner.id:
+            team.append(user)
+            continue
+        if user.sponsor_id is not None:
+            continue
+        shared = set(await _salon_ids_of(db, user.id)) & owned
+        if not shared:
+            continue
+        taken = False
+        for sid in shared:
+            current_sa = await _super_admin_of_salon(db, sid)
+            if current_sa is not None and current_sa != owner.id:
+                taken = True
+                break
+        if not taken:
+            team.append(user)
+    return team
+
+
+async def _purge_user(db: DB, actor: User, request: Request, target: User, *, with_team: bool = False) -> None:
+    await tokens.revoke_all_for_user(db, target.id)
+    audit(
+        db,
+        actor=actor,
+        action="user.delete",
+        target_type="user",
+        target_id=target.id,
+        meta={"email": target.email, "permanent": True, "withTeam": with_team},
+        ip=client_ip(request),
+    )
+    await db.delete(target)
+
+
 @router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_user(user_id: uuid.UUID, actor: CurrentUser, request: Request, db: DB) -> None:
     """Permanently delete a team member who is already in Removed."""
@@ -468,17 +567,11 @@ async def delete_user(user_id: uuid.UUID, actor: CurrentUser, request: Request, 
     if target.is_active:
         raise AppError("Move this account to Removed before deleting it permanently", code="not_removed")
 
-    await tokens.revoke_all_for_user(db, target.id)
-    audit(
-        db,
-        actor=actor,
-        action="user.delete",
-        target_type="user",
-        target_id=target.id,
-        meta={"email": target.email, "permanent": True},
-        ip=client_ip(request),
-    )
-    await db.delete(target)
+    team = await _team_under_super_admin(db, target) if target.role == Role.super_admin else []
+    for member in team:
+        await _purge_user(db, actor, request, member)
+    await db.flush()
+    await _purge_user(db, actor, request, target, with_team=bool(team))
     await db.commit()
 
 

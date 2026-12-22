@@ -172,6 +172,18 @@ h1, .type-h1 {
   letter-spacing: -0.02em;
 }
 
+h1.onboard-demo-heading {
+  font-size: 18px;
+  line-height: 22px;
+}
+
+@media (min-width: 640px) {
+  h1.onboard-demo-heading {
+    font-size: 20px;
+    line-height: 24px;
+  }
+}
+
 h2, .type-h2 {
   font-size: 24px;
   line-height: 30px;
