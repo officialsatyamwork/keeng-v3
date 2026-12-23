@@ -3,8 +3,24 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { Menu, X, Sun, Moon, ArrowRight, Sparkles } from 'lucide-react'
 import { Link, useLocation } from 'react-router-dom'
 import { useTheme } from '../../context/ThemeContext'
+import { isPublicApexHost, managementUrl } from '../../lib/paths'
 import logoBlack from '../../assets/logo-blacks.png'
 import logoWhite from '../../assets/logo-whites.png'
+
+function DeskLink({ to, className, style, onClick, onMouseEnter, onMouseLeave, children }) {
+  if (isPublicApexHost()) {
+    return (
+      <a href={managementUrl(to)} className={className} style={style} onClick={onClick} onMouseEnter={onMouseEnter} onMouseLeave={onMouseLeave}>
+        {children}
+      </a>
+    )
+  }
+  return (
+    <Link to={to} className={className} style={style} onClick={onClick} onMouseEnter={onMouseEnter} onMouseLeave={onMouseLeave}>
+      {children}
+    </Link>
+  )
+}
 
 const links = [
   { label: 'Home',      href: '/',          isRoute: true  },
@@ -120,7 +136,7 @@ export default function Navbar() {
           <div className="w-px h-5 mx-1" style={{ background: 'var(--border)' }} />
 
           {/* Sign in */}
-          <Link
+          <DeskLink
             to="/login"
             className="px-4 py-2 rounded-xl text-[13.5px] font-medium transition-all duration-200"
             style={{ color: 'var(--text-secondary)', background: 'transparent' }}
@@ -128,18 +144,18 @@ export default function Navbar() {
             onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--text-secondary)' }}
           >
             Sign in
-          </Link>
+          </DeskLink>
 
           {/* CTA button */}
           <motion.div whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }}>
-            <Link
+            <DeskLink
               to="/register"
               className="btn-primary px-5 py-2.5 rounded-xl text-[13.5px] font-semibold text-white flex items-center gap-2"
             >
               <Sparkles size={14} />
               Start Free Trial
               <ArrowRight size={13} className="opacity-70" />
-            </Link>
+            </DeskLink>
           </motion.div>
 
           {/* Theme toggle */}
@@ -232,21 +248,21 @@ export default function Navbar() {
             </div>
 
             <div className="flex gap-2 mt-3 pt-3" style={{ borderTop: '1px solid var(--border)' }}>
-              <Link
+              <DeskLink
                 to="/login"
                 onClick={() => setOpen(false)}
                 className="flex-1 text-center py-2.5 rounded-xl text-[13.5px] font-medium btn-ghost"
               >
                 Sign in
-              </Link>
-              <Link
+              </DeskLink>
+              <DeskLink
                 to="/register"
                 onClick={() => setOpen(false)}
                 className="flex-1 text-center py-2.5 rounded-xl text-[13.5px] font-semibold btn-primary text-white flex items-center justify-center gap-1.5"
               >
                 <Sparkles size={13} />
                 Free Trial
-              </Link>
+              </DeskLink>
             </div>
           </motion.div>
         )}

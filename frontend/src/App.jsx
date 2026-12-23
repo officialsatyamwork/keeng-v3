@@ -31,7 +31,7 @@ import SolutionsPage from './pages/landing/SolutionsPage'
 import { GuestOnly, RequireAuth, RequireModule } from './components/auth/ProtectedRoute'
 import { PreviewBanner } from './components/auth/PreviewBanner'
 import { LIVE_MODULES, useAuth } from './store/auth'
-import { catalogueSlugFromHost, deskPath, deskRest, groupHex, isHexSegment } from './lib/paths'
+import { catalogueSlugFromHost, deskPath, deskRest, groupHex, isDeskAuthPath, isHexSegment, isPublicApexHost, managementUrl } from './lib/paths'
 
 const modulePages = [
   ['appointments', 'appointments', AppointmentsPage, 'V2'],
@@ -117,6 +117,11 @@ export default function App() {
   const bootstrap = useAuth(s => s.bootstrap)
   const salonHost = catalogueSlugFromHost()
   useEffect(() => {
+    // Super Admin, owner, admin, manager, and staff sign in on manage.keeng.app.
+    if (isPublicApexHost() && isDeskAuthPath(window.location.pathname)) {
+      window.location.replace(managementUrl(`${window.location.pathname}${window.location.search}`))
+      return
+    }
     // Public catalogue hosts have no desk session; skip refresh so guests do not hit 401.
     if (!salonHost) bootstrap()
   }, [bootstrap, salonHost])

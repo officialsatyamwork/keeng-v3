@@ -247,7 +247,7 @@ async def send_booking(to: str, subject: str, body: str) -> None:
     await send_email(to, subject, body)
 
 
-# Live React desk (not the Framer marketing site on apex keeng.app).
+# Live React desk login. Catalogues use salon.keeng.app; invites stay on the desk host.
 _APP_ORIGIN = "https://manage.keeng.app"
 _LEGACY_DESK_ORIGINS = {
     "https://keeng.app",
@@ -264,7 +264,7 @@ def public_frontend_url() -> str:
 
     Local/dev keeps FRONTEND_URL (e.g. http://localhost:5173) so the token is
     opened against the same API/DB that issued it. Production rewrites IP,
-    localhost mistakes, the Framer apex, and the old login host to manage.keeng.app.
+    localhost mistakes, the public apex, and the old login host to manage.keeng.app.
     """
     s = get_settings()
     # FRONTEND_URL must be one origin. If someone pasted a CORS list, pick the desk host.

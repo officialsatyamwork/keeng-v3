@@ -61,7 +61,7 @@ export default defineConfig({
   server: {
     host: true,
     // Salon catalogues open at name.localhost:5173. Allow those hosts.
-    allowedHosts: ['.localhost', '.keeng.app', '.manage.keeng.app'],
+    allowedHosts: ['.localhost', 'keeng.app', '.keeng.app', 'manage.keeng.app', '.manage.keeng.app'],
     // In development the API runs on :8000; proxying keeps the refresh cookie same-origin.
     proxy: {
       '/api': { target: process.env.VITE_API_PROXY || 'http://localhost:8000', changeOrigin: true },

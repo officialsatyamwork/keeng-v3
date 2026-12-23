@@ -30,12 +30,45 @@ export function deskRest(pathname) {
   return stripped.replace(/^\/dashboard/, '') || ''
 }
 
-const CATALOGUE_DOMAIN = 'manage.keeng.app'
-const LEGACY_CATALOGUE_DOMAIN = 'keeng.app'
+const CATALOGUE_DOMAIN = 'keeng.app'
+const LEGACY_CATALOGUE_DOMAIN = 'manage.keeng.app'
 const MANAGEMENT_DOMAIN = 'manage.keeng.app'
+const PUBLIC_APEX_HOSTS = new Set(['keeng.app', 'www.keeng.app'])
 const RESERVED_SUBDOMAINS = new Set(['www', 'api', 'app', 'login', 'mail', 'admin', 'keeng', 'localhost', 'catalogue', 'dashboard', 'manage'])
 
-/** salonname.manage.keeng.app — the label customers see and share. */
+function hostName(hostname) {
+  return String(hostname ?? (typeof window !== 'undefined' ? window.location.hostname : '')).split(':')[0].toLowerCase()
+}
+
+/** Desk login and dashboard stay on manage.keeng.app. */
+export function isManagementHost(hostname) {
+  return hostName(hostname) === MANAGEMENT_DOMAIN
+}
+
+/** Apex keeng.app is the public site, not the salon desk. */
+export function isPublicApexHost(hostname) {
+  return PUBLIC_APEX_HOSTS.has(hostName(hostname))
+}
+
+export function managementUrl(path = '/') {
+  const suffix = String(path || '/')
+  return `https://${MANAGEMENT_DOMAIN}${suffix.startsWith('/') ? suffix : `/${suffix}`}`
+}
+
+/** Login, invites, and the salon desk belong on manage.keeng.app. */
+export function isDeskAuthPath(pathname) {
+  const stripped = stripGroupHex(pathname)
+  return stripped === '/login'
+    || stripped === '/register'
+    || stripped === '/forgot-password'
+    || stripped === '/reset-password'
+    || stripped === '/accept-invite'
+    || stripped === '/onboarding'
+    || stripped === '/dashboard'
+    || stripped.startsWith('/dashboard/')
+}
+
+/** salonname.keeng.app — the label customers see and share. */
 export function cataloguePublicUrl(slug) {
   const name = String(slug || '').trim().toLowerCase()
   return name ? `https://${name}.${CATALOGUE_DOMAIN}/catalogue` : ''
@@ -43,12 +76,13 @@ export function cataloguePublicUrl(slug) {
 
 /** Host label when this browser is already on a salon subdomain. */
 export function catalogueSlugFromHost(hostname) {
-  const host = String(hostname ?? (typeof window !== 'undefined' ? window.location.hostname : '')).split(':')[0].toLowerCase()
-  // The management app itself is not a salon subdomain.
-  if (host === MANAGEMENT_DOMAIN) return null
+  const host = hostName(hostname)
+  // The management app and the public apex are not salon subdomains.
+  if (host === MANAGEMENT_DOMAIN || PUBLIC_APEX_HOSTS.has(host)) return null
   let sub = ''
-  if (host.endsWith(`.${CATALOGUE_DOMAIN}`)) sub = host.slice(0, -(CATALOGUE_DOMAIN.length + 1))
-  else if (host.endsWith(`.${LEGACY_CATALOGUE_DOMAIN}`)) sub = host.slice(0, -(LEGACY_CATALOGUE_DOMAIN.length + 1))
+  // Older QR codes still open salon.manage.keeng.app.
+  if (host.endsWith(`.${LEGACY_CATALOGUE_DOMAIN}`)) sub = host.slice(0, -(LEGACY_CATALOGUE_DOMAIN.length + 1))
+  else if (host.endsWith(`.${CATALOGUE_DOMAIN}`)) sub = host.slice(0, -(CATALOGUE_DOMAIN.length + 1))
   else if (host.endsWith('.localhost')) sub = host.slice(0, -'.localhost'.length)
   if (!sub || sub.includes('.') || RESERVED_SUBDOMAINS.has(sub)) return null
   return sub
@@ -64,7 +98,7 @@ export function catalogueOpenUrl(slug) {
     const port = window.location.port || '5173'
     return `http://${name}.localhost:${port}/catalogue`
   }
-  // On manage.keeng.app or any other non-salon host, use the public subdomain URL.
+  // On manage.keeng.app, keeng.app, or any other non-salon host, use the public subdomain URL.
   return cataloguePublicUrl(name)
 }
 

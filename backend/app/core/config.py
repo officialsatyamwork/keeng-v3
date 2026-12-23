@@ -47,9 +47,9 @@ class Settings(BaseSettings):
     login_rate_window_seconds: int = 60
 
     # CORS / frontend
-    cors_origins: Annotated[list[str], NoDecode] = ["https://manage.keeng.app"]
-    # Salon catalogues are served from slug.manage.keeng.app; keep the desk origin above.
-    cors_origin_regex: str | None = r"https://[a-z0-9-]+\.manage\.keeng\.app"
+    cors_origins: Annotated[list[str], NoDecode] = ["https://manage.keeng.app", "https://keeng.app"]
+    # Salon catalogues are served from slug.keeng.app. Older QR codes still use slug.manage.keeng.app.
+    cors_origin_regex: str | None = r"https://[a-z0-9-]+\.keeng\.app|https://[a-z0-9-]+\.manage\.keeng\.app"
     frontend_url: str = "https://manage.keeng.app"
 
     # Email

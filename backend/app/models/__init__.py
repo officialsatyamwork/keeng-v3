@@ -184,7 +184,7 @@ class Salon(UUIDPk, Timestamps, Base):
 
     tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
     name: Mapped[str] = mapped_column(String(160))
-    # Public subdomain, e.g. kingsman in kingsman.manage.keeng.app
+    # Public subdomain, e.g. kingsman in kingsman.keeng.app
     slug: Mapped[str] = mapped_column(String(48), unique=True)
     # Public random hex id, e.g. S-A3F91C2B
     hex_code: Mapped[str | None] = mapped_column(String(24), unique=True)

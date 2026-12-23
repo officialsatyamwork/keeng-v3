@@ -1,4 +1,4 @@
-"""Public salon subdomain, such as kingsman.manage.keeng.app."""
+"""Public salon subdomain, such as kingsman.keeng.app."""
 
 from __future__ import annotations
 
