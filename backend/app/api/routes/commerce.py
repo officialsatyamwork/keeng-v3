@@ -53,7 +53,7 @@ from app.schemas import (
     ReportStaff,
 )
 from app.services.access import ensure_salon_access, require_role
-from app.services.customers import attach_login, claim_account, reuse_or_create
+from app.services.customers import attach_login, claim_account, ensure_customer_access, reuse_or_create
 from app.services.money import revenue_by_day
 
 router = APIRouter(tags=["commerce"])
@@ -696,6 +696,9 @@ async def create_invoice(body: InvoiceIn, user: CurrentUser, db: DB) -> InvoiceO
     if body.customer_id:
         customer = await db.get(Customer, body.customer_id)
         if customer is None:
+            raise NotFound("Customer not found")
+        await ensure_customer_access(db, user, customer)
+        if customer.salon_id != salon.id and customer.tenant_id != salon.tenant_id:
             raise NotFound("Customer not found")
     elif appointment is not None:
         customer = await db.get(Customer, appointment.customer_id)

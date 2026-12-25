@@ -566,7 +566,9 @@ def _copy_profile(target, source) -> None:
 
 
 async def _customer_for_login(db: DB, user: User, salon: Salon) -> Customer:
-    linked = await db.scalar(select(Customer).where(Customer.user_id == user.id).order_by(Customer.created_at))
+    linked = await db.scalar(
+        select(Customer).where(Customer.user_id == user.id, Customer.salon_id == salon.id).order_by(Customer.created_at)
+    )
     if linked:
         _copy_profile(linked, user)
         return linked
@@ -1057,7 +1059,7 @@ async def create_customer(body: CustomerIn, user: CurrentUser, db: DB) -> Custom
     if not body.phone and not body.email:
         raise Conflict("Add a phone number or an email", code="contact_required")
     email = str(body.email).strip().lower() if body.email else None
-    found = await find_customer(db, name=body.full_name, phone=body.phone, email=email)
+    found = await find_customer(db, salon_id=salon.id, name=body.full_name, phone=body.phone, email=email)
     if found:
         raise Conflict(duplicate_message(found, phone=body.phone, email=email), code="customer_exists")
     if body.is_demo:
@@ -1096,17 +1098,29 @@ async def update_customer(customer_id: uuid.UUID, body: CustomerPatch, user: Cur
     next_email = str(data["email"]).strip().lower() if data.get("email") else (None if "email" in data else row.email)
     next_name = data["full_name"] if "full_name" in data else row.full_name
     if "phone" in data and next_phone:
-        taken = await db.scalar(select(Customer).where(Customer.phone == next_phone, Customer.id != row.id))
+        taken = await db.scalar(
+            select(Customer).where(Customer.salon_id == row.salon_id, Customer.phone == next_phone, Customer.id != row.id)
+        )
         if taken:
             raise Conflict(f"This phone already belongs to {taken.full_name}", code="customer_exists")
     if "email" in data and next_email:
-        taken = await db.scalar(select(Customer).where(func.lower(Customer.email) == next_email, Customer.id != row.id))
+        taken = await db.scalar(
+            select(Customer).where(
+                Customer.salon_id == row.salon_id,
+                func.lower(Customer.email) == next_email,
+                Customer.id != row.id,
+            )
+        )
         if taken:
             raise Conflict(f"This email already belongs to {taken.full_name}", code="customer_exists")
     if "full_name" in data and next_name:
         same_name = (
             await db.scalars(
-                select(Customer).where(func.lower(Customer.full_name) == next_name.strip().lower(), Customer.id != row.id)
+                select(Customer).where(
+                    Customer.salon_id == row.salon_id,
+                    func.lower(Customer.full_name) == next_name.strip().lower(),
+                    Customer.id != row.id,
+                )
             )
         ).all()
         for other in same_name:
@@ -1137,6 +1151,9 @@ async def customer_visits(customer_id: uuid.UUID, user: CurrentUser, db: DB) -> 
     if row is None:
         raise NotFound("Customer not found")
     await ensure_customer_access(db, user, row)
+    from app.services.access import accessible_salon_ids
+
+    salon_ids = await accessible_salon_ids(db, user)
     staff = aliased(User)
     found = (
         await db.execute(
@@ -1145,7 +1162,7 @@ async def customer_visits(customer_id: uuid.UUID, user: CurrentUser, db: DB) -> 
             .join(Service, Service.id == Appointment.service_id)
             .join(Salon, Salon.id == Appointment.salon_id)
             .outerjoin(staff, staff.id == Appointment.staff_user_id)
-            .where(Appointment.customer_id == row.id)
+            .where(Appointment.customer_id == row.id, Appointment.salon_id.in_(salon_ids))
             .order_by(Appointment.starts_at)
             .limit(200)
         )

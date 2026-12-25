@@ -1061,14 +1061,19 @@ async def handle_inbound(db: AsyncSession, message: dict, project_id: str | None
         return
     if phone is None:
         return
-    customer = await db.scalar(select(Customer).where(Customer.phone == phone))
     salon: Salon | None = None
-    if customer is not None:
-        salon = await db.get(Salon, customer.salon_id)
-    elif project_id:
+    customer: Customer | None = None
+    if project_id:
         owned = await db.scalar(select(SalonMessaging).where(SalonMessaging.project_id == project_id))
         if owned is not None:
             salon = await db.get(Salon, owned.salon_id)
+    if salon is not None:
+        customer = await db.scalar(select(Customer).where(Customer.salon_id == salon.id, Customer.phone == phone))
+    else:
+        matches = (await db.scalars(select(Customer).where(Customer.phone == phone))).all()
+        if len(matches) == 1:
+            customer = matches[0]
+            salon = await db.get(Salon, customer.salon_id)
     if salon is None or salon.status != SalonStatus.active:
         log.info("whatsapp inbound from %s has no salon", phone)
         return

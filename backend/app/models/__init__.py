@@ -305,14 +305,20 @@ class Service(UUIDPk, Timestamps, Base):
 
 
 class Customer(UUIDPk, Timestamps, Base):
-    """One person on the platform. Phone and email identify them across every salon."""
+    """One person at one salon. Phone and email identify them inside that salon only."""
 
     __tablename__ = "customers"
     __table_args__ = (
         Index("ix_customers_salon", "salon_id"),
-        Index("uq_customers_tenant_user", "tenant_id", "user_id", unique=True, postgresql_where=text("user_id IS NOT NULL")),
-        Index("uq_customers_phone", "phone", unique=True, postgresql_where=text("phone IS NOT NULL")),
-        Index("uq_customers_email", text("lower(email)"), unique=True, postgresql_where=text("email IS NOT NULL")),
+        Index("uq_customers_salon_user", "salon_id", "user_id", unique=True, postgresql_where=text("user_id IS NOT NULL")),
+        Index("uq_customers_salon_phone", "salon_id", "phone", unique=True, postgresql_where=text("phone IS NOT NULL")),
+        Index(
+            "uq_customers_salon_email",
+            "salon_id",
+            text("lower(email)"),
+            unique=True,
+            postgresql_where=text("email IS NOT NULL"),
+        ),
     )
 
     tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))

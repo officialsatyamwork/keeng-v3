@@ -1,12 +1,13 @@
-"""One customer profile for the whole platform.
+"""One customer profile per salon.
 
-A phone, an email, or the same name is the same person. Booking and billing
-reuse that profile instead of saving the details again.
+A phone or email identifies the person inside the current salon. The same
+contact can have a separate profile at another salon.
 """
 
 import uuid
 
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import NotFound
@@ -16,17 +17,19 @@ from app.models import Appointment, Customer, Invoice, Role, Salon, User
 async def find_customer(
     db: AsyncSession,
     *,
+    salon_id: uuid.UUID,
     name: str | None = None,
     phone: str | None = None,
     email: str | None = None,
     except_id: uuid.UUID | None = None,
 ) -> Customer | None:
-    """The existing profile for this phone, email, or name. None when the person is new."""
+    """The existing profile at this salon for this phone, email, or name."""
     phone = phone or None
     email = email.strip().lower() if email else None
     name = name.strip() if name else None
 
     def skip(stmt):
+        stmt = stmt.where(Customer.salon_id == salon_id)
         if except_id is None:
             return stmt
         return stmt.where(Customer.id != except_id)
@@ -69,8 +72,8 @@ async def reuse_or_create(
     preferences: str | None = None,
     user_id: uuid.UUID | None = None,
 ) -> Customer:
-    """Return the platform profile for this person, creating it only when none exists."""
-    found = await find_customer(db, name=name, phone=phone, email=email)
+    """Return this salon's profile for the person, creating it only when none exists here."""
+    found = await find_customer(db, salon_id=salon.id, name=name, phone=phone, email=email)
     if found:
         if phone and not found.phone:
             found.phone = phone
@@ -92,8 +95,16 @@ async def reuse_or_create(
         allergies=allergies,
         preferences=preferences,
     )
-    db.add(row)
-    await db.flush()
+    try:
+        async with db.begin_nested():
+            db.add(row)
+            await db.flush()
+    except IntegrityError:
+        found = await find_customer(db, salon_id=salon.id, name=name, phone=phone, email=email)
+        if found is None:
+            raise
+        await claim_account(db, found)
+        return found
     await claim_account(db, row)
     return row
 
@@ -118,7 +129,7 @@ async def _customer_account(db: AsyncSession, *, phone: str | None, email: str |
 
 
 async def claim_account(db: AsyncSession, row: Customer) -> None:
-    """Attach the customer login when the salon already saved this phone or email."""
+    """Attach the customer login when this salon already saved this phone or email."""
     if row.user_id is not None:
         return
     account = await _customer_account(db, phone=row.phone, email=row.email)
@@ -127,7 +138,7 @@ async def claim_account(db: AsyncSession, row: Customer) -> None:
     taken = await db.scalar(
         select(Customer.id).where(
             Customer.user_id == account.id,
-            Customer.tenant_id == row.tenant_id,
+            Customer.salon_id == row.salon_id,
             Customer.id != row.id,
         )
     )
@@ -137,34 +148,58 @@ async def claim_account(db: AsyncSession, row: Customer) -> None:
 
 
 async def attach_login(db: AsyncSession, user: User) -> Customer | None:
-    """Connect this customer login to the salon profile that already has their phone or email.
-
-    A desk booking made before the person registered is the usual case. Linking
-    it here is what makes that visit show up on the customer's own pages.
-    """
+    """Connect this customer login to every salon profile that already has their phone or email."""
     if user.role != Role.customer:
         return None
+    matches: list[Customer] = []
+    if user.phone:
+        matches.extend(
+            (
+                await db.scalars(
+                    select(Customer).where(Customer.phone == user.phone, Customer.user_id.is_(None)).order_by(Customer.created_at)
+                )
+            ).all()
+        )
+    if user.email:
+        matches.extend(
+            (
+                await db.scalars(
+                    select(Customer)
+                    .where(func.lower(Customer.email) == user.email.strip().lower(), Customer.user_id.is_(None))
+                    .order_by(Customer.created_at)
+                )
+            ).all()
+        )
+    seen: set[uuid.UUID] = set()
+    first: Customer | None = None
+    for row in matches:
+        if row.id in seen:
+            continue
+        seen.add(row.id)
+        taken = await db.scalar(
+            select(Customer.id).where(
+                Customer.user_id == user.id,
+                Customer.salon_id == row.salon_id,
+                Customer.id != row.id,
+            )
+        )
+        if taken is not None:
+            continue
+        row.user_id = user.id
+        if first is None:
+            first = row
+    if first is not None:
+        await db.flush()
+        from app.services.notices import catch_up
+
+        await catch_up(db, first)
+        return first
     linked = await db.scalar(select(Customer).where(Customer.user_id == user.id).order_by(Customer.created_at))
     if linked is not None:
         from app.services.notices import catch_up
 
         await catch_up(db, linked)
-        return linked
-    row = None
-    if user.phone:
-        row = await db.scalar(select(Customer).where(Customer.phone == user.phone, Customer.user_id.is_(None)))
-    if row is None and user.email:
-        row = await db.scalar(
-            select(Customer).where(func.lower(Customer.email) == user.email.strip().lower(), Customer.user_id.is_(None))
-        )
-    if row is None:
-        return None
-    row.user_id = user.id
-    await db.flush()
-    from app.services.notices import catch_up
-
-    await catch_up(db, row)
-    return row
+    return linked
 
 
 def duplicate_message(found: Customer, *, phone: str | None, email: str | None) -> str:
@@ -176,9 +211,10 @@ def duplicate_message(found: Customer, *, phone: str | None, email: str | None) 
 
 
 def visible_to_salon(salon: Salon):
-    """Customers of this business, plus anyone already served here."""
+    """Customers of this salon, shared branches of the same business, and anyone already served here."""
     return or_(
-        (Customer.tenant_id == salon.tenant_id) & ((Customer.salon_id == salon.id) | (Customer.share_across_branches.is_(True))),
+        Customer.salon_id == salon.id,
+        (Customer.tenant_id == salon.tenant_id) & (Customer.share_across_branches.is_(True)),
         Customer.id.in_(select(Appointment.customer_id).where(Appointment.salon_id == salon.id)),
         Customer.id.in_(select(Invoice.customer_id).where(Invoice.salon_id == salon.id)),
     )

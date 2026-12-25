@@ -8,7 +8,7 @@ from tests.conftest import API, PASSWORD, auth, invite_and_accept, register_owne
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 
-async def test_one_customer_profile_across_the_platform(client):
+async def test_same_salon_reuses_one_customer_profile(client):
     owner = await register_owner(client, email="dedupe-owner@example.com", business="Dedupe Salon")
     salon_id = owner["user"]["salons"][0]["id"]
     desk = await invite_and_accept(
@@ -89,12 +89,13 @@ async def test_one_customer_profile_across_the_platform(client):
         client, other["accessToken"], email="dedupe-other-desk@example.com", role="employee", salon_ids=[other_salon]
     )
     other_token = other_desk["token"]
-    blocked = await client.post(
+    created_other = await client.post(
         f"{API}/customers",
         headers=auth(other_token),
-        json={"salonId": other_salon, "fullName": "Asha Again", "phone": "9000000001"},
+        json={"salonId": other_salon, "fullName": "Asha Again", "phone": "9000000001", "email": "asha.rao@example.com"},
     )
-    assert blocked.status_code == 409, blocked.text
+    assert created_other.status_code == 201, created_other.text
+    assert created_other.json()["id"] != customer_id
 
     other_service = await client.post(
         f"{API}/services",
@@ -115,9 +116,11 @@ async def test_one_customer_profile_across_the_platform(client):
         },
     )
     assert visit.status_code == 201, visit.text
-    assert visit.json()["customerId"] == customer_id
+    assert visit.json()["customerId"] == created_other.json()["id"]
     seen = await client.get(f"{API}/customers?salonId={other_salon}", headers=auth(other_token))
-    assert [row["id"] for row in seen.json() if row["phone"] == "9000000001"] == [customer_id]
+    assert [row["id"] for row in seen.json() if row["phone"] == "9000000001"] == [created_other.json()["id"]]
+    hidden = await client.get(f"{API}/customers?salonId={salon_id}", headers=auth(token))
+    assert created_other.json()["id"] not in [row["id"] for row in hidden.json()]
 
 
 async def test_desk_booking_shows_on_the_customer_login(client):

@@ -56,7 +56,7 @@ async def _salon_for(db: DB, user: User) -> Salon:
 async def _unique_demo_phone(db: DB) -> str:
     for n in range(1, 10000):
         phone = f"90000{n:05d}"
-        taken_customer = await db.scalar(select(Customer.id).where(Customer.phone == phone))
+        taken_customer = await db.scalar(select(Customer.id).where(Customer.phone == phone).limit(1))
         taken_user = await db.scalar(select(User.id).where(User.phone == phone))
         if taken_customer is None and taken_user is None:
             return phone
