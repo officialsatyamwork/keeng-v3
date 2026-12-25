@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { Clock, Copy, Download, ExternalLink, FileText, Image, Pencil } from 'lucide-react'
-import { get, patch } from '../../lib/api'
+import { Clock, Copy, Download, ExternalLink, FileText, Image, ImagePlus, Pencil } from 'lucide-react'
+import { get, patch, post } from '../../lib/api'
 import CatalogueSetup from '../../components/catalogue/CatalogueSetup'
 import { CATALOGUE_BACKGROUNDS, catalogueBackground } from '../../data/catalogueBackgrounds'
 import { buildCatalogueQrImage, downloadCatalogueQrPoster } from '../../lib/catalogueQrPoster'
@@ -20,6 +20,29 @@ const chartTip = {
   border: '1px solid var(--border)',
   borderRadius: 12,
   fontSize: 12,
+}
+
+const MAX_LOGO_BYTES = 1_500_000
+
+function readLogoFile(file) {
+  return new Promise((resolve, reject) => {
+    if (!file) {
+      resolve(null)
+      return
+    }
+    if (!/^image\/(png|jpe?g|webp)$/i.test(file.type)) {
+      reject(new Error('Use a PNG, JPG, or WebP logo'))
+      return
+    }
+    if (file.size > MAX_LOGO_BYTES) {
+      reject(new Error('Logo must be under 1.5 MB'))
+      return
+    }
+    const reader = new FileReader()
+    reader.onload = () => resolve(reader.result)
+    reader.onerror = () => reject(new Error('Could not read that image'))
+    reader.readAsDataURL(file)
+  })
 }
 
 function dayLabel(iso) {
@@ -227,6 +250,9 @@ export default function ServicesPage() {
   const [bgOpen, setBgOpen] = useState(false)
   const [hoursOpen, setHoursOpen] = useState(false)
   const [phoneOpen, setPhoneOpen] = useState(false)
+  const [logoOpen, setLogoOpen] = useState(false)
+  const [logoBrokenFor, setLogoBrokenFor] = useState('')
+  const [logoNote, setLogoNote] = useState('')
   const [opensAt, setOpensAt] = useState('')
   const [closesAt, setClosesAt] = useState('')
   const [phone, setPhone] = useState('')
@@ -237,13 +263,35 @@ export default function ServicesPage() {
   const [phoneNote, setPhoneNote] = useState('')
   const bootstrap = useAuth(s => s.bootstrap)
   const canEdit = role !== 'staff'
+  const canEditLogo = ['platform_admin', 'super_admin', 'admin'].includes(role)
   const currentBg = catalogueBackground(salon?.catalogueBg)
+  const logoKey = `${salon?.id || ''}:${salon?.logoUrl || ''}`
+  const logoBroken = logoBrokenFor === logoKey
 
   useEffect(() => {
     setOpensAt(String(salon?.opensAt || '').slice(0, 5))
     setClosesAt(String(salon?.closesAt || '').slice(0, 5))
     setPhone(String(salon?.phone || '').replace(/\D/g, '').slice(0, 10))
   }, [salon?.id, salon?.opensAt, salon?.closesAt, salon?.phone])
+
+  const saveSalonLogo = async (file) => {
+    if (!desk.salonId) return
+    setSavingLook(true)
+    setLookError('')
+    setLogoNote('')
+    try {
+      const logoDataUrl = await readLogoFile(file)
+      if (!logoDataUrl) return
+      await post(`/salons/${desk.salonId}/logo`, { logoDataUrl })
+      await bootstrap()
+      setLogoBrokenFor('')
+      setLogoNote('Saved. Customers will see this logo on the catalogue, and it will show in the desk avatar.')
+    } catch (err) {
+      setLookError(err.message || 'Could not save the logo')
+    } finally {
+      setSavingLook(false)
+    }
+  }
 
   const saveSalonLook = async (payload) => {
     if (!desk.salonId) return
@@ -347,12 +395,23 @@ export default function ServicesPage() {
               >
                 <FileText size={13} /> {reportOpen ? 'Close report' : 'Catalogue report'}
               </button>
+              {canEditLogo && (
+                <button
+                  type="button"
+                  className="btn-ghost px-3 py-1.5 rounded-lg text-[12px] inline-flex items-center gap-1.5"
+                  aria-expanded={logoOpen}
+                  onClick={() => { setLogoOpen(open => !open); setBgOpen(false); setHoursOpen(false); setPhoneOpen(false); setLogoNote(''); setBgNote('') }}
+                  style={logoOpen ? { background: 'var(--text-primary)', borderColor: 'var(--text-primary)', color: '#fff' } : undefined}
+                >
+                  <ImagePlus size={13} /> {logoOpen ? 'Close logo' : 'Logo'}
+                </button>
+              )}
               {canEdit && (
                 <button
                   type="button"
                   className="btn-ghost px-3 py-1.5 rounded-lg text-[12px] inline-flex items-center gap-1.5"
                   aria-expanded={bgOpen}
-                  onClick={() => { setBgOpen(open => !open); setHoursOpen(false); setPhoneOpen(false); setBgNote('') }}
+                  onClick={() => { setBgOpen(open => !open); setLogoOpen(false); setHoursOpen(false); setPhoneOpen(false); setBgNote('') }}
                   style={bgOpen ? { background: 'var(--text-primary)', borderColor: 'var(--text-primary)', color: '#fff' } : undefined}
                 >
                   <Image size={13} /> {bgOpen ? 'Close background' : 'Background'}
@@ -363,7 +422,7 @@ export default function ServicesPage() {
                   type="button"
                   className="btn-ghost px-3 py-1.5 rounded-lg text-[12px] inline-flex items-center gap-1.5"
                   aria-expanded={hoursOpen}
-                  onClick={() => { setHoursOpen(open => !open); setBgOpen(false); setPhoneOpen(false); setHoursNote(''); setBgNote('') }}
+                  onClick={() => { setHoursOpen(open => !open); setLogoOpen(false); setBgOpen(false); setPhoneOpen(false); setHoursNote(''); setBgNote('') }}
                   style={hoursOpen ? { background: 'var(--text-primary)', borderColor: 'var(--text-primary)', color: '#fff' } : undefined}
                 >
                   <Clock size={13} /> {hoursOpen ? 'Close hours' : 'Hours'}
@@ -374,7 +433,7 @@ export default function ServicesPage() {
                   type="button"
                   className="btn-ghost px-3 py-1.5 rounded-lg text-[12px] inline-flex items-center gap-1.5"
                   aria-expanded={phoneOpen}
-                  onClick={() => { setPhoneOpen(open => !open); setBgOpen(false); setHoursOpen(false); setPhoneNote(''); setHoursNote(''); setBgNote('') }}
+                  onClick={() => { setPhoneOpen(open => !open); setLogoOpen(false); setBgOpen(false); setHoursOpen(false); setPhoneNote(''); setHoursNote(''); setBgNote('') }}
                   style={phoneOpen ? { background: 'var(--text-primary)', borderColor: 'var(--text-primary)', color: '#fff' } : undefined}
                 >
                   <Pencil size={13} /> {phoneOpen ? 'Close edit' : 'Edit'}
@@ -383,6 +442,36 @@ export default function ServicesPage() {
             </div>
             {downloadError && <p className="text-[12px] mt-2" style={{ color: 'var(--danger)' }}>{downloadError}</p>}
             {lookError && <p className="text-[12px] mt-2" style={{ color: 'var(--danger)' }}>{lookError}</p>}
+            {logoOpen && canEditLogo && (
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <span
+                  className="flex items-center justify-center overflow-hidden flex-shrink-0"
+                  style={{ width: 56, height: 56, borderRadius: 14, background: 'var(--surface)', border: '1px solid var(--card-border)' }}
+                >
+                  {salon?.logoUrl && !logoBroken
+                    ? <img src={salon.logoUrl} alt="" className="w-full h-full object-cover" onError={() => setLogoBrokenFor(logoKey)} />
+                    : <ImagePlus size={18} />}
+                </span>
+                <label className="btn-primary px-3 py-1.5 rounded-lg text-[12px] cursor-pointer">
+                  {savingLook ? 'Saving…' : (salon?.logoUrl && !logoBroken ? 'Replace logo' : 'Upload logo')}
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    className="hidden"
+                    disabled={savingLook}
+                    onChange={e => {
+                      const file = e.target.files?.[0]
+                      e.target.value = ''
+                      if (file) saveSalonLogo(file)
+                    }}
+                  />
+                </label>
+                <p className="text-[12px] text-fg-muted w-full">
+                  PNG, JPG or WebP · max 1.5 MB. This saves only this salon’s logo.
+                </p>
+                {logoNote && <p className="text-[12px] w-full" style={{ color: 'var(--success)' }}>{logoNote}</p>}
+              </div>
+            )}
             {hoursOpen && canEdit && (
               <div className="mt-3 flex flex-wrap items-end gap-2">
                 <label className="text-[12px] text-fg-muted">

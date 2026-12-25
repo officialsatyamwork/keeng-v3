@@ -69,6 +69,18 @@ function serviceLine(icon) {
   return SERVICE_COPY[icon] || 'A salon service from this catalogue.'
 }
 
+function CatalogueLogo({ src, name }) {
+  const [broken, setBroken] = useState(false)
+  if (!src || broken) {
+    return (
+      <span className="w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center flex-shrink-0 text-[16px] font-bold" style={{ background: '#111', color: '#fff' }}>
+        {(name || 'S').slice(0, 1)}
+      </span>
+    )
+  }
+  return <img src={src} alt="" className="h-9 sm:h-10 w-auto max-w-[72px] object-contain flex-shrink-0" onError={() => setBroken(true)} />
+}
+
 function displaySalonName(name) {
   return String(name || '').replace(/\S+/g, word => word.charAt(0).toUpperCase() + word.slice(1))
 }
@@ -661,7 +673,7 @@ export default function CustomerCataloguePage() {
         <div className="max-w-[1264px] mx-auto px-4 sm:px-6 min-h-16 py-2 flex items-center gap-3 bg-[#F5F5F4] sm:bg-white">
           <div className="flex items-center gap-2 min-w-0 flex-1 sm:flex-none sm:max-w-[42%]">
             {salon.logoUrl ? (
-              <img src={salon.logoUrl} alt="" className="h-9 sm:h-10 w-auto max-w-[72px] object-contain flex-shrink-0" />
+              <CatalogueLogo key={salon.logoUrl} src={salon.logoUrl} name={displaySalonName(salon.name)} />
             ) : (
               <span className="w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center flex-shrink-0 text-[16px] font-bold" style={{ background: '#111', color: '#fff' }}>
                 {(displaySalonName(salon.name) || 'S').slice(0, 1)}

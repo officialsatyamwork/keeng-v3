@@ -561,6 +561,9 @@ def feature_for_request(method: str, path: str) -> str | None:
     if path.startswith("/api/v1/salons"):
         if method.upper() in {"GET", "PATCH"}:
             return None
+        # Logo replace is salon identity, same as catalogue hours and phone.
+        if method.upper() == "POST" and path.rstrip("/").endswith("/logo"):
+            return None
         return "business"
     for pattern, feature in _PATH_FEATURES:
         if pattern.search(path):

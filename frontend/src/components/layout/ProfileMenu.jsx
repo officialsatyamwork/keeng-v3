@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { ChevronDown, UserRound, GitBranch, Moon, LogOut } from 'lucide-react'
@@ -8,6 +8,7 @@ import useDismiss from '../../hooks/useDismiss'
 import { useAuth, ROLES, initials } from '../../store/auth'
 
 function Avatar({ name, logoUrl, size = 32, radius = 10, text = 13 }) {
+  const [broken, setBroken] = useState(false)
   return (
     <span className="relative flex-shrink-0">
       <span className="flex items-center justify-center font-bold overflow-hidden"
@@ -15,8 +16,8 @@ function Avatar({ name, logoUrl, size = 32, radius = 10, text = 13 }) {
           width: size, height: size, borderRadius: radius, fontSize: text,
           background: 'var(--brand)', color: 'var(--invert-text)',
         }}>
-        {logoUrl
-          ? <img src={logoUrl} alt="" className="w-full h-full object-cover" />
+        {logoUrl && !broken
+          ? <img src={logoUrl} alt="" className="w-full h-full object-cover" onError={() => setBroken(true)} />
           : initials(name)}
       </span>
       <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-green-500"
@@ -53,7 +54,7 @@ export default function ProfileMenu({ open, onToggle, onClose }) {
     <div ref={ref} className="sm:relative">
       <button onClick={onToggle} aria-label="Account menu" aria-expanded={open}
         className={`flex items-center gap-2 rounded-xl p-0.5 xl:pr-2 transition-all ${open ? 'bg-fg/10' : 'hover:bg-fg/5'}`}>
-        <Avatar name={name} logoUrl={logoUrl} />
+        <Avatar key={logoUrl || 'none'} name={name} logoUrl={logoUrl} />
         <span className="hidden xl:block text-left">
           <span className="block text-[13.5px] font-semibold text-fg leading-tight">{name}</span>
           <span className="block text-[12px] text-fg-muted leading-tight">{role.label}</span>
@@ -73,7 +74,7 @@ export default function ProfileMenu({ open, onToggle, onClose }) {
           >
             <div className="p-4" style={{ background: 'linear-gradient(135deg, var(--brand-soft), var(--gold-soft))' }}>
               <div className="flex items-center gap-3">
-                <Avatar name={name} logoUrl={logoUrl} size={46} radius={14} text={16} />
+                <Avatar key={logoUrl || 'menu-none'} name={name} logoUrl={logoUrl} size={46} radius={14} text={16} />
                 <div className="min-w-0">
                   <p className="text-[14px] font-semibold text-fg truncate">{name}</p>
                   <p className="text-[12px] text-fg-2 truncate">{user?.email}</p>

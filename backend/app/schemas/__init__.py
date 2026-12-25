@@ -309,6 +309,10 @@ class SalonCreateIn(Camel):
     tenant_id: uuid.UUID | None = None
 
 
+class SalonLogoIn(Camel):
+    logo_data_url: Annotated[str, StringConstraints(min_length=20, max_length=2_200_000)]
+
+
 class SalonUpdateIn(Camel):
     name: Annotated[str | None, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)] = None
     city: Annotated[str | None, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)] = None

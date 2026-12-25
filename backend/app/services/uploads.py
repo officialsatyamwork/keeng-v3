@@ -37,6 +37,8 @@ def save_salon_logo_data_url(data_url: str, *, salon_id: uuid.UUID) -> str:
         raise AppError("Logo image is invalid", code="invalid_logo") from exc
     if not payload or len(payload) > _MAX_BYTES:
         raise AppError("Logo must be under 1.5 MB", code="logo_too_large")
+    if not _matches_image_bytes(payload, mime):
+        raise AppError("Logo must be a PNG, JPG, or WebP image", code="invalid_logo")
 
     ext = {"image/png": "png", "image/jpeg": "jpg", "image/jpg": "jpg", "image/webp": "webp"}[mime]
     folder = uploads_root() / "salons"
@@ -49,4 +51,16 @@ def save_salon_logo_data_url(data_url: str, *, salon_id: uuid.UUID) -> str:
             old.unlink(missing_ok=True)
     path.write_bytes(payload)
     prefix = get_settings().api_prefix.rstrip("/")
-    return f"{prefix}/uploads/salons/{name}"
+    # Same filename is reused on replace, so a version query keeps browsers from showing a cached 404.
+    stamp = path.stat().st_mtime_ns
+    return f"{prefix}/uploads/salons/{name}?v={stamp}"
+
+
+def _matches_image_bytes(payload: bytes, mime: str) -> bool:
+    if mime == "image/png":
+        return payload.startswith(b"\x89PNG\r\n\x1a\n")
+    if mime in {"image/jpeg", "image/jpg"}:
+        return payload.startswith(b"\xff\xd8")
+    if mime == "image/webp":
+        return len(payload) >= 12 and payload.startswith(b"RIFF") and payload[8:12] == b"WEBP"
+    return False

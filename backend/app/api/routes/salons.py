@@ -13,6 +13,7 @@ from app.schemas import (
     PublicCatalogueService,
     PublicSalonOut,
     SalonCreateIn,
+    SalonLogoIn,
     SalonOut,
     SalonUpdateIn,
 )
@@ -22,6 +23,7 @@ from app.services.phones import salon_contact_phone
 from app.services.slugs import assign_salon_slug
 from app.services.money import appointments_by_salon, revenue_by_salon
 from app.services.audit import audit
+from app.services.uploads import save_salon_logo_data_url
 
 router = APIRouter(prefix="/salons", tags=["salons"])
 public_router = APIRouter(prefix="/public", tags=["public"])
@@ -163,6 +165,29 @@ async def get_salon(salon_id: uuid.UUID, user: CurrentUser, db: DB) -> SalonOut:
     booked = await appointments_by_salon(db, [salon.id])
     tenant = await db.get(Tenant, salon.tenant_id)
     return _out(salon, counts.get(salon.id, 0), show, earned.get(salon.id, 0), booked.get(salon.id, 0), tenant=tenant)
+
+
+@router.post("/{salon_id}/logo", response_model=SalonOut)
+async def upload_salon_logo(salon_id: uuid.UUID, body: SalonLogoIn, user: CurrentUser, request: Request, db: DB) -> SalonOut:
+    """Replace this salon's logo. The file is stored under uploads/salons/{salon_id}.*."""
+    require_role(user, Role.platform_admin, Role.super_admin, Role.admin)
+    salon = await ensure_salon_access(db, user, salon_id)
+    salon.logo_url = save_salon_logo_data_url(body.logo_data_url, salon_id=salon.id)
+    await db.flush()
+    await db.refresh(salon)
+    audit(
+        db,
+        actor=user,
+        action="salon.logo",
+        target_type="salon",
+        target_id=salon.id,
+        ip=client_ip(request),
+    )
+    counts = await _staff_counts(db, [salon.id])
+    earned = await revenue_by_salon(db, [salon.id])
+    booked = await appointments_by_salon(db, [salon.id])
+    tenant = await db.get(Tenant, salon.tenant_id)
+    return _out(salon, counts.get(salon.id, 0), True, earned.get(salon.id, 0), booked.get(salon.id, 0), tenant=tenant)
 
 
 @router.patch("/{salon_id}", response_model=SalonOut)
