@@ -4,6 +4,7 @@ Line prices are shown to whoever can open the appointment. Salon revenue
 totals stay on the dashboard, and only for roles that already see revenue.
 """
 
+import re
 import uuid
 from collections import Counter, defaultdict
 from datetime import UTC, date, datetime, time, timedelta
@@ -12,6 +13,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Query
 from fastapi.responses import Response
 from sqlalchemy import and_, func, or_, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
 from app.api.deps import DB, CurrentUser
@@ -109,6 +111,55 @@ router = APIRouter(tags=["bookings"])
 public_router = APIRouter(prefix="/public", tags=["public"])
 
 KOLKATA = ZoneInfo("Asia/Kolkata")
+SLOT_TAKEN = "This time slot was just taken. Please choose another available time."
+# Cancelled and no-show visits free the stylist. Every other status still occupies the chair.
+RELEASED = {AppointmentStatus.cancelled, AppointmentStatus.no_show}
+_VISIT_NOTE = re.compile(r"^__visit:([0-9a-f-]{36})__", re.I)
+# Desk actions already offered in the appointments list.
+STATUS_FLOW = {
+    AppointmentStatus.booked: {
+        AppointmentStatus.confirmed,
+        AppointmentStatus.checked_in,
+        AppointmentStatus.in_service,
+        AppointmentStatus.completed,
+        AppointmentStatus.billed,
+        AppointmentStatus.cancelled,
+        AppointmentStatus.no_show,
+    },
+    AppointmentStatus.confirmed: {
+        AppointmentStatus.checked_in,
+        AppointmentStatus.in_service,
+        AppointmentStatus.completed,
+        AppointmentStatus.billed,
+        AppointmentStatus.cancelled,
+        AppointmentStatus.no_show,
+    },
+    AppointmentStatus.checked_in: {
+        AppointmentStatus.in_service,
+        AppointmentStatus.completed,
+        AppointmentStatus.billed,
+        AppointmentStatus.cancelled,
+        AppointmentStatus.no_show,
+    },
+    AppointmentStatus.in_service: {
+        AppointmentStatus.completed,
+        AppointmentStatus.billed,
+        AppointmentStatus.cancelled,
+        AppointmentStatus.no_show,
+    },
+    AppointmentStatus.completed: {AppointmentStatus.billed},
+    AppointmentStatus.billed: set(),
+    AppointmentStatus.cancelled: {
+        AppointmentStatus.booked,
+        AppointmentStatus.confirmed,
+        AppointmentStatus.checked_in,
+    },
+    AppointmentStatus.no_show: {
+        AppointmentStatus.booked,
+        AppointmentStatus.confirmed,
+        AppointmentStatus.checked_in,
+    },
+}
 DESK = {Role.platform_admin, Role.super_admin, Role.admin, Role.manager, Role.employee}
 # These roles type the home charge. A customer can only request the visit.
 HOME_PRICE_ROLES = {Role.super_admin, Role.admin, Role.manager, Role.staff}
@@ -126,6 +177,76 @@ CATALOGUE = {Role.platform_admin, Role.super_admin, Role.admin, Role.manager, Ro
 
 def _money(value) -> float:
     return float(value or 0)
+
+
+def _payable(service: Service) -> float:
+    """Amount the guest pays for this service. GST is added only when the listed price excludes it."""
+    price = _money(service.price)
+    rate = _money(service.gst_rate)
+    if bool(service.gst_included) or not rate:
+        return price
+    return round(price * (1 + rate / 100), 2)
+
+
+def _with_visit_note(notes: str | None, count: int) -> str | None:
+    if count <= 1:
+        return notes
+    if notes and _VISIT_NOTE.match(notes):
+        return notes
+    visit_id = str(uuid.uuid4())
+    body = (notes or "").strip()
+    return f"__visit:{visit_id}__\n{body}" if body else f"__visit:{visit_id}__"
+
+
+def _assert_same_day(starts: datetime, ends: datetime) -> None:
+    local_start = starts.astimezone(KOLKATA)
+    local_end = ends.astimezone(KOLKATA)
+    if local_end.time() == time.min:
+        local_end = local_end - timedelta(microseconds=1)
+    if local_start.date() != local_end.date():
+        raise Conflict("This visit must finish on the same day", code="crosses_midnight")
+
+
+def _assert_home_services(services: list[Service]) -> None:
+    if any(not row.allow_home_service for row in services):
+        raise Conflict("This service is not offered as a home visit", code="service_not_home")
+
+
+def _assert_status_change(previous: AppointmentStatus, new: AppointmentStatus) -> None:
+    if previous == new:
+        return
+    # Completing a visit bills every service. A second complete on a sibling is a no-op.
+    if previous == AppointmentStatus.billed and new in {AppointmentStatus.completed, AppointmentStatus.billed}:
+        return
+    if new not in STATUS_FLOW.get(previous, set()):
+        raise Conflict("That status change is not allowed", code="bad_status")
+
+
+async def _customer_for_desk(db: DB, salon: Salon, customer_id: uuid.UUID) -> Customer:
+    customer = await db.scalar(select(Customer).where(Customer.id == customer_id, visible_to_salon(salon)))
+    if customer is None:
+        raise NotFound("Customer not found")
+    return customer
+
+
+async def _visit_rows(db: DB, appt: Appointment) -> list[Appointment]:
+    key = _VISIT_NOTE.match(appt.notes or "")
+    if not key:
+        return [appt]
+    visit_id = key.group(1)
+    rows = (
+        await db.scalars(
+            select(Appointment)
+            .where(
+                Appointment.salon_id == appt.salon_id,
+                Appointment.customer_id == appt.customer_id,
+                Appointment.notes.is_not(None),
+                Appointment.notes.like(f"__visit:{visit_id}__%"),
+            )
+            .order_by(Appointment.starts_at)
+        )
+    ).all()
+    return list(rows) or [appt]
 
 
 def _month_bounds(month: str | None = None) -> tuple[datetime, datetime]:
@@ -257,6 +378,9 @@ def _appt_out(
         service_name=service.name,
         duration_minutes=service.duration_minutes,
         price=_money(service.price),
+        gst_rate=_money(service.gst_rate),
+        gst_included=bool(service.gst_included),
+        payable=_payable(service),
         staff_user_id=appt.staff_user_id,
         staff_name=staff.full_name if staff else None,
         starts_at=appt.starts_at,
@@ -306,6 +430,30 @@ def _blocked(starts: datetime, ends: datetime, place: str) -> tuple[datetime, da
     return starts, ends
 
 
+def _ignore_ids(ignore: uuid.UUID | set[uuid.UUID] | None) -> set[uuid.UUID]:
+    if ignore is None:
+        return set()
+    if isinstance(ignore, uuid.UUID):
+        return {ignore}
+    return set(ignore)
+
+
+def _slot_taken() -> Conflict:
+    return Conflict(SLOT_TAKEN, code="staff_busy")
+
+
+def _is_slot_conflict(exc: IntegrityError) -> bool:
+    detail = str(getattr(exc, "orig", exc)).lower()
+    return "ex_appointments_staff_during" in detail or "exclusion" in detail
+
+
+async def _lock_staff_row(db: DB, staff_id: uuid.UUID) -> None:
+    """Serialize bookings for one stylist across tabs, devices, and API workers."""
+    locked = await db.scalar(select(User.id).where(User.id == staff_id).with_for_update())
+    if locked is None:
+        raise NotFound("Staff member not found")
+
+
 async def _overlap(
     db: DB,
     staff_id: uuid.UUID,
@@ -313,25 +461,48 @@ async def _overlap(
     ends: datetime,
     *,
     place: str = "salon",
-    ignore: uuid.UUID | None = None,
+    ignore: uuid.UUID | set[uuid.UUID] | None = None,
 ) -> None:
     pad = timedelta(minutes=30)
     q = select(Appointment).where(
         Appointment.staff_user_id == staff_id,
-        Appointment.status.notin_([AppointmentStatus.cancelled, AppointmentStatus.no_show]),
+        Appointment.status.notin_(list(RELEASED)),
         Appointment.starts_at < ends + pad,
         Appointment.ends_at > starts - pad,
     )
-    if ignore is not None:
-        q = q.where(Appointment.id != ignore)
+    skip = _ignore_ids(ignore)
+    if skip:
+        q = q.where(Appointment.id.notin_(skip))
     new_start, new_end = _blocked(starts, ends, place)
-    for row in (await db.scalars(q.limit(50))).all():
+    for row in (await db.scalars(q)).all():
         old_start, old_end = _blocked(row.starts_at, row.ends_at, row.place or "salon")
         if new_start < old_end and new_end > old_start:
-            raise Conflict(
-                "That person is already booked, including the 30 minute travel buffer around a home visit",
-                code="staff_busy",
-            )
+            raise _slot_taken()
+
+
+async def _reserve_staff(
+    db: DB,
+    staff_id: uuid.UUID,
+    salon_id: uuid.UUID,
+    starts: datetime,
+    ends: datetime,
+    *,
+    place: str = "salon",
+    ignore: uuid.UUID | set[uuid.UUID] | None = None,
+) -> None:
+    await _lock_staff_row(db, staff_id)
+    await _assert_available(db, staff_id, salon_id, starts, ends)
+    await _overlap(db, staff_id, starts, ends, place=place, ignore=ignore)
+
+
+async def _flush_booking(db: DB) -> None:
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        if _is_slot_conflict(exc):
+            raise _slot_taken() from exc
+        raise
 
 
 def _times_overlap(start: time, end: time, other_start: time, other_end: time) -> bool:
@@ -1156,10 +1327,12 @@ async def update_staff(user_id: uuid.UUID, body: StaffPatch, user: CurrentUser, 
     await _assert_staff(db, salon, user_id)
     from app.services.entitlements import ensure_payroll
 
-    await ensure_payroll(db, user)
     data = body.model_dump(exclude_unset=True)
     if not data:
         raise Conflict("Enter a service or product percent", code="percent_required")
+    # Home availability is an operations flag. Payroll fields stay on the Pro Plan.
+    if set(data) - {"available_for_home"}:
+        await ensure_payroll(db, user)
     profile = await db.scalar(select(StaffProfile).where(StaffProfile.user_id == user_id))
     if profile is None:
         profile = StaffProfile(user_id=user_id)
@@ -1440,10 +1613,16 @@ async def _open_slots(
     if service is None or service.salon_id != salon.id or not service.is_active:
         raise NotFound("Service not found")
     needed = [service.id, *[sid for sid in also_service_id if sid != service.id]]
+    extra_minutes = 0
+    visit_services = [service]
     for sid in needed[1:]:
         extra = await db.get(Service, sid)
         if extra is None or extra.salon_id != salon.id or not extra.is_active:
             raise NotFound("Service not found")
+        extra_minutes += extra.duration_minutes
+        visit_services.append(extra)
+    if place == "home":
+        _assert_home_services(visit_services)
     if staff_user_id:
         people = [await _assert_staff(db, salon, staff_user_id)]
     else:
@@ -1464,11 +1643,13 @@ async def _open_slots(
             await db.scalars(select(StaffProfile.user_id).where(StaffProfile.available_for_home.is_(True)))
         )
         people = [person for person in people if person.id in home_ids]
-    duration = timedelta(minutes=duration_minutes or service.duration_minutes)
+    # Duration always comes from the service records. A client cannot shorten the visit.
+    duration = timedelta(minutes=service.duration_minutes + extra_minutes)
+    _ = duration_minutes
     now = datetime.now(KOLKATA)
-    # Each row is (start, stylist, bookable). Past and taken times stay in the list so the
+    # Each row is (start, stylist, bookable, closed reason). Past and taken times stay in the list so the
     # booking grid can show them as closed instead of hiding the hour.
-    raw: list[tuple[datetime, User, bool]] = []
+    raw: list[tuple[datetime, User, bool, str]] = []
     for person in people:
         shifts = (
             await db.scalars(
@@ -1489,16 +1670,23 @@ async def _open_slots(
             closing = datetime.combine(day, close_at, tzinfo=KOLKATA)
             while cursor + duration <= closing:
                 bookable = False
+                closed_reason = "booked"
                 if cursor > now:
                     try:
                         await _assert_available(db, person.id, salon.id, cursor, cursor + duration)
                         await _overlap(db, person.id, cursor, cursor + duration, place=place)
                         bookable = True
-                    except Conflict:
+                    except Conflict as exc:
                         bookable = False
-                raw.append((cursor, person, bookable))
+                        closed_reason = {
+                            "staff_leave": "leave",
+                            "staff_break": "break",
+                            "staff_shift": "shift",
+                            "salon_hours": "hours",
+                        }.get(exc.code, "booked")
+                raw.append((cursor, person, bookable, closed_reason))
                 cursor += timedelta(minutes=15)
-    grouped: dict[datetime, list[tuple[datetime, User, bool]]] = defaultdict(list)
+    grouped: dict[datetime, list[tuple[datetime, User, bool, str]]] = defaultdict(list)
     for row in raw:
         grouped[row[0]].append(row)
     found: list[SlotOut] = []
@@ -1509,7 +1697,7 @@ async def _open_slots(
         if free:
             # Home visits list every stylist who is free then. Salon visits keep one open slot per time.
             shown = free if place == "home" or staff_user_id else free[:1]
-            for _start, person, _open in shown:
+            for _start, person, _open, _reason in shown:
                 found.append(
                     SlotOut(
                         starts_at=cursor,
@@ -1529,7 +1717,7 @@ async def _open_slots(
                 staff_user_id=person.id,
                 staff_name=person.full_name if staff_user_id else "",
                 bookable=False,
-                closed_reason="passed" if passed else "booked",
+                closed_reason="passed" if passed else rows[0][3],
             )
         )
     return found
@@ -1540,18 +1728,26 @@ async def create_appointment(body: AppointmentIn, user: CurrentUser, db: DB) -> 
     salon = await _salon_for_read(db, user, body.salon_id)
     if salon.status != SalonStatus.active:
         raise Conflict("This salon is not taking bookings", code="salon_inactive")
-    service = await db.get(Service, body.service_id)
-    if service is None or service.salon_id != salon.id or not service.is_active:
-        raise NotFound("Service not found")
+    service_ids = list(dict.fromkeys(body.service_ids or [body.service_id]))
+    services: list[Service] = []
+    for service_id in service_ids:
+        row = await db.get(Service, service_id)
+        if row is None or row.salon_id != salon.id or not row.is_active:
+            raise NotFound("Service not found")
+        services.append(row)
+    service = services[0]
     starts = _aware(body.starts_at)
-    ends = starts + timedelta(minutes=service.duration_minutes)
+    total_minutes = sum(row.duration_minutes for row in services)
+    ends = starts + timedelta(minutes=total_minutes)
     if starts <= datetime.now(UTC):
         raise Conflict("That time has already passed", code="time_passed")
+    _assert_same_day(starts, ends)
     staff_id = body.staff_user_id
     if staff_id is None:
         raise Conflict("Choose who will do this service", code="staff_required")
     await _assert_staff(db, salon, staff_id)
-    await _assert_can_do(db, staff_id, service.id)
+    for row in services:
+        await _assert_can_do(db, staff_id, row.id)
     place = body.place or "salon"
     from app.models import Tenant
     from app.services.entitlements import tenant_allows
@@ -1565,6 +1761,7 @@ async def create_appointment(body: AppointmentIn, user: CurrentUser, db: DB) -> 
             raise Conflict("This stylist is not available for home visits", code="staff_not_home")
         if not (body.address or "").strip():
             raise Conflict("Enter the home address", code="address_required")
+        _assert_home_services(services)
     if place == "home" and user.role in HOME_PRICE_ROLES:
         if body.home_charge is None:
             raise Conflict("Enter the home charge", code="home_charge_required")
@@ -1591,8 +1788,8 @@ async def create_appointment(body: AppointmentIn, user: CurrentUser, db: DB) -> 
             loaded = await _load_appt(db, existing_demo.id)
             return _appt_out(*loaded, viewer=user)
 
-    await _assert_available(db, staff_id, salon.id, starts, ends)
-    await _overlap(db, staff_id, starts, ends, place=place)
+    # Recheck the full visit after locking this stylist. Slot lists can be stale.
+    await _reserve_staff(db, staff_id, salon.id, starts, ends, place=place)
 
     if user.role == Role.customer:
         customer = await _customer_for_login(db, user, salon)
@@ -1601,9 +1798,7 @@ async def create_appointment(body: AppointmentIn, user: CurrentUser, db: DB) -> 
         require_role(user, *DESK, Role.staff)
         source = AppointmentSource(body.source)
         if body.customer_id:
-            customer = await db.get(Customer, body.customer_id)
-            if customer is None:
-                raise NotFound("Customer not found")
+            customer = await _customer_for_desk(db, salon, body.customer_id)
         elif body.customer_name:
             customer = await reuse_or_create(
                 db, salon, name=body.customer_name, phone=body.customer_phone, email=str(body.customer_email) if body.customer_email else None
@@ -1612,44 +1807,55 @@ async def create_appointment(body: AppointmentIn, user: CurrentUser, db: DB) -> 
             raise Conflict("Choose a customer or enter a name", code="customer_required")
         await claim_account(db, customer)
 
-    notes = body.notes
+    notes = _with_visit_note(body.notes, len(services))
     if body.is_demo:
         notes = notes or "Demo appointment — sample booking, not a real customer visit."
 
-    appt = Appointment(
-        tenant_id=salon.tenant_id,
-        salon_id=salon.id,
-        customer_id=customer.id,
-        service_id=service.id,
-        staff_user_id=staff_id,
-        starts_at=starts,
-        ends_at=ends,
-        status=AppointmentStatus.booked,
-        source=source,
-        notes=notes,
-        place=place,
-        address=(body.address or "").strip() or None,
-        home_charge=home_charge if place == "home" else 0,
-        home_charge_set=home_charge_set if place == "home" else False,
-        is_demo=bool(body.is_demo),
-    )
-    db.add(appt)
-    await db.flush()
-    loaded = await _load_appt(db, appt.id)
-    if not body.is_demo:
-        await announce_visit(
-            db,
-            salon=loaded[3],
-            customer=loaded[1],
-            service=loaded[2],
-            staff=loaded[4],
-            event="booked",
-            when=loaded[0].starts_at,
-        )
-        from app.services.whatsapp import notify_booked
+    cursor = starts
+    created_ids: set[uuid.UUID] = set()
+    first_loaded = None
+    from app.services.whatsapp import notify_booked
 
-        await notify_booked(db, appointment=loaded[0], customer=loaded[1], service=loaded[2], salon=loaded[3])
-    return _appt_out(*loaded, viewer=user)
+    for index, row in enumerate(services):
+        piece_end = cursor + timedelta(minutes=row.duration_minutes)
+        if created_ids:
+            await _overlap(db, staff_id, cursor, piece_end, place=place, ignore=created_ids)
+        appt = Appointment(
+            tenant_id=salon.tenant_id,
+            salon_id=salon.id,
+            customer_id=customer.id,
+            service_id=row.id,
+            staff_user_id=staff_id,
+            starts_at=cursor,
+            ends_at=piece_end,
+            status=AppointmentStatus.booked,
+            source=source,
+            notes=notes,
+            place=place,
+            address=(body.address or "").strip() or None,
+            home_charge=home_charge if place == "home" and index == 0 else 0,
+            home_charge_set=home_charge_set if place == "home" and index == 0 else False,
+            is_demo=bool(body.is_demo),
+        )
+        db.add(appt)
+        await _flush_booking(db)
+        created_ids.add(appt.id)
+        loaded = await _load_appt(db, appt.id)
+        if first_loaded is None:
+            first_loaded = loaded
+        if not body.is_demo:
+            await announce_visit(
+                db,
+                salon=loaded[3],
+                customer=loaded[1],
+                service=loaded[2],
+                staff=loaded[4],
+                event="booked",
+                when=loaded[0].starts_at,
+            )
+            await notify_booked(db, appointment=loaded[0], customer=loaded[1], service=loaded[2], salon=loaded[3])
+        cursor = piece_end
+    return _appt_out(*first_loaded, viewer=user)
 
 
 def _place_home_charge(appt: Appointment, body: AppointmentPatch, user: User) -> None:
@@ -1663,9 +1869,69 @@ def _place_home_charge(appt: Appointment, body: AppointmentPatch, user: User) ->
     appt.home_charge_set = True
 
 
-def _require_home_charge(appt: Appointment) -> None:
-    if (appt.place or "salon") == "home" and appt.status in HOME_ACCEPTED and not appt.home_charge_set:
-        raise Conflict("Enter the home charge before accepting this home visit", code="home_charge_required")
+async def _require_home_charge(db: DB, appt: Appointment) -> None:
+    if (appt.place or "salon") != "home" or appt.status not in HOME_ACCEPTED:
+        return
+    siblings = await _visit_rows(db, appt)
+    if any(row.home_charge_set for row in siblings):
+        return
+    raise Conflict("Enter the home charge before accepting this home visit", code="home_charge_required")
+
+
+async def _lock_visit(db: DB, appt: Appointment) -> list[Appointment]:
+    siblings = await _visit_rows(db, appt)
+    for row in siblings:
+        if row.id != appt.id:
+            await db.scalar(select(Appointment.id).where(Appointment.id == row.id).with_for_update())
+    return siblings
+
+
+async def _set_visit_status(db: DB, appt: Appointment, new_status: AppointmentStatus) -> None:
+    siblings = await _lock_visit(db, appt)
+    for row in siblings:
+        _assert_status_change(row.status, new_status)
+        row.status = new_status
+
+
+async def _move_visit(
+    db: DB,
+    appt: Appointment,
+    salon: Salon,
+    *,
+    starts: datetime | None,
+    staff_id: uuid.UUID | None,
+) -> None:
+    siblings = await _lock_visit(db, appt)
+    siblings.sort(key=lambda row: row.starts_at)
+    delta = (starts - appt.starts_at) if starts is not None else timedelta(0)
+    new_staff = staff_id or appt.staff_user_id
+    window_start = siblings[0].starts_at + delta
+    window_end = siblings[-1].ends_at + delta
+    if starts is not None and window_start <= datetime.now(UTC):
+        raise Conflict("That time has already passed", code="time_passed")
+    _assert_same_day(window_start, window_end)
+    ignore = {row.id for row in siblings}
+    occupying = any(row.status not in RELEASED for row in siblings)
+    if new_staff and occupying:
+        await _assert_staff(db, salon, new_staff)
+        for row in siblings:
+            await _assert_can_do(db, new_staff, row.service_id)
+        await _reserve_staff(
+            db,
+            new_staff,
+            salon.id,
+            window_start,
+            window_end,
+            place=appt.place or "salon",
+            ignore=ignore,
+        )
+    for row in siblings:
+        service = await db.get(Service, row.service_id)
+        if service is None:
+            raise NotFound("Service not found")
+        row.staff_user_id = new_staff
+        row.starts_at = row.starts_at + delta
+        row.ends_at = row.starts_at + timedelta(minutes=service.duration_minutes)
 
 
 @router.patch("/appointments/{appointment_id}", response_model=AppointmentOut)
@@ -1686,7 +1952,7 @@ async def update_appointment(appointment_id: uuid.UUID, body: AppointmentPatch, 
             raise Forbidden("You can cancel your own booking")
         if appt.status not in {AppointmentStatus.booked, AppointmentStatus.confirmed}:
             raise Conflict("This booking can no longer be cancelled", code="cannot_cancel")
-        appt.status = AppointmentStatus.cancelled
+        await _set_visit_status(db, appt, AppointmentStatus.cancelled)
     elif user.role == Role.staff:
         if appt.staff_user_id != user.id:
             raise NotFound("Appointment not found")
@@ -1697,34 +1963,28 @@ async def update_appointment(appointment_id: uuid.UUID, body: AppointmentPatch, 
             if body.home_charge is None:
                 raise Forbidden("You can update the status of your own bookings")
         else:
-            appt.status = AppointmentStatus(body.status)
-        _require_home_charge(appt)
+            await _set_visit_status(db, appt, AppointmentStatus(body.status))
+        await _require_home_charge(db, appt)
     else:
         require_role(user, *DESK)
         await ensure_salon_access(db, user, appt.salon_id)
         if body.notes is not None:
             appt.notes = body.notes
-        if body.staff_user_id is not None:
-            await _assert_staff(db, salon, body.staff_user_id)
-            appt.staff_user_id = body.staff_user_id
-        if body.starts_at is not None:
-            moved = _aware(body.starts_at)
-            if moved <= datetime.now(UTC):
-                raise Conflict("That time has already passed", code="time_passed")
-            appt.starts_at = moved
-            appt.ends_at = appt.starts_at + timedelta(minutes=service.duration_minutes)
-        if body.status is not None and appt.status != AppointmentStatus(body.status):
-            appt.status = AppointmentStatus(body.status)
+        if body.staff_user_id is not None or body.starts_at is not None:
+            await _move_visit(
+                db,
+                appt,
+                salon,
+                starts=_aware(body.starts_at) if body.starts_at is not None else None,
+                staff_id=body.staff_user_id,
+            )
+        if body.status is not None:
+            await _set_visit_status(db, appt, AppointmentStatus(body.status))
         _place_home_charge(appt, body, user)
-        _require_home_charge(appt)
-        # Confirm, check-in, and the other status buttons keep the time that was already booked.
-        if (body.starts_at is not None or body.staff_user_id is not None) and appt.staff_user_id and appt.status not in {
-            AppointmentStatus.cancelled,
-            AppointmentStatus.no_show,
-        }:
-            await _assert_can_do(db, appt.staff_user_id, appt.service_id)
-            await _assert_available(db, appt.staff_user_id, appt.salon_id, appt.starts_at, appt.ends_at)
-            await _overlap(db, appt.staff_user_id, appt.starts_at, appt.ends_at, ignore=appt.id)
+        await _require_home_charge(db, appt)
+        restored = previous in RELEASED and appt.status not in RELEASED
+        if restored and appt.staff_user_id and body.starts_at is None and body.staff_user_id is None:
+            await _move_visit(db, appt, salon, starts=None, staff_id=appt.staff_user_id)
 
     if previous not in FINISHED and appt.status in {AppointmentStatus.completed, AppointmentStatus.billed}:
         started = previous in {AppointmentStatus.checked_in, AppointmentStatus.in_service}
@@ -1739,8 +1999,8 @@ async def update_appointment(appointment_id: uuid.UUID, body: AppointmentPatch, 
         from app.api.routes.commerce import raise_visit_bill
 
         await raise_visit_bill(db, appt)
-        appt.status = AppointmentStatus.billed
-    await db.flush()
+        await _set_visit_status(db, appt, AppointmentStatus.billed)
+    await _flush_booking(db)
     loaded = await _load_appt(db, appt.id)
     event = visit_event(previous.value, previous_start, previous_staff, loaded[0])
     if event:
@@ -2284,6 +2544,11 @@ async def public_catalogue_book(group_hex: str, body: PublicBookingIn, db: DB) -
             raise Conflict("This stylist is not available for home visits", code="staff_not_home")
         if not (body.address or "").strip():
             raise Conflict("Enter the home address", code="address_required")
+        _assert_home_services(services)
+
+    total_minutes = sum(service.duration_minutes for service in services)
+    _assert_same_day(starts, starts + timedelta(minutes=total_minutes))
+    await _reserve_staff(db, staff.id, salon.id, starts, starts + timedelta(minutes=total_minutes), place=place)
 
     customer = await reuse_or_create(
         db,
@@ -2299,12 +2564,13 @@ async def public_catalogue_book(group_hex: str, body: PublicBookingIn, db: DB) -
     notes = f"__visit:{visit_id}__\n{note}" if visit_id and note else (f"__visit:{visit_id}__" if visit_id else (note or None))
     cursor = starts
     names: list[str] = []
+    created_ids: set[uuid.UUID] = set()
     from app.services.whatsapp import notify_booked
 
     for service in services:
         ends = cursor + timedelta(minutes=service.duration_minutes)
-        await _assert_available(db, staff.id, salon.id, cursor, ends)
-        await _overlap(db, staff.id, cursor, ends, place=place)
+        if created_ids:
+            await _overlap(db, staff.id, cursor, ends, place=place, ignore=created_ids)
         appt = Appointment(
             tenant_id=salon.tenant_id,
             salon_id=salon.id,
@@ -2322,7 +2588,8 @@ async def public_catalogue_book(group_hex: str, body: PublicBookingIn, db: DB) -
             home_charge_set=False,
         )
         db.add(appt)
-        await db.flush()
+        await _flush_booking(db)
+        created_ids.add(appt.id)
         loaded = await _load_appt(db, appt.id)
         await announce_visit(
             db,

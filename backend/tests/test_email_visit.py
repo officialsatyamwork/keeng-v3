@@ -90,7 +90,7 @@ async def test_billed_visit_sends_premium_completion_email(client):
         json={
             "salonId": salon_id,
             "serviceId": service.json()["id"],
-            "startsAt": "2026-12-20T11:00:00+05:30",
+            "startsAt": "2027-06-15T11:00:00+05:30",
             "staffUserId": desk["user"]["id"],
             "customerName": "Asha Rao",
             "customerPhone": "9000007791",
@@ -112,7 +112,7 @@ async def test_billed_visit_sends_premium_completion_email(client):
     assert "Hello Asha Rao," in html
     assert "Visit Salon" in html
     assert "Haircut" in html
-    assert "20 Dec 2026" in html
+    assert "15 Jun 2027" in html
     assert "Completed" in html
     assert "View Appointment Details" in html
     assert f"{public_frontend_url()}/dashboard" in html

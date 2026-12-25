@@ -50,7 +50,7 @@ async def test_confirmation_reaches_every_role(client):
         json={
             "salonId": salon_id,
             "serviceId": service.json()["id"],
-            "startsAt": "2026-12-20T11:00:00+05:30",
+            "startsAt": "2027-06-15T11:00:00+05:30",
             "staffUserId": desk["user"]["id"],
             "source": "online",
         },
@@ -133,7 +133,7 @@ async def test_confirmation_reaches_every_role(client):
         json={
             "salonId": salon_id,
             "serviceId": service.json()["id"],
-            "startsAt": "2026-12-21T15:00:00+05:30",
+            "startsAt": "2027-06-16T15:00:00+05:30",
             "staffUserId": desk["user"]["id"],
             "customerName": "Walk In",
             "customerPhone": "9000007772",
@@ -165,7 +165,7 @@ async def test_confirm_sticks_once(client):
         json={
             "salonId": salon_id,
             "serviceId": service.json()["id"],
-            "startsAt": "2026-12-20T11:00:00+05:30",
+            "startsAt": "2027-06-15T11:00:00+05:30",
             "staffUserId": desk["user"]["id"],
             "customerName": "Nia Confirm",
             "customerPhone": "9000007781",

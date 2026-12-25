@@ -39,6 +39,7 @@ def _next_phone() -> str:
 async def _schema():
     engine = get_engine()
     async with engine.begin() as conn:
+        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS btree_gist"))
         await conn.run_sync(Base.metadata.drop_all)
         for t in (
             "user_role", "salon_status", "token_purpose", "invoice_status",

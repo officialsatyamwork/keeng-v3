@@ -11,7 +11,8 @@ import RowMenu from '../../components/ui/RowMenu'
 import { useAuth } from '../../store/auth'
 import MoveDialog from './MoveDialog.jsx'
 import DemoDataBanner from '../../components/dashboard/DemoDataBanner'
-import { SalonPicker, inr, useDeskSalon, visitAmount } from './useDeskSalon.jsx'
+import { SalonPicker, inr, linePayable, useDeskSalon, visitAmount } from './useDeskSalon.jsx'
+import { slotClosedLabel } from '../../lib/slots'
 
 const STATUSES = ['all', 'booked', 'confirmed', 'checked_in', 'in_service', 'billed', 'no_show', 'cancelled']
 const LOCKED = new Set(['completed', 'billed'])
@@ -62,6 +63,7 @@ function groupVisitRows(list) {
       serviceName: parts.map(p => p.serviceName).filter(Boolean).join(', '),
       durationMinutes: parts.reduce((sum, p) => sum + (Number(p.durationMinutes) || 0), 0),
       price: parts.reduce((sum, p) => sum + (Number(p.price) || 0), 0),
+      payable: parts.reduce((sum, p) => sum + (Number(p.payable ?? p.price) || 0), 0),
       place: homeParts.length ? 'home' : (first.place || 'salon'),
       homeChargeSet: homeParts.every(p => p.homeChargeSet),
       homeChargePending: homeParts.some(p => p.homeChargePending),
@@ -115,7 +117,9 @@ export default function AppointmentsPage() {
   const [slots, setSlots] = useState([])
   const [chosen, setChosen] = useState(null)
   const [slotDay, setSlotDay] = useState(localDay)
+  const [slotTick, setSlotTick] = useState(0)
   const [done, setDone] = useState(null)
+  const slotTaken = 'This time slot was just taken. Please choose another available time.'
   const [busyId, setBusyId] = useState(null)
   const [customerMode, setCustomerMode] = useState('new')
   const [statusConfirm, setStatusConfirm] = useState(null)
@@ -282,15 +286,19 @@ export default function AppointmentsPage() {
     ]).then(([services, categories, staff, customers]) => setOptions(o => ({ ...o, services, categories, staff, customers })))
   }, [open, form.salonId, isCustomer])
 
-  useEffect(() => {
-    if (!homeOn && form.place === 'home') setForm(f => ({ ...f, place: 'salon', address: '', homeCharge: '', startsAt: '' }))
-  }, [homeOn, form.place])
-
   const selectedServices = useMemo(
     () => form.serviceIds.map(id => options.services.find(s => s.id === id)).filter(Boolean),
     [form.serviceIds, options.services],
   )
   const totalMinutes = selectedServices.reduce((sum, s) => sum + (s.durationMinutes || 0), 0)
+  const totalPayable = selectedServices.reduce((sum, s) => sum + linePayable(s), 0)
+  const homeServicesOk = selectedServices.length > 0 && selectedServices.every(s => s.allowHomeService)
+
+  useEffect(() => {
+    if ((!homeOn || (selectedServices.length > 0 && !homeServicesOk)) && form.place === 'home') {
+      setForm(f => ({ ...f, place: 'salon', address: '', homeCharge: '', startsAt: '' }))
+    }
+  }, [homeOn, homeServicesOk, selectedServices.length, form.place])
 
   useEffect(() => {
     if (!open || step < 2 || !form.salonId || !form.serviceIds.length || !slotDay) return
@@ -304,9 +312,9 @@ export default function AppointmentsPage() {
     if (form.staffUserId && form.staffUserId !== 'any') params.set('staffUserId', form.staffUserId)
     if (form.place === 'home') params.set('place', 'home')
     get(`/appointments/slots?${params}`)
-      .then(data => { setSlots(data); setFormError('') })
+      .then(data => { setSlots(data) })
       .catch(err => setFormError(err.message))
-  }, [open, step, form.salonId, form.serviceIds, form.staffUserId, form.place, slotDay, totalMinutes])
+  }, [open, step, form.salonId, form.serviceIds, form.staffUserId, form.place, slotDay, totalMinutes, slotTick])
 
   const detailsError = () => {
     if (!form.salonId) return 'Choose a salon'
@@ -323,6 +331,7 @@ export default function AppointmentsPage() {
   }
 
   const book = async () => {
+    if (saving) return
     const missing = detailsError()
     if (missing) { setFormError(missing); setStep(1); return }
     if (!chosen || chosen.bookable === false) { setFormError('Pick an open time'); setStep(2); return }
@@ -333,49 +342,42 @@ export default function AppointmentsPage() {
       const known = !isCustomer && !form.customerId
         ? options.customers.find(c => c.phone && c.phone === form.customerPhone.trim())
         : null
-      let customerId = form.customerId || known?.id || null
-      let guest = {
+      const customerId = form.customerId || known?.id || null
+      const guest = {
         customerName: typedName,
         customerPhone: form.customerPhone.trim(),
         customerEmail: form.customerEmail.trim() || null,
       }
-      // Book each service back-to-back; list UI groups them into one visit row.
+      // One request holds the full visit so a second guest cannot take a later service in the same slot.
       const visitId = form.serviceIds.length > 1 ? crypto.randomUUID() : null
       const notes = withVisitNote(visitId, form.notes)
-      let cursor = new Date(chosen.startsAt)
-      const created = []
-      for (const [index, serviceId] of form.serviceIds.entries()) {
-        const body = {
-          salonId: form.salonId,
-          serviceId,
-          startsAt: cursor.toISOString(),
-          staffUserId: chosen.staffUserId,
-          notes,
-          source: isCustomer ? 'online' : form.source,
-          place: form.place || 'salon',
-          address: form.place === 'home' ? form.address.trim() : null,
-        }
-        if (form.place === 'home' && canPriceHome) body.homeCharge = index === 0 ? Number(form.homeCharge) : 0
-        if (!isCustomer) {
-          if (customerId) body.customerId = customerId
-          else {
-            body.customerName = guest.customerName
-            body.customerPhone = guest.customerPhone
-            if (guest.customerEmail) body.customerEmail = guest.customerEmail
-          }
-        }
-        const saved = await post('/appointments', body)
-        created.push(saved)
-        customerId = saved.customerId || customerId
-        cursor = new Date(saved.endsAt || cursor.getTime() + (saved.durationMinutes || 0) * 60000)
+      const body = {
+        salonId: form.salonId,
+        serviceId: form.serviceIds[0],
+        serviceIds: form.serviceIds,
+        startsAt: new Date(chosen.startsAt).toISOString(),
+        staffUserId: chosen.staffUserId,
+        notes,
+        source: isCustomer ? 'online' : form.source,
+        place: form.place || 'salon',
+        address: form.place === 'home' ? form.address.trim() : null,
       }
-      const saved = created[created.length - 1]
+      if (form.place === 'home' && canPriceHome) body.homeCharge = Number(form.homeCharge)
+      if (!isCustomer) {
+        if (customerId) body.customerId = customerId
+        else {
+          body.customerName = guest.customerName
+          body.customerPhone = guest.customerPhone
+          if (guest.customerEmail) body.customerEmail = guest.customerEmail
+        }
+      }
+      const saved = await post('/appointments', body)
       const customer = saved?.customerName || known?.fullName || (form.customerId
         ? options.customers.find(c => c.id === form.customerId)?.fullName
         : typedName) || user.fullName
       const reused = !form.customerId && typedName && customer.toLowerCase() !== typedName.toLowerCase()
-      const serviceLabel = created.map(row => row.serviceName).filter(Boolean).join(', ')
-        || selectedServices.map(s => s.name).join(', ')
+      const serviceLabel = selectedServices.map(s => s.name).join(', ')
+        || saved?.serviceName
         || 'Appointment'
       setDone({
         customer,
@@ -387,7 +389,15 @@ export default function AppointmentsPage() {
       setOpen(false)
       load()
     } catch (err) {
-      setFormError(err.message)
+      const taken = err.status === 409 && (err.code === 'staff_busy' || /just taken/i.test(err.message || ''))
+      if (taken) {
+        setChosen(null)
+        setStep(2)
+        setSlotTick(n => n + 1)
+        setFormError(slotTaken)
+      } else {
+        setFormError(err.message)
+      }
       load()
     } finally {
       setSaving(false)
@@ -931,7 +941,7 @@ export default function AppointmentsPage() {
                   </section>
 
                   <div className={isCustomer ? 'contents' : 'flex flex-col gap-5 min-w-0'}>
-                  {homeOn && <section className="rounded-xl p-4 sm:p-5 space-y-3 min-w-0" style={{ background: 'var(--bg-2)', border: '1px solid var(--border)' }}>
+                  {homeOn && homeServicesOk && <section className="rounded-xl p-4 sm:p-5 space-y-3 min-w-0" style={{ background: 'var(--bg-2)', border: '1px solid var(--border)' }}>
                     <div>
                       <p className="text-[15px] font-semibold text-fg tracking-tight">Visit type</p>
                       <p className="text-[12px] text-fg-muted mt-0.5">Salon visit or home visit</p>
@@ -1131,7 +1141,7 @@ export default function AppointmentsPage() {
                             >
                               <span className="block text-[13px] font-semibold">{slot.label}</span>
                               <span className="block text-[11px] mt-0.5 truncate">
-                                {slot.closedReason === 'passed' ? 'Passed' : 'Already booked'}
+                                {slotClosedLabel(slot.closedReason)}
                                 {slot.staffName ? ` · ${slot.staffName}` : ''}
                               </span>
                             </div>
@@ -1184,6 +1194,7 @@ export default function AppointmentsPage() {
                     { label: 'When', value: chosen?.label || '—', sub: dayOptions().find(day => day.key === slotDay)?.label },
                     { label: 'Stylist', value: chosen?.staffName || '—' },
                     { label: 'Customer', value: form.customerId ? options.customers.find(c => c.id === form.customerId)?.fullName : form.customerName || user.fullName },
+                    { label: 'Total', value: form.place === 'home' ? 'Home charge set by salon' : inr.format(totalPayable), sub: `${totalMinutes} min` },
                   ].map(card => (
                     <div key={card.label} className="rounded-xl p-4" style={{ background: 'var(--bg-2)', border: '1px solid var(--border)' }}>
                       <p className="text-[11px] uppercase tracking-[0.08em] text-fg-muted font-semibold">{card.label}</p>

@@ -890,6 +890,8 @@ class ShiftsPut(Camel):
 class AppointmentIn(Camel):
     salon_id: uuid.UUID
     service_id: uuid.UUID
+    # Extra services on the same visit, booked back-to-back in one transaction.
+    service_ids: list[uuid.UUID] | None = Field(default=None, max_length=8)
     starts_at: datetime
     staff_user_id: uuid.UUID | None = None
     customer_id: uuid.UUID | None = None
@@ -923,6 +925,9 @@ class AppointmentOut(Camel):
     service_name: str
     duration_minutes: int
     price: float
+    gst_rate: float = 0
+    gst_included: bool = True
+    payable: float = 0
     staff_user_id: uuid.UUID | None
     staff_name: str | None
     starts_at: datetime

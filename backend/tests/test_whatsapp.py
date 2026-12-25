@@ -110,7 +110,7 @@ async def test_whatsapp_comes_with_the_salon_and_rebooks(client, monkeypatch):
         json={
             "salonId": salon_id,
             "serviceId": service.json()["id"],
-            "startsAt": "2026-12-20T11:00:00+05:30",
+            "startsAt": "2027-06-15T11:00:00+05:30",
             "staffUserId": desk["user"]["id"],
             "customerId": customer.json()["id"],
         },
@@ -257,7 +257,7 @@ async def test_loyalty_points_redeem_on_the_bill(client):
         },
     )
     assert first.status_code == 201, first.text
-    assert first.json()["total"] == 590
+    assert first.json()["total"] == 500
     customers = await client.get(f"{API}/customers?salonId={salon_id}", headers=auth(token))
     person = next(row for row in customers.json() if row["phone"] == "9001110092")
     assert person["loyaltyPoints"] == 5
@@ -276,10 +276,10 @@ async def test_loyalty_points_redeem_on_the_bill(client):
         },
     )
     assert second.status_code == 201, second.text
-    assert second.json()["total"] == 585
+    assert second.json()["total"] == 495
     customers = await client.get(f"{API}/customers?salonId={salon_id}", headers=auth(token))
     person = next(row for row in customers.json() if row["phone"] == "9001110092")
-    assert person["loyaltyPoints"] == 5
+    assert person["loyaltyPoints"] == 4
 
     messages = await client.get(f"{API}/whatsapp/messages?salonId={salon_id}", headers=auth(token))
     assert any(row["kind"] == "invoice" for row in messages.json())

@@ -501,7 +501,7 @@ async def decide(db: AsyncSession, user: User, feature: str) -> AccessDecision:
             return blocked("trial_pending", "Activate the trial to unlock this feature. Catalogue stays available.")
         return blocked(
             "trial_expired",
-            f"This feature is locked after the {days}-day trial. Upgrade to the Pro Plan to restore it.",
+            f"Operations is locked after the {days}-day trial. Upgrade to the Pro Plan to restore it.",
         )
     if group == "business":
         label = "Inventory" if feature == "inventory" else "Business"

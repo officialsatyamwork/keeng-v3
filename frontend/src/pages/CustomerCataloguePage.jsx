@@ -5,6 +5,7 @@ import { get, post } from '../lib/api'
 import { categoryIcon, categoryShortName, matchesAudience } from '../data/serviceCatalogue'
 import { catalogueBackground } from '../data/catalogueBackgrounds'
 import { catalogueKey } from '../lib/paths'
+import { slotClosedLabel } from '../lib/slots'
 import haircutImg from '../assets/catalogue/haircut.jpg'
 import haircut2Img from '../assets/catalogue/haircut-2.jpg'
 import washImg from '../assets/catalogue/wash.jpg'
@@ -19,6 +20,14 @@ import makeupImg from '../assets/catalogue/makeup.jpg'
 import packageImg from '../assets/catalogue/package.jpg'
 
 const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 })
+
+function linePayable(row) {
+  const price = Number(row?.price) || 0
+  if (row?.gstIncluded !== false) return price
+  const rate = Number(row?.gstRate) || 0
+  if (!rate) return price
+  return Math.round(price * (1 + rate / 100) * 100) / 100
+}
 
 const CATEGORY_PHOTOS = {
   scissors: [haircutImg, haircut2Img],
@@ -176,13 +185,17 @@ function CatalogueBooking({ token, salon, homeService, services, onClose, onBook
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [done, setDone] = useState(null)
+  const [slotTick, setSlotTick] = useState(0)
+  const slotTaken = 'This time slot was just taken. Please choose another available time.'
 
   const totalMinutes = services.reduce((sum, row) => sum + (row.durationMinutes || 0), 0)
+  const totalPayable = services.reduce((sum, row) => sum + linePayable(row), 0)
+  const homeAllowed = homeService && services.length > 0 && services.every(row => row.allowHomeService)
   const people = place === 'home' ? staff.filter(person => person.availableForHome) : staff
 
   useEffect(() => {
-    if (!homeService && place === 'home') setPlace('salon')
-  }, [homeService, place])
+    if (!homeAllowed && place === 'home') setPlace('salon')
+  }, [homeAllowed, place])
   const serviceLabel = services.map(row => row.name).join(', ')
 
   useEffect(() => {
@@ -203,9 +216,9 @@ function CatalogueBooking({ token, salon, homeService, services, onClose, onBook
     serviceIds.slice(1).forEach(id => params.append('alsoServiceId', id))
     if (staffUserId !== 'any') params.set('staffUserId', staffUserId)
     get(`/public/catalogue/${encodeURIComponent(token)}/slots?${params}`, { auth: false })
-      .then(data => { setSlots(data); setError('') })
+      .then(data => { setSlots(data) })
       .catch(err => setError(err.message || 'Could not load times'))
-  }, [step, token, salon.id, serviceKey, staffUserId, place, slotDay, totalMinutes])
+  }, [step, token, salon.id, serviceKey, staffUserId, place, slotDay, totalMinutes, slotTick])
 
   const detailsError = () => {
     if (!customerName.trim()) return 'Enter your name'
@@ -216,6 +229,7 @@ function CatalogueBooking({ token, salon, homeService, services, onClose, onBook
   }
 
   const confirm = async () => {
+    if (saving) return
     if (!chosen || chosen.bookable === false) { setError('Pick an open time'); return }
     setSaving(true)
     setError('')
@@ -236,7 +250,15 @@ function CatalogueBooking({ token, salon, homeService, services, onClose, onBook
       trackCatalogue(token, salon.id, 'booking', services.map(row => row.name).join(', '))
       onBooked?.()
     } catch (err) {
-      setError(err.message || 'Could not book this visit')
+      const taken = err.status === 409 && (err.code === 'staff_busy' || /just taken/i.test(err.message || ''))
+      if (taken) {
+        setChosen(null)
+        setStep(2)
+        setSlotTick(n => n + 1)
+        setError(slotTaken)
+      } else {
+        setError(err.message || 'Could not book this visit')
+      }
     } finally {
       setSaving(false)
     }
@@ -288,7 +310,7 @@ function CatalogueBooking({ token, salon, homeService, services, onClose, onBook
                   </select>
                 </label>
 
-                {homeService && (
+                {homeAllowed && (
                   <div>
                     <p className="text-[12px] font-medium">Visit type</p>
                     <div className="mt-1.5 grid grid-cols-2 gap-2">
@@ -376,7 +398,7 @@ function CatalogueBooking({ token, salon, homeService, services, onClose, onBook
                             : { background: '#fff', border: '1px solid #E5E5E4' }}
                       >
                         <span className="block text-[13px] font-semibold">{slot.label}</span>
-                        <span className="block text-[11px] mt-0.5 truncate">{closed ? (slot.closedReason === 'passed' ? 'Passed' : 'Already booked') : slot.staffName}</span>
+                        <span className="block text-[11px] mt-0.5 truncate">{closed ? slotClosedLabel(slot.closedReason) : slot.staffName}</span>
                       </button>
                     )
                   })}
@@ -399,6 +421,8 @@ function CatalogueBooking({ token, salon, homeService, services, onClose, onBook
                     ['Name', customerName],
                     ['Phone', customerPhone],
                     ['Visit', place === 'home' ? `Home · ${address}` : 'Salon'],
+                    ['Duration', `${totalMinutes} min`],
+                    ['Total', place === 'home' ? 'Home charge set by salon' : inr.format(totalPayable)],
                   ].map(([label, value]) => (
                     <div key={label} className="rounded-xl px-3 py-2.5" style={{ background: '#F5F5F4' }}>
                       <p className="text-[11px] uppercase tracking-wide" style={{ color: '#8A8A87' }}>{label}</p>
@@ -525,7 +549,7 @@ export default function CustomerCataloguePage() {
       : prev.filter(item => String(item.id) !== String(row.id))))
   }
 
-  const cartTotal = cart.reduce((sum, row) => sum + (Number(row.price) || 0), 0)
+  const cartTotal = cart.reduce((sum, row) => sum + linePayable(row), 0)
   const cartMinutes = cart.reduce((sum, row) => sum + (Number(row.durationMinutes) || 0), 0)
 
   const sections = useMemo(() => {
@@ -1102,7 +1126,7 @@ export default function CustomerCataloguePage() {
         <CatalogueBooking
           token={catalogueId}
           salon={salon}
-          homeService={data.homeService !== false && salon?.offersHomeService !== false}
+          homeService={data.homeService !== false && salon?.offersHomeService !== false && cart.every(row => row.allowHomeService)}
           services={cart}
           onClose={() => setBooking(false)}
           onBooked={() => { setCart([]); setCartOpen(false) }}

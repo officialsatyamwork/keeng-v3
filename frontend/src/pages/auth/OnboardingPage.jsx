@@ -8,7 +8,9 @@ import ServicePicker from '../../components/ui/ServicePicker'
 import { get, patch, post } from '../../lib/api'
 import { needsSalonOnboarding, ONBOARDING_STEPS } from '../../lib/onboarding'
 import { deskPath } from '../../lib/paths'
+import { slotClosedLabel } from '../../lib/slots'
 import { useAuth } from '../../store/auth'
+import { inr, linePayable } from '../dashboard/useDeskSalon.jsx'
 
 const field = {
   width: '100%',
@@ -112,6 +114,8 @@ export default function OnboardingPage() {
   const [customerForm, setCustomerForm] = useState({ fullName: '', phone: '' })
   const [book, setBook] = useState(emptyBook)
   const [bookStep, setBookStep] = useState(1)
+  const [slotTick, setSlotTick] = useState(0)
+  const slotTaken = 'This time slot was just taken. Please choose another available time.'
   const [categories, setCategories] = useState([])
   const [bookStaff, setBookStaff] = useState([])
   const [slots, setSlots] = useState([])
@@ -180,9 +184,14 @@ export default function OnboardingPage() {
     })
   }, [step, salon?.id])
 
+  const homeServicesOk = (book.serviceIds || []).length > 0
+    && (book.serviceIds || []).every(id => services.find(row => row.id === id)?.allowHomeService)
+
   useEffect(() => {
-    if (!homeOn && book.place === 'home') setBook(b => ({ ...b, place: 'salon', address: '', homeCharge: '', startsAt: '' }))
-  }, [homeOn, book.place])
+    if ((!homeOn || ((book.serviceIds || []).length > 0 && !homeServicesOk)) && book.place === 'home') {
+      setBook(b => ({ ...b, place: 'salon', address: '', homeCharge: '', startsAt: '' }))
+    }
+  }, [homeOn, homeServicesOk, book.place, book.serviceIds])
 
   useEffect(() => {
     if (step !== 6) return undefined
@@ -234,7 +243,7 @@ export default function OnboardingPage() {
         }
       })
       .catch(err => { setError(err.message); setSlotsReady(true) })
-  }, [step, bookStep, salon?.id, book.serviceIds, book.staffUserId, book.day, book.startsAt, book.place, services])
+  }, [step, bookStep, salon?.id, book.serviceIds, book.staffUserId, book.day, book.startsAt, book.place, services, slotTick])
 
   if (!needsSalonOnboarding(user)) {
     return <Navigate to={deskPath(user)} replace />
@@ -379,33 +388,39 @@ export default function OnboardingPage() {
     const staffUserId = book.staffUserId && book.staffUserId !== 'any' ? book.staffUserId : slot?.staffUserId
     if (!staffUserId) { setError('Choose a staff member'); return }
     if (!book.startsAt) { setError('Choose a date and time'); return }
+    if (busy) return
     setBusy(true)
     setError('')
     try {
       const visitId = book.serviceIds.length > 1 ? crypto.randomUUID() : null
       const notes = withVisitNote(visitId, book.notes)
-      let cursor = new Date(book.startsAt)
-      for (const [index, serviceId] of book.serviceIds.entries()) {
-        const saved = await post('/appointments', {
-          salonId: salon.id,
-          customerId: book.customerId,
-          serviceId,
-          staffUserId,
-          startsAt: cursor.toISOString(),
-          source: 'desk',
-          place: book.place || 'salon',
-          address: book.place === 'home' ? book.address.trim() : null,
-          homeCharge: book.place === 'home' ? (index === 0 ? Number(book.homeCharge) : 0) : null,
-          notes,
-          isDemo: true,
-        })
-        cursor = new Date(saved.endsAt || cursor.getTime() + (saved.durationMinutes || 0) * 60000)
-      }
+      await post('/appointments', {
+        salonId: salon.id,
+        customerId: book.customerId,
+        serviceId: book.serviceIds[0],
+        serviceIds: book.serviceIds,
+        staffUserId,
+        startsAt: new Date(book.startsAt).toISOString(),
+        source: 'desk',
+        place: book.place || 'salon',
+        address: book.place === 'home' ? book.address.trim() : null,
+        homeCharge: book.place === 'home' ? Number(book.homeCharge) : null,
+        notes,
+        isDemo: true,
+      })
       const data = await get('/onboarding')
       applyState(data)
       await go(7)
     } catch (err) {
-      setError(err.message)
+      const taken = err.status === 409 && (err.code === 'staff_busy' || /just taken/i.test(err.message || ''))
+      if (taken) {
+        setBook(b => ({ ...b, startsAt: '' }))
+        setBookStep(2)
+        setSlotTick(n => n + 1)
+        setError(slotTaken)
+      } else {
+        setError(err.message)
+      }
     } finally {
       setBusy(false)
     }
@@ -433,6 +448,7 @@ export default function OnboardingPage() {
   const selectedCustomer = customers.find(row => row.id === book.customerId)
   const selectedServices = (book.serviceIds || []).map(id => services.find(row => row.id === id)).filter(Boolean)
   const totalMinutes = selectedServices.reduce((sum, row) => sum + (row.durationMinutes || 0), 0)
+  const totalPayable = selectedServices.reduce((sum, row) => sum + linePayable(row), 0)
   const selectedStaff = staff.find(row => row.id === book.staffUserId)
   const selectedSlot = slots.find(row => row.startsAt === book.startsAt)
 
@@ -669,7 +685,7 @@ export default function OnboardingPage() {
                           </section>
 
                           <div className="flex flex-col gap-2 min-w-0 min-h-0">
-                            {homeOn && <section className="rounded-xl p-2.5 sm:p-3 space-y-2 min-w-0 flex-shrink-0" style={{ background: '#F7F7F6', border: '1px solid rgba(10,10,10,0.08)' }}>
+                            {homeOn && homeServicesOk && <section className="rounded-xl p-2.5 sm:p-3 space-y-2 min-w-0 flex-shrink-0" style={{ background: '#F7F7F6', border: '1px solid rgba(10,10,10,0.08)' }}>
                               <div>
                                 <p className="text-[13px] font-semibold tracking-tight" style={{ color: '#0A0A0A' }}>Visit type</p>
                                 <p className="text-[11px] mt-0.5" style={{ color: '#5C5C5A' }}>Salon visit or home visit</p>
@@ -808,7 +824,7 @@ export default function OnboardingPage() {
                                   return (
                                     <div key={key} aria-disabled="true" className="rounded-lg px-2 py-1 text-left" style={{ background: '#F5F5F4', border: '1px solid rgba(10,10,10,0.08)', color: '#8A8A87' }}>
                                       <span className="block text-[12px] font-semibold">{slot.label}</span>
-                                      <span className="block text-[10px] truncate">{slot.closedReason === 'passed' ? 'Passed' : 'Already booked'}</span>
+                                      <span className="block text-[10px] truncate">{slotClosedLabel(slot.closedReason)}</span>
                                     </div>
                                   )
                                 }
@@ -848,6 +864,7 @@ export default function OnboardingPage() {
                             { label: 'When', value: selectedSlot?.label || '—', sub: dayOptions().find(day => day.key === book.day)?.label },
                             { label: 'Stylist', value: selectedSlot?.staffName || selectedStaff?.fullName || '—' },
                             { label: 'Customer', value: selectedCustomer?.fullName || book.customerName || '—' },
+                            { label: 'Total', value: book.place === 'home' ? 'Home charge set by salon' : inr.format(totalPayable), sub: `${totalMinutes} min` },
                           ].map(card => (
                             <div key={card.label} className="rounded-xl p-2.5" style={{ background: '#F7F7F6', border: '1px solid rgba(10,10,10,0.08)' }}>
                               <p className="text-[11px] uppercase tracking-[0.08em] font-semibold" style={{ color: '#8A8A87' }}>{card.label}</p>

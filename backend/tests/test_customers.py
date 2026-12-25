@@ -1,3 +1,5 @@
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 from app.services import email as mailer
@@ -135,6 +137,8 @@ async def test_desk_booking_shows_on_the_customer_login(client):
     )
     assert service.status_code == 201, service.text
     service_id = service.json()["id"]
+    first_start = (datetime.now(UTC) + timedelta(days=3)).replace(hour=14, minute=0, second=0, microsecond=0)
+    later_start = first_start + timedelta(days=1)
 
     booked_first = await client.post(
         f"{API}/appointments",
@@ -142,7 +146,7 @@ async def test_desk_booking_shows_on_the_customer_login(client):
         json={
             "salonId": salon_id,
             "serviceId": service_id,
-            "startsAt": "2026-12-22T20:00:00+05:30",
+            "startsAt": first_start.isoformat().replace("+00:00", "Z"),
             "staffUserId": stylist["user"]["id"],
             "customerName": "customer 1",
             "customerPhone": "9000003331",
@@ -178,7 +182,7 @@ async def test_desk_booking_shows_on_the_customer_login(client):
         json={
             "salonId": salon_id,
             "serviceId": service_id,
-            "startsAt": "2026-12-23T18:00:00+05:30",
+            "startsAt": later_start.isoformat().replace("+00:00", "Z"),
             "staffUserId": stylist["user"]["id"],
             "customerId": booked_first.json()["customerId"],
         },

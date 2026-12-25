@@ -16,6 +16,7 @@ from datetime import date, datetime, time
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     Enum,
@@ -29,7 +30,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, ExcludeConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, Timestamps, UUIDPk
@@ -425,6 +426,17 @@ class Appointment(UUIDPk, Timestamps, Base):
     __table_args__ = (
         Index("ix_appointments_salon_start", "salon_id", "starts_at"),
         Index("ix_appointments_staff_start", "staff_user_id", "starts_at"),
+        # Last line of defence: one stylist cannot hold two occupying visits whose times overlap.
+        ExcludeConstraint(
+            ("staff_user_id", "="),
+            (text("tstzrange(starts_at, ends_at, '[)')"), "&&"),
+            name="ex_appointments_staff_during",
+            using="gist",
+            where=text(
+                "staff_user_id IS NOT NULL AND status NOT IN ('cancelled'::appointment_status, 'no_show'::appointment_status)"
+            ),
+        ),
+        CheckConstraint("ends_at > starts_at", name="ck_appointments_time_order"),
     )
 
     tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
