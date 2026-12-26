@@ -4,7 +4,7 @@ import { del, get, patch, post } from '../../lib/api'
 import { categoryIcon, categoryShortName, inferForWhom } from '../../data/serviceCatalogue'
 import { inr } from '../../pages/dashboard/useDeskSalon.jsx'
 
-const GST_RATES = [5, 12, 18, 0]
+const SERVICE_GST_RATE = 5
 const DURATIONS = [15, 20, 30, 45, 60, 90, 120]
 
 function durationOptions(current) {
@@ -17,7 +17,7 @@ const emptyService = {
   categoryId: '',
   durationMinutes: 30,
   price: '',
-  gstRate: 5,
+  gstRate: SERVICE_GST_RATE,
   gstIncluded: true,
   forWhom: 'all',
   description: '',
@@ -204,7 +204,7 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
       categoryId: row.categoryId || '',
       durationMinutes: row.durationMinutes,
       price: row.price,
-      gstRate: row.gstRate ?? 5,
+      gstRate: SERVICE_GST_RATE,
       gstIncluded: row.gstIncluded !== false,
       forWhom: row.forWhom || inferForWhom(row.name, row.category),
       description: row.description || '',
@@ -241,7 +241,7 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
         category: selected?.name || openTile?.label || 'General',
         durationMinutes: Number(form.durationMinutes),
         price: Number(form.price),
-        gstRate: form.gstIncluded ? 18 : (Number(form.gstRate) || 0),
+        gstRate: SERVICE_GST_RATE,
         gstIncluded: Boolean(form.gstIncluded),
         forWhom: form.forWhom || 'all',
         description: form.description.trim() || null,
@@ -431,7 +431,7 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
                   <div className="min-w-0 sm:flex-1">
                     <p className="text-[14px] font-medium text-fg leading-snug break-words">{row.name}</p>
                     <p className="text-[12px] text-fg-muted mt-0.5 leading-snug">
-                      {inr.format(row.price || 0)} · {row.durationMinutes} min · {row.forWhom === 'women' ? 'Women' : row.forWhom === 'men' ? 'Men' : 'All'} · {row.gstIncluded ? 'Including GST' : `Excluding GST ${Number(row.gstRate) || 0}%`} · {row.isActive === false ? 'Inactive' : 'Active'}
+                      {inr.format(row.price || 0)} · {row.durationMinutes} min · {row.forWhom === 'women' ? 'Women' : row.forWhom === 'men' ? 'Men' : 'All'} · {row.gstIncluded ? 'Including GST 5%' : 'Excluding GST 5%'} · {row.isActive === false ? 'Inactive' : 'Active'}
                     </p>
                     {row.description && <p className="text-[12px] text-fg-muted mt-0.5">{row.description}</p>}
                   </div>
@@ -551,7 +551,7 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
               <div className="grid grid-cols-2 gap-2 sm:gap-3">
                 <button
                   type="button"
-                  onClick={() => setForm({ ...form, gstIncluded: true, gstRate: 18 })}
+                  onClick={() => setForm({ ...form, gstIncluded: true, gstRate: SERVICE_GST_RATE })}
                   className="px-3 py-2 rounded-xl text-sm font-medium"
                   style={form.gstIncluded
                     ? { background: '#111', color: '#fff' }
@@ -561,7 +561,7 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
                 </button>
                 <button
                   type="button"
-                  onClick={() => setForm({ ...form, gstIncluded: false, gstRate: form.gstIncluded ? 5 : form.gstRate })}
+                  onClick={() => setForm({ ...form, gstIncluded: false, gstRate: SERVICE_GST_RATE })}
                   className="px-3 py-2 rounded-xl text-sm font-medium"
                   style={!form.gstIncluded
                     ? { background: '#111', color: '#fff' }
@@ -571,13 +571,7 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
                 </button>
               </div>
             </div>
-            {!form.gstIncluded && (
-              <Field label="GST percentage">
-                <select className="input-field w-full" value={form.gstRate} onChange={e => setForm({ ...form, gstRate: e.target.value })}>
-                  {GST_RATES.map(rate => <option key={rate} value={rate}>{rate}%</option>)}
-                </select>
-              </Field>
-            )}
+            <p className="text-[12px] text-fg-muted">Salon services use 5% GST. Inclusive prices already contain GST.</p>
             <div>
               <p className="text-[12px] font-medium text-fg mb-1.5">For</p>
               <div className="grid grid-cols-3 gap-2">

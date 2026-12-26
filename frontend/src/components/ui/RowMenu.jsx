@@ -53,14 +53,17 @@ export default function RowMenu({ items, label = 'Actions' }) {
               <button
                 key={item.label}
                 role="menuitem"
+                disabled={item.disabled}
+                title={item.title}
                 onClick={e => {
                   e.preventDefault()
                   e.stopPropagation()
+                  if (item.disabled) return
                   setPos(null)
                   // Defer so the menu unmounts before confirm dialogs open
                   queueMicrotask(() => item.onClick())
                 }}
-                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium text-left transition-colors
+                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium text-left transition-colors disabled:opacity-40 disabled:cursor-not-allowed
                   ${item.danger ? 'text-red-400 hover:bg-red-500/10' : 'text-fg-2 hover:text-fg hover:bg-fg/5'}`}>
                 {Icon ? <Icon size={15} /> : null}
                 {item.label}

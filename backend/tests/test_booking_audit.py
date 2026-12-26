@@ -1,10 +1,12 @@
 """Booking rules beyond the concurrent double-booking lock."""
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
+from sqlalchemy import text
 
+from app.db.session import get_sessionmaker
 from tests.conftest import API, auth, invite_and_accept, register_owner
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -83,7 +85,7 @@ async def test_successful_booking_uses_database_price_and_duration(client):
     assert row["durationMinutes"] == 30
     assert row["price"] == 500
     assert row["gstIncluded"] is False
-    assert row["payable"] == 590
+    assert row["payable"] == 525
     listed = await client.get(
         f"{API}/appointments",
         headers=headers,
@@ -296,6 +298,15 @@ async def test_reschedule_moves_every_service_in_the_visit(client):
     )
     parts = sorted(listed.json(), key=lambda row: row["startsAt"])
     assert len(parts) == 2
+    start = datetime.now(UTC) + timedelta(minutes=10)
+    async with get_sessionmaker()() as db:
+        first = await db.scalar(text("SELECT min(starts_at) FROM appointments WHERE salon_id = :salon"), {"salon": salon["id"]})
+        delta = start - first
+        await db.execute(
+            text("UPDATE appointments SET starts_at = starts_at + :delta, ends_at = ends_at + :delta WHERE salon_id = :salon"),
+            {"delta": delta, "salon": salon["id"]},
+        )
+        await db.commit()
     moved = await client.patch(
         f"{API}/appointments/{parts[0]['id']}",
         headers=headers,
@@ -366,6 +377,19 @@ async def test_billed_visit_cannot_return_to_booked(client):
         json=_book(salon["id"], guest["id"], service["id"], stylist["id"], _slot()),
     )
     assert booked.status_code == 201, booked.text
+    confirmed = await client.patch(
+        f"{API}/appointments/{booked.json()['id']}",
+        headers=headers,
+        json={"status": "confirmed"},
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    start = datetime.now(UTC) + timedelta(minutes=10)
+    async with get_sessionmaker()() as db:
+        await db.execute(
+            text("UPDATE appointments SET starts_at = :start, ends_at = :end WHERE id = :id"),
+            {"start": start, "end": start + timedelta(minutes=30), "id": booked.json()["id"]},
+        )
+        await db.commit()
     done = await client.patch(
         f"{API}/appointments/{booked.json()['id']}",
         headers=headers,

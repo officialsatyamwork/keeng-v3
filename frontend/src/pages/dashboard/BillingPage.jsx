@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { MoreHorizontal, Plus, Printer, Search, X } from 'lucide-react'
+import { Check, Plus, Printer, Search, X } from 'lucide-react'
 import { get, patch, post } from '../../lib/api'
 import useDeskPath from '../../hooks/useDeskPath'
 import DataTable from '../../components/ui/DataTable'
@@ -10,10 +10,17 @@ import ServicePicker from '../../components/ui/ServicePicker'
 import RowMenu from '../../components/ui/RowMenu'
 import { SalonPicker, inr, useDeskSalon } from './useDeskSalon.jsx'
 
+const inrExact = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2, maximumFractionDigits: 2 })
+
+function money(value) {
+  return Math.round((Number(value) || 0) * 100) / 100
+}
+
 const empty = {
   customerId: '',
   customerName: '',
   customerPhone: '',
+  customerEmail: '',
   discount: 0,
   payMethod: 'upi',
   payNow: true,
@@ -27,6 +34,7 @@ const empty = {
   showPackage: false,
 }
 
+const UNKNOWN_STAFF = 'unknown'
 const VISIT_NOTE = /^__visit:([0-9a-f-]{36})__(?:\n)?/i
 const visitKey = notes => String(notes || '').match(VISIT_NOTE)?.[1] || null
 
@@ -133,7 +141,7 @@ function printBillReceipt(bill, salon = {}) {
     const amount = Number(line.lineTotal ?? (line.price || line.amount || 0) * qty)
     return `<tr>
       <td>${escapeHtml(line.name)}${qty > 1 ? ` × ${qty}` : ''}</td>
-      <td style="text-align:right">${escapeHtml(inr.format(amount))}</td>
+      <td style="text-align:right">${escapeHtml(inrExact.format(amount))}</td>
     </tr>`
   }).join('')
   const status = bill.status || 'saved'
@@ -168,6 +176,7 @@ function printBillReceipt(bill, salon = {}) {
   <p class="meta" style="text-align:left;margin-bottom:8px">
     Bill to: <strong>${escapeHtml(bill.customerName || 'Guest')}</strong>
     ${bill.customerPhone ? `<br>${escapeHtml(bill.customerPhone)}` : ''}
+    ${bill.customerEmail ? `<br>${escapeHtml(bill.customerEmail)}` : ''}
   </p>
   <div class="rule"></div>
   <table>
@@ -175,10 +184,10 @@ function printBillReceipt(bill, salon = {}) {
   </table>
   <div class="rule"></div>
   <table>
-    <tr><td>Subtotal</td><td style="text-align:right">${escapeHtml(inr.format(Number(bill.subtotal || 0)))}</td></tr>
-    ${Number(bill.discount || 0) > 0 ? `<tr><td>Discount</td><td style="text-align:right">−${escapeHtml(inr.format(Number(bill.discount)))}</td></tr>` : ''}
-    <tr><td>CGST + SGST</td><td style="text-align:right">${escapeHtml(inr.format(Number(bill.gst || 0)))}</td></tr>
-    <tr class="total"><td>Total</td><td style="text-align:right">${escapeHtml(inr.format(Number(bill.total || 0)))}</td></tr>
+    <tr><td>Subtotal</td><td style="text-align:right">${escapeHtml(inrExact.format(Number(bill.subtotal || 0)))}</td></tr>
+    ${Number(bill.discount || 0) > 0 ? `<tr><td>Discount</td><td style="text-align:right">−${escapeHtml(inrExact.format(Number(bill.discount)))}</td></tr>` : ''}
+    <tr><td>CGST + SGST</td><td style="text-align:right">${escapeHtml(inrExact.format(Number(bill.gst || 0)))}</td></tr>
+    <tr class="total"><td>Total</td><td style="text-align:right">${escapeHtml(inrExact.format(Number(bill.total || 0)))}</td></tr>
     ${split.bonus > 0 ? `<tr><td>Wallet bonus</td><td style="text-align:right">−${escapeHtml(inr.format(split.bonus))}</td></tr>` : ''}
     ${split.actual > 0 ? `<tr><td>Wallet actual amount</td><td style="text-align:right">−${escapeHtml(inr.format(split.actual))}</td></tr>` : ''}
   </table>
@@ -234,8 +243,35 @@ function priceBeforeGst(row) {
   const price = Number(row?.price) || 0
   const rate = Number(row?.gstRate) || 0
   if (!row?.gstIncluded || !rate) return price
-  const tax = Math.round((price * rate) / (100 + rate) * 100) / 100
-  return Math.round((price - tax) * 100) / 100
+  const tax = money((price * rate) / (100 + rate))
+  return money(price - tax)
+}
+
+function cartTotals(cart, discountPercent) {
+  const rows = cart.map(item => {
+    const qty = Number(item.qty) || 1
+    const net = money((Number(item.price) || 0) * qty)
+    const rate = Number(item.gstRate) || 0
+    const included = Boolean(item.gstIncluded)
+    const listed = included ? money((Number(item.listed ?? item.price) || 0) * qty) : null
+    return { net, rate, included, listed }
+  })
+  const subtotal = money(rows.reduce((sum, row) => sum + row.net, 0))
+  const discount = money(subtotal * Number(discountPercent || 0) / 100)
+  const taxable = money(subtotal - discount)
+  let gst = 0
+  let allocated = 0
+  rows.forEach((row, index) => {
+    const share = index === rows.length - 1
+      ? money(taxable - allocated)
+      : (subtotal === 0 ? 0 : money(row.net / subtotal * taxable))
+    if (index !== rows.length - 1) allocated = money(allocated + share)
+    const tax = row.included && discount === 0 && row.listed != null
+      ? money(row.listed - row.net)
+      : money(share * row.rate / 100)
+    gst = money(gst + tax)
+  })
+  return { subtotal, discount, gst, total: money(taxable + gst) }
 }
 
 export default function BillingPage() {
@@ -255,6 +291,7 @@ export default function BillingPage() {
   const [invoices, setInvoices] = useState(null)
   const [cart, setCart] = useState([])
   const [form, setForm] = useState(empty)
+  const assignedStaffId = form.staffUserId && form.staffUserId !== UNKNOWN_STAFF ? form.staffUserId : ''
   const [staff, setStaff] = useState([])
   const [visits, setVisits] = useState([])
   const [error, setError] = useState('')
@@ -263,11 +300,11 @@ export default function BillingPage() {
   const [query, setQuery] = useState('')
   const [viewing, setViewing] = useState(null)
   const [omittedServices, setOmittedServices] = useState([])
-  const [filter, setFilter] = useState('all')
+  const [filter, setFilter] = useState('unpaid')
   const [savedConfirm, setSavedConfirm] = useState(null)
   const [payConfirm, setPayConfirm] = useState(null)
   const [heldPackages, setHeldPackages] = useState([])
-  const [showAddExtras, setShowAddExtras] = useState(false)
+  const [showProducts, setShowProducts] = useState(false)
 
   const load = useCallback(() => {
     if (!desk.salonId) return
@@ -306,7 +343,7 @@ export default function BillingPage() {
           ? visits.find(row => String(row.id) === String(item.appointmentId))
           : null
         if (item.appointmentId && pinned?.place !== 'home') return item
-        const visit = pinned?.place === 'home' ? pinned : homeVisitFor(form.customerId, item.refId, form.staffUserId)
+        const visit = pinned?.place === 'home' ? pinned : homeVisitFor(form.customerId, item.refId, assignedStaffId)
         if (!visit || billedAppointmentIds.has(String(visit.id))) return item
         const priced = Boolean(visit.homeChargeSet)
         const price = priced ? (Number(visit.homeCharge) || 0) : (item.appointmentId === visit.id && item.price !== '' ? item.price : '')
@@ -330,7 +367,7 @@ export default function BillingPage() {
       })
       return changed ? next : list
     })
-  }, [visits, invoices, form.customerId, form.staffUserId, viewing])
+  }, [visits, invoices, form.customerId, assignedStaffId, viewing])
 
   useEffect(() => {
     if (!billId || !invoices) return
@@ -398,7 +435,9 @@ export default function BillingPage() {
         refId: row.serviceId,
         name,
         price: service?.gstIncluded ? priceBeforeGst(service) : (service?.price ?? row.price ?? 0),
+        listed: service?.price ?? row.price ?? 0,
         gstRate: service?.gstRate ?? 0,
+        gstIncluded: Boolean(service?.gstIncluded),
         qty: 1,
         appointmentId: row.id,
       }
@@ -460,7 +499,7 @@ export default function BillingPage() {
     const home = kind === 'service'
       ? (visit?.place === 'home' && !billedAppointmentIds.has(String(visit.id)) && !['cancelled', 'no_show', 'billed'].includes(visit.status)
         ? visit
-        : homeVisitFor(form.customerId, row.id, form.staffUserId))
+        : homeVisitFor(form.customerId, row.id, assignedStaffId))
       : null
     const priced = Boolean(home?.homeChargeSet)
     const when = home?.startsAt
@@ -478,7 +517,7 @@ export default function BillingPage() {
           appointmentId: home.id,
           when: home.startsAt,
         }
-      : { kind, refId: row.id, name: row.name, price: row.gstIncluded ? priceBeforeGst(row) : row.price, gstRate: row.gstRate, qty: 1 }
+      : { kind, refId: row.id, name: row.name, price: row.gstIncluded ? priceBeforeGst(row) : row.price, listed: row.price, gstRate: row.gstRate, gstIncluded: Boolean(row.gstIncluded), qty: 1 }
     setCart(list => {
       const found = list.find(entry => entry.kind === item.kind && String(entry.refId) === String(row.id))
       if (found) return list
@@ -507,14 +546,7 @@ export default function BillingPage() {
   }
 
   const chargeMissing = cart.some(item => item.needsAmount && item.price === '')
-  const subtotal = cart.reduce((sum, item) => sum + (Number(item.price) || 0) * item.qty, 0)
-  const discount = Math.round(subtotal * Number(form.discount || 0) / 100)
-  const taxable = subtotal - discount
-  const gst = subtotal === 0 ? 0 : Math.round(cart.reduce((sum, item) => {
-    const share = (item.price * item.qty) / subtotal * taxable
-    return sum + share * item.gstRate / 100
-  }, 0))
-  const total = taxable + gst
+  const { subtotal, discount, gst, total } = cartTotals(cart, form.discount)
   const picked = customers.find(row => row.id === form.customerId)
   const customerLabel = viewing?.customerName || picked?.fullName || form.customerName.trim() || 'Guest'
   const customerId = form.customerId || viewing?.customerId || ''
@@ -565,6 +597,8 @@ export default function BillingPage() {
           amount: item.price === '' ? 0 : (Number(item.price) || 0) * item.qty,
           pending: item.price === '',
           gstRate: item.gstRate,
+          gstIncluded: item.gstIncluded,
+          listed: item.listed,
           onRemove: () => setCart(list => list.filter(row => !(row.kind === item.kind && row.refId === item.refId))),
         })),
       ]
@@ -576,6 +610,8 @@ export default function BillingPage() {
         amount: item.price === '' ? 0 : (Number(item.price) || 0) * item.qty,
         pending: item.price === '',
         gstRate: item.gstRate,
+        gstIncluded: item.gstIncluded,
+        listed: item.listed,
         onRemove: () => setCart(list => list.filter(row => !(row.kind === item.kind && row.refId === item.refId))),
       }))
 
@@ -585,13 +621,21 @@ export default function BillingPage() {
   const displayTotal = viewing && !cart.length
     ? Math.max(0, Number(viewing.total || 0) - omittedAmount)
     : (viewing ? Math.max(0, Number(viewing.total || 0) - omittedAmount) + total : total)
+  const displaySubtotal = viewing && !cart.length
+    ? Math.max(0, Number(viewing.subtotal || 0) - omittedAmount)
+    : (viewing ? Math.max(0, Number(viewing.subtotal || 0) - omittedAmount) + subtotal : subtotal)
+  const displayDiscount = viewing && !cart.length
+    ? Number(viewing.discount || 0)
+    : (viewing ? Number(viewing.discount || 0) + discount : discount)
   const serviceUnits = useMemo(() => {
     const units = []
     for (const line of billLines.filter(row => !row.kind || row.kind === 'service')) {
       const qty = Math.max(1, Number(line.qty || 1))
-      const gross = line.gstRate == null
-        ? Number(line.amount || 0)
-        : Number(line.amount || 0) * (1 + Number(line.gstRate) / 100)
+      const gross = line.gstIncluded && line.listed != null
+        ? Number(line.listed) || 0
+        : line.gstRate == null
+          ? Number(line.amount || 0)
+          : Number(line.amount || 0) * (1 + Number(line.gstRate) / 100)
       const each = gross / qty
       for (let i = 0; i < qty; i += 1) units.push(each)
     }
@@ -606,6 +650,7 @@ export default function BillingPage() {
   const packageOff = serviceUnits.slice(0, packageUse).reduce((sum, v) => sum + v, 0)
   const serviceGross = billLines.filter(line => line.kind === 'service').reduce((sum, line) => {
     const base = Number(line.amount || 0)
+    if (line.gstIncluded && line.listed != null) return sum + (Number(line.listed) || 0) * Math.max(1, Number(line.qty || 1))
     return sum + (line.gstRate == null ? base : base * (1 + Number(line.gstRate) / 100))
   }, 0)
   const memberBase = Math.max(0, Math.min(serviceGross, displayTotal) - packageOff)
@@ -649,6 +694,7 @@ export default function BillingPage() {
       customerId: row.id,
       customerName: row.fullName || '',
       customerPhone: row.phone || '',
+      customerEmail: row.email || '',
       staffUserId: visit?.staffUserId || current.staffUserId,
     }))
     if (service && !viewing) add('service', service, visit)
@@ -672,6 +718,8 @@ export default function BillingPage() {
     setOmittedServices([])
     setCart([])
     setForm(empty)
+    setError('')
+    setNotice('')
     navigate(deskTo('/billing'), { replace: true })
   }
 
@@ -727,10 +775,6 @@ export default function BillingPage() {
 
   const checkout = async () => {
     if (viewing) {
-      if (cart.some(item => item.kind === 'service' || item.kind === 'home') && !form.staffUserId) {
-        setError('Choose who did the service. Their commission is counted from that.')
-        return
-      }
       const needsPay = viewing.status !== 'paid'
         || (viewing._parts || []).some(part => part.status !== 'paid')
       // Paid bill, nothing new — just print.
@@ -760,7 +804,7 @@ export default function BillingPage() {
         let bill = viewing
         if (cart.length) {
           bill = await post(`/invoices/${viewing.id}/lines`, {
-            staffUserId: form.staffUserId || null,
+            staffUserId: assignedStaffId || null,
             lines: cart.map(item => ({ kind: item.kind, refId: item.refId, qty: item.qty })),
           })
         }
@@ -815,10 +859,6 @@ export default function BillingPage() {
       setError('Enter the home charge for this visit')
       return
     }
-    if (cart.some(item => item.kind === 'service' || item.kind === 'home') && !form.staffUserId) {
-      setError('Choose who did the service. Their commission is counted from that.')
-      return
-    }
     const homeAppointmentId = cart.find(item => item.appointmentId)?.appointmentId
     const existingHomeBill = homeAppointmentId
       ? (invoices || []).find(row => String(row.appointmentId) === String(homeAppointmentId))
@@ -857,9 +897,9 @@ export default function BillingPage() {
         payNow: form.payNow,
         lines: cart.map(item => {
           const line = { kind: item.kind === 'home' ? 'service' : item.kind, refId: item.refId, qty: item.qty }
-          if (item.kind === 'service' && form.splitUserId && split > 0 && split < 100 && form.staffUserId) {
+          if (item.kind === 'service' && form.splitUserId && split > 0 && split < 100 && assignedStaffId) {
             line.shares = [
-              { staffUserId: form.staffUserId, percent: 100 - split },
+              { staffUserId: assignedStaffId, percent: 100 - split },
               { staffUserId: form.splitUserId, percent: split },
             ]
           }
@@ -878,12 +918,18 @@ export default function BillingPage() {
         if (walletAmount > 0) body.walletAmount = walletAmount
         if (packageSessions > 0) body.packageSessions = packageSessions
       }
-      if (form.staffUserId) body.staffUserId = form.staffUserId
+      if (assignedStaffId) body.staffUserId = assignedStaffId
       if (homeAppointmentId) body.appointmentId = homeAppointmentId
       for (const item of cart.filter(row => row.needsAmount && row.appointmentId)) {
         await patch(`/appointments/${item.appointmentId}`, { homeCharge: Number(item.price) })
       }
       const typedName = form.customerName.trim()
+      const typedEmail = form.customerEmail.trim()
+      if (typedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(typedEmail)) {
+        setError('Enter a valid email, or leave it blank')
+        setSaving(false)
+        return
+      }
       const known = !form.customerId ? customers.find(row => row.phone && row.phone === form.customerPhone) : null
       if (form.customerId) body.customerId = form.customerId
       else if (known) body.customerId = known.id
@@ -893,6 +939,7 @@ export default function BillingPage() {
         body.customerName = typedName
         body.customerPhone = form.customerPhone
       }
+      if (typedEmail) body.customerEmail = typedEmail
       const saved = await post('/invoices', body)
       const reused = !form.customerId && saved.customerName && typedName && saved.customerName.toLowerCase() !== typedName.toLowerCase()
       if (reused) {
@@ -1033,10 +1080,29 @@ export default function BillingPage() {
       split.actual > 0 ? `Wallet actual amount ${inr.format(split.actual)}` : '',
     ].filter(Boolean).join('\n')
     const text = encodeURIComponent(
-      `GST invoice for ${name}\n${lines}\nGST ₹${tax.toLocaleString('en-IN')}\nTotal ${inr.format(amount)}${walletLines ? `\n${walletLines}` : ''}`
+      `GST invoice for ${name}\n${lines}\nGST ${inrExact.format(tax)}\nTotal ${inrExact.format(amount)}${walletLines ? `\n${walletLines}` : ''}`
     )
     window.open(`https://wa.me/?text=${text}`, '_blank', 'noopener,noreferrer')
   }
+
+  const previewBill = () => ({
+    ...(viewing || {}),
+    number: viewing?.number,
+    customerName: customerLabel,
+    customerPhone: picked?.phone || form.customerPhone || viewing?.customerPhone || '',
+    lines: billLines.map(line => ({
+      name: line.name,
+      qty: line.qty,
+      lineTotal: Number(line.amount) || 0,
+      price: Number(line.amount) || 0,
+    })),
+    subtotal: displaySubtotal,
+    discount: displayDiscount,
+    gst: displayGst,
+    total: displayTotal,
+    status: viewing?.status || 'draft',
+    payMethod: form.payMethod,
+  })
 
   const filtered = useMemo(
     () => groupBillRows(
@@ -1061,82 +1127,79 @@ export default function BillingPage() {
       walletPanel = null,
       footer,
       bill,
+      subtotalAmount = 0,
+      discountAmount = 0,
     } = opts
     const packageCut = Number(membershipOff?.package || 0)
     const walletCut = Number(membershipOff?.wallet || 0)
     const bonusCut = Number(bonusOff || 0)
     const anyCut = packageCut > 0 || walletCut > 0 || bonusCut > 0 || walletOff > 0
     return (
-      <div className="glass-card rounded-2xl p-5 space-y-3.5">
+      <div className="space-y-3">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <p className="text-[15px] font-semibold text-fg">{title}</p>
             {bill?.number && <p className="text-[12px] text-fg-muted mt-0.5">{bill.number} · {bill.status}</p>}
           </div>
         </div>
-        <DataTable
-          compact
-          rows={[
-            ...lines.map((line, i) => ({ ...line, id: line.id || `${line.name}-${i}` })),
-            ...(Number(tax) > 0 ? [{ id: '__gst__', name: taxLabel, amount: tax, muted: true }] : []),
-          ]}
-          keyField="id"
-          empty="Add a service or product."
-          columns={[
-            {
-              key: 'name',
-              label: 'Item',
-              render: row => (
-                <div className="flex items-center justify-between gap-2 min-w-0">
-                  <span className={`truncate ${row.muted ? 'text-fg-muted' : ''}`}>
-                    {row.name}{row.qty > 1 ? ` × ${row.qty}` : ''}
-                  </span>
-                  {row.onRemove && (
-                    <button type="button" className="text-[11px] text-fg-muted flex-shrink-0" onClick={row.onRemove}>Remove</button>
-                  )}
-                </div>
-              ),
-            },
-            {
-              key: 'amount',
-              label: 'Amount',
-              align: 'right',
-              width: '30%',
-              render: row => (
-                <span className={`tabular-nums whitespace-nowrap ${row.muted || row.pending ? 'text-fg-muted' : ''}`}>
-                  {row.pending ? 'Enter amount' : inr.format(Number(row.amount) || 0)}
-                </span>
-              ),
-            },
-          ]}
-        />
-        <div className="space-y-1 px-0.5">
-          <div className="flex justify-between gap-3 items-baseline">
-            <span className="text-[14px] font-semibold text-fg">Total</span>
-            <span className="text-[22px] font-bold text-fg tracking-tight tabular-nums">{inr.format(amount)}</span>
+        <div className="billing-ticket-lines">
+          {lines.length === 0 ? (
+            <p className="text-[13px] text-fg-muted py-4 text-center">Select a service to start this bill.</p>
+          ) : lines.map((line, i) => (
+            <div key={line.id || `${line.name}-${i}`} className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[13px] font-medium text-fg truncate">
+                  {line.name}{line.qty > 1 ? ` × ${line.qty}` : ''}
+                </p>
+                {line.onRemove && (
+                  <button type="button" className="text-[11px] text-fg-muted" onClick={line.onRemove}>Remove</button>
+                )}
+              </div>
+              <span className={`text-[13px] tabular-nums whitespace-nowrap ${line.pending ? 'text-fg-muted' : 'text-fg font-medium'}`}>
+                {line.pending ? 'Enter amount' : inrExact.format(Number(line.amount) || 0)}
+              </span>
+            </div>
+          ))}
+        </div>
+        <div className="space-y-1.5 pt-1" style={{ borderTop: '1px solid var(--border)' }}>
+          <div className="billing-summary-row pt-2">
+            <span className="text-fg-muted">Subtotal</span>
+            <span className="tabular-nums text-fg">{inrExact.format(subtotalAmount)}</span>
+          </div>
+          <div className="billing-summary-row">
+            <span className="text-fg-muted">Discount</span>
+            <span className="tabular-nums text-fg">{discountAmount > 0 ? `−${inrExact.format(discountAmount)}` : inrExact.format(0)}</span>
+          </div>
+          <div className="billing-summary-row">
+            <span className="text-fg-muted">{taxLabel}</span>
+            <span className="tabular-nums text-fg">{inrExact.format(Number(tax) || 0)}</span>
+          </div>
+          <div className="flex justify-between gap-3 items-baseline pt-1">
+            <span className="text-[14px] font-semibold text-fg">Grand total</span>
+            <span className="text-[22px] font-bold text-fg tracking-tight tabular-nums">{inrExact.format(amount)}</span>
           </div>
           {anyCut && (
             <>
               {packageCut > 0 && (
-                <div className="flex justify-between gap-3 text-[13px]">
+                <div className="billing-summary-row">
                   <span className="text-fg-muted">Prepaid visits used</span>
                   <span className="tabular-nums" style={{ color: 'var(--success)' }}>−{inr.format(packageCut)}</span>
                 </div>
               )}
               {bonusCut > 0 && (
-                <div className="flex justify-between gap-3 text-[13px]">
+                <div className="billing-summary-row">
                   <span className="text-fg-muted">Wallet bonus</span>
                   <span className="tabular-nums" style={{ color: 'var(--success)' }}>−{inr.format(bonusCut)}</span>
                 </div>
               )}
               {walletCut > 0 && (
-                <div className="flex justify-between gap-3 text-[13px]">
+                <div className="billing-summary-row">
                   <span className="text-fg-muted">Wallet actual amount</span>
                   <span className="tabular-nums" style={{ color: 'var(--success)' }}>−{inr.format(walletCut)}</span>
                 </div>
               )}
               {!membershipOff && walletOff > 0 && (
-                <div className="flex justify-between gap-3 text-[13px]">
+                <div className="billing-summary-row">
                   <span className="text-fg-muted">Membership used</span>
                   <span className="tabular-nums" style={{ color: 'var(--success)' }}>−{inr.format(walletOff)}</span>
                 </div>
@@ -1150,66 +1213,55 @@ export default function BillingPage() {
         </div>
         {walletPanel}
         {payMethods && (
-          <div className={`grid gap-2 ${((payMethods.options || payMethodOptions).length > 4) ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-3'}`}>
-            {(payMethods.options || payMethodOptions).map(([value, label]) => (
-              <button
-                type="button"
-                key={value}
-                onClick={() => payMethods.onSelect(value)}
-                className="px-2 py-2 rounded-xl text-sm font-medium"
-                style={payMethods.active === value
-                  ? { background: 'var(--brand)', color: '#fff' }
-                  : { background: 'var(--surface)', color: 'var(--text-secondary)', border: '1px solid var(--border)' }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        )}
-        {footer}
-        <button
-          type="button"
-          onClick={() => shareWhatsApp(bill)}
-          className="w-full rounded-xl py-2.5 text-[13px] font-semibold text-center transition-opacity hover:opacity-90"
-          style={{ background: 'var(--text-primary)', color: 'var(--invert-text, #fff)' }}
-        >
-          GST invoice on WhatsApp
-        </button>
-      </div>
-    )
-  }
-
-  const editor = (
-    <div className="billing-editor grid lg:grid-cols-2 gap-5 items-start">
-      <div className="space-y-4 min-w-0">
-        {(picked || customerId) && (walletBalance > 0 || loyaltyPoints > 0 || customerPacks.length > 0) && (
-          <div className="rounded-xl px-4 py-3 space-y-1.5" style={{ background: 'var(--brand-soft)', border: '1px solid var(--border-brand)' }}>
-            <p className="text-[12px] font-semibold text-fg">
-              {picked?.fullName || form.customerName || 'Customer'} · membership
-            </p>
-            <div className="flex flex-wrap gap-x-3 gap-y-1 text-[12.5px] text-fg-2">
-              {walletBalance > 0 && <span>Wallet {inr.format(walletBalance)}</span>}
-              {loyaltyPoints > 0 && <span>{loyaltyPoints} loyalty points</span>}
-              {customerPacks.map(pack => (
-                <span key={pack.id}>
-                  {pack.packageName}: {Math.max(0, pack.sessionsTotal - pack.sessionsUsed)} prepaid visits left
-                </span>
+          <div>
+            <p className="text-[12px] font-medium text-fg-2 mb-2">Payment method</p>
+            <div className="grid grid-cols-3 gap-2">
+              {(payMethods.options || payMethodOptions).map(([value, label]) => (
+                <button
+                  type="button"
+                  key={value}
+                  onClick={() => payMethods.onSelect(value)}
+                  className="px-2 py-2 rounded-xl text-sm font-medium"
+                  style={payMethods.active === value
+                    ? { background: 'var(--brand)', color: '#fff' }
+                    : { background: 'var(--surface)', color: 'var(--text-secondary)', border: '1px solid var(--border)' }}
+                >
+                  {label}
+                </button>
               ))}
             </div>
           </div>
         )}
+        {footer}
+      </div>
+    )
+  }
 
-        <section className="rounded-xl p-4 sm:p-5 space-y-3.5" style={{ background: 'var(--bg-2)', border: '1px solid var(--border)' }}>
-          <p className="text-[13px] font-semibold text-fg">Services</p>
-          <SearchSelect
-            value={form.staffUserId}
-            placeholder="Who did this service"
-            onChange={staffUserId => setForm(f => ({ ...f, staffUserId }))}
-            options={staff.map(person => ({ value: person.userId, label: person.fullName }))}
-          />
+  const stockProducts = products.filter(row => row.stock > 0)
+
+  const editor = (
+    <div className="billing-editor">
+      <section className="billing-panel billing-catalog">
+        <div>
+          <p className="text-[13px] font-semibold text-fg">Staff / stylist</p>
+          <div className="mt-2">
+            <SearchSelect
+              value={form.staffUserId}
+              placeholder="Who did this service"
+              onChange={staffUserId => setForm(f => ({ ...f, staffUserId }))}
+              options={[
+                { value: UNKNOWN_STAFF, label: "Don't know", pin: true },
+                ...staff.map(person => ({ value: person.userId, label: person.fullName })),
+              ]}
+            />
+          </div>
+        </div>
+        <div className="flex flex-col min-h-0 flex-1">
+          <p className="text-[13px] font-semibold text-fg mb-2">Services</p>
           <ServicePicker
+            fill
             services={services.map(service => {
-              const visit = homeVisitFor(form.customerId || viewing?.customerId, service.id, form.staffUserId)
+              const visit = homeVisitFor(form.customerId || viewing?.customerId, service.id, assignedStaffId)
               if (!visit) return service
               if (!visit.homeChargeSet) return { ...service, priceLabel: 'Enter amount' }
               return { ...service, price: Number(visit.homeCharge) || 0, gstRate: 0 }
@@ -1227,164 +1279,176 @@ export default function BillingPage() {
             onChange={toggleService}
             emptyHint="No active services."
           />
-          {cart.filter(item => item.needsAmount).map(item => (
-            <label key={item.appointmentId} className="block text-[12px] text-fg-muted">
-              Home charge for {item.name}
-              <input
-                type="number"
-                min="0"
-                className="input-field text-sm mt-1"
-                placeholder="Enter the amount for this visit"
-                value={item.price}
-                onChange={e => setCart(list => list.map(row => (
-                  row.appointmentId === item.appointmentId ? { ...row, price: e.target.value } : row
-                )))}
-              />
-            </label>
-          ))}
-        </section>
-      </div>
+        </div>
+        {cart.filter(item => item.needsAmount).map(item => (
+          <label key={item.appointmentId} className="block text-[12px] text-fg-muted">
+            Home charge for {item.name}
+            <input
+              type="number"
+              min="0"
+              className="input-field text-sm mt-1"
+              placeholder="Enter the amount for this visit"
+              value={item.price}
+              onChange={e => setCart(list => list.map(row => (
+                row.appointmentId === item.appointmentId ? { ...row, price: e.target.value } : row
+              )))}
+            />
+          </label>
+        ))}
+      </section>
 
-      <div className="space-y-3 min-w-0">
-        <section className="rounded-xl p-4 sm:p-5 space-y-3.5" style={{ background: 'var(--bg-2)', border: '1px solid var(--border)' }}>
-          {viewing && (
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={() => setShowAddExtras(open => !open)}
-                aria-label={showAddExtras ? 'Close products and discount' : 'Products and discount'}
-                aria-expanded={showAddExtras}
-                className={`w-8 h-8 rounded-lg inline-flex items-center justify-center flex-shrink-0 transition-colors ${showAddExtras ? 'bg-fg/10 text-fg' : 'text-fg hover:bg-fg/5'}`}
-                style={{ border: '1px solid var(--border)' }}
-              >
-                {showAddExtras ? <X size={16} /> : <MoreHorizontal size={16} />}
-              </button>
+      <section className="billing-panel billing-ticket">
+        {(picked || customerId) && (walletBalance > 0 || loyaltyPoints > 0 || customerPacks.length > 0) && (
+          <div className="rounded-xl px-3 py-2.5 space-y-1" style={{ background: 'var(--brand-soft)', border: '1px solid var(--border-brand)' }}>
+            <p className="text-[12px] font-semibold text-fg">
+              {picked?.fullName || form.customerName || 'Customer'} · membership
+            </p>
+            <div className="flex flex-wrap gap-x-3 gap-y-1 text-[12.5px] text-fg-2">
+              {walletBalance > 0 && <span>Wallet {inr.format(walletBalance)}</span>}
+              {loyaltyPoints > 0 && <span>{loyaltyPoints} loyalty points</span>}
+              {customerPacks.map(pack => (
+                <span key={pack.id}>
+                  {pack.packageName}: {Math.max(0, pack.sessionsTotal - pack.sessionsUsed)} prepaid visits left
+                </span>
+              ))}
             </div>
-          )}
+          </div>
+        )}
 
-          {!viewing && (
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between gap-3">
-                <p className="text-[12px] font-medium text-fg-2">Customer</p>
+        {!viewing && (
+          <div className="space-y-2.5">
+            <p className="text-[12px] font-medium text-fg-2">Customer</p>
+            {picked || form.customerId ? (
+              <div className="flex items-center justify-between gap-2 rounded-xl px-3 py-2.5" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
+                <p className="text-[13px] text-fg min-w-0">
+                  <span className="font-medium">{picked?.fullName || form.customerName || 'Customer'}</span>
+                  <span className="block text-[12px] text-fg-muted">
+                    {picked?.phone || form.customerPhone || 'No phone'}
+                    {(picked?.email || form.customerEmail) ? ` · ${picked?.email || form.customerEmail}` : ''}
+                    {loyaltyPoints > 0 ? ` · ${loyaltyPoints} points` : ''}
+                    {walletBalance > 0 ? ` · wallet ${inr.format(walletBalance)}` : ''}
+                    {customerPacks[0]
+                      ? ` · ${customerPacks[0].packageName} (${Math.max(0, customerPacks[0].sessionsTotal - customerPacks[0].sessionsUsed)} visits left)`
+                      : ''}
+                  </span>
+                </p>
                 <button
                   type="button"
-                  onClick={() => setShowAddExtras(open => !open)}
-                  aria-label={showAddExtras ? 'Close products and discount' : 'Products and discount'}
-                  aria-expanded={showAddExtras}
-                  className={`w-8 h-8 rounded-lg inline-flex items-center justify-center flex-shrink-0 transition-colors ${showAddExtras ? 'bg-fg/10 text-fg' : 'text-fg hover:bg-fg/5'}`}
-                  style={{ border: '1px solid var(--border)' }}
+                  className="text-[12px] font-medium flex-shrink-0"
+                  style={{ color: 'var(--danger)' }}
+                  onClick={() => {
+                    setForm(f => ({ ...f, customerId: '', customerName: '', customerPhone: '', customerEmail: '' }))
+                    setQuery('')
+                  }}
                 >
-                  {showAddExtras ? <X size={16} /> : <MoreHorizontal size={16} />}
+                  Change
                 </button>
               </div>
-              {picked || form.customerId ? (
-                <div className="flex items-center justify-between gap-2 rounded-xl px-3 py-2.5" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
-                  <p className="text-[13px] text-fg min-w-0">
-                    <span className="font-medium">{picked?.fullName || form.customerName || 'Customer'}</span>
-                    <span className="block text-[12px] text-fg-muted">
-                      {picked?.phone || form.customerPhone || 'No phone'}
-                      {loyaltyPoints > 0 ? ` · ${loyaltyPoints} points` : ''}
-                      {walletBalance > 0 ? ` · wallet ${inr.format(walletBalance)}` : ''}
-                      {customerPacks[0]
-                        ? ` · ${customerPacks[0].packageName} (${Math.max(0, customerPacks[0].sessionsTotal - customerPacks[0].sessionsUsed)} visits left)`
-                        : ''}
-                    </span>
-                  </p>
+            ) : (
+              <>
+                <div className="relative">
+                  <div className="relative">
+                    <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-fg-muted pointer-events-none" />
+                    <input
+                      className="input-field text-sm w-full pl-9"
+                      placeholder="Search by name, phone, or email"
+                      value={query}
+                      onChange={e => setQuery(e.target.value)}
+                      autoComplete="off"
+                    />
+                  </div>
+                  {customerSuggestions && customerSuggestions.length > 0 && (
+                    <div
+                      className="absolute z-20 left-0 right-0 mt-1.5 rounded-xl overflow-hidden max-h-52 overflow-y-auto shadow-lg"
+                      style={{ background: 'var(--card-bg)', border: '1px solid var(--border)' }}
+                    >
+                      {customerSuggestions.map(row => (
+                        <button
+                          type="button"
+                          key={row.id}
+                          onClick={() => chooseCustomer(row)}
+                          className="w-full text-left px-3 py-2.5 text-sm transition-colors"
+                          style={{ borderBottom: '1px solid var(--border)' }}
+                        >
+                          <span className="text-fg font-medium">{row.fullName}</span>
+                          <span className="block text-[12px] text-fg-muted">
+                            {row.phone || 'No phone'}{row.email ? ` · ${row.email}` : ''}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {customerSuggestions && customerSuggestions.length === 0 && (
+                    <p className="text-[12px] text-fg-muted mt-1.5">No match found. Enter a new customer below.</p>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    className="input-field text-sm"
+                    placeholder="Customer name"
+                    value={form.customerName}
+                    onChange={e => setForm(f => ({ ...f, customerName: e.target.value }))}
+                  />
+                  <input
+                    className="input-field text-sm"
+                    inputMode="numeric"
+                    placeholder="10-digit phone"
+                    value={form.customerPhone}
+                    onChange={e => setForm(f => ({ ...f, customerPhone: e.target.value.replace(/\D/g, '').slice(0, 10) }))}
+                  />
+                  <input
+                    className="input-field text-sm sm:col-span-2"
+                    type="email"
+                    placeholder="Email (optional)"
+                    value={form.customerEmail}
+                    onChange={e => setForm(f => ({ ...f, customerEmail: e.target.value }))}
+                    autoComplete="email"
+                  />
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {viewing && (
+          <div>
+            <p className="text-[12px] font-medium text-fg-2">Customer</p>
+            <p className="text-[13px] font-medium text-fg mt-1">{viewing.customerName || 'Guest'}</p>
+            {viewing.customerPhone && <p className="text-[12px] text-fg-muted">{viewing.customerPhone}</p>}
+            {viewing.customerEmail && <p className="text-[12px] text-fg-muted">{viewing.customerEmail}</p>}
+          </div>
+        )}
+
+        {stockProducts.length > 0 && (
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() => setShowProducts(open => !open)}
+              className="text-[12px] font-medium text-fg-2"
+            >
+              {showProducts ? 'Hide products' : 'Add a product'}
+            </button>
+            {showProducts && (
+              <div className="rounded-xl overflow-hidden" style={{ border: '1px solid var(--border)' }}>
+                {stockProducts.map(row => (
                   <button
                     type="button"
-                    className="text-[12px] font-medium flex-shrink-0"
-                    style={{ color: 'var(--danger)' }}
-                    onClick={() => {
-                      setForm(f => ({ ...f, customerId: '', customerName: '', customerPhone: '' }))
-                      setQuery('')
-                    }}
+                    key={row.id}
+                    onClick={() => add('product', row)}
+                    className="w-full flex items-center justify-between gap-3 px-3 py-2 text-left"
+                    style={{ borderBottom: '1px solid var(--border)' }}
                   >
-                    Change
+                    <span className="text-[13px] text-fg truncate">{row.name}</span>
+                    <span className="text-[12px] tabular-nums text-fg-muted">{inr.format(row.price)}</span>
                   </button>
-                </div>
-              ) : (
-                <>
-                  <div className="relative">
-                    <div className="flex gap-2">
-                      <div className="relative flex-1">
-                        <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-fg-muted pointer-events-none" />
-                        <input
-                          className="input-field text-sm w-full pl-9"
-                          placeholder="Search by name, phone, or email"
-                          value={query}
-                          onChange={e => setQuery(e.target.value)}
-                          autoComplete="off"
-                        />
-                      </div>
-                    </div>
-                    {customerSuggestions && customerSuggestions.length > 0 && (
-                      <div
-                        className="absolute z-20 left-0 right-0 mt-1.5 rounded-xl overflow-hidden max-h-52 overflow-y-auto shadow-lg"
-                        style={{ background: 'var(--card-bg)', border: '1px solid var(--border)' }}
-                      >
-                        {customerSuggestions.map(row => (
-                          <button
-                            type="button"
-                            key={row.id}
-                            onClick={() => chooseCustomer(row)}
-                            className="w-full text-left px-3 py-2.5 text-sm transition-colors"
-                            style={{ borderBottom: '1px solid var(--border)' }}
-                          >
-                            <span className="text-fg font-medium">{row.fullName}</span>
-                            <span className="block text-[12px] text-fg-muted">
-                              {row.phone || 'No phone'}{row.email ? ` · ${row.email}` : ''}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    {customerSuggestions && customerSuggestions.length === 0 && (
-                      <p className="text-[12px] text-fg-muted mt-1.5">No match found. Enter a new customer below.</p>
-                    )}
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <input
-                      className="input-field text-sm"
-                      placeholder="Customer name"
-                      value={form.customerName}
-                      onChange={e => setForm(f => ({ ...f, customerName: e.target.value }))}
-                    />
-                    <input
-                      className="input-field text-sm"
-                      inputMode="numeric"
-                      placeholder="10-digit phone"
-                      value={form.customerPhone}
-                      onChange={e => setForm(f => ({ ...f, customerPhone: e.target.value.replace(/\D/g, '').slice(0, 10) }))}
-                    />
-                  </div>
-                </>
-              )}
-            </div>
-          )}
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
-          {showAddExtras && (
-            <>
-              <DataTable
-                rows={products.filter(row => row.stock > 0)}
-                keyField="id"
-                empty="No products in stock."
-                onRowClick={row => add('product', row)}
-                columns={[
-                  { key: 'name', label: 'Product' },
-                  { key: 'price', label: 'Price', align: 'right', render: row => inr.format(row.price) },
-                  { key: 'stock', label: 'Stock', align: 'right' },
-                ]}
-              />
-              {!viewing && (
-                <label className="block text-[12px] text-fg-muted">Discount %
-                  <input type="number" min="0" max="100" className="input-field text-sm mt-1" value={form.discount} onChange={e => setForm(f => ({ ...f, discount: e.target.value }))} />
-                </label>
-              )}
-            </>
-          )}
-        </section>
         {viewing?.status === 'paid' && (
-          <div className="rounded-xl p-4 space-y-2" style={{ background: 'var(--bg-2)', border: '1px solid var(--border)' }}>
+          <div className="space-y-2">
             <p className="text-[13px] font-semibold text-fg">Payment mode</p>
             <p className="text-[12px] text-fg-muted">Recorded as {payLabel(viewing.payMethod)}. Changing this does not change the amount.</p>
             {(walletSplit(viewing).actual > 0 || walletSplit(viewing).bonus > 0) && (
@@ -1423,6 +1487,8 @@ export default function BillingPage() {
           lines: billLines,
           tax: displayGst,
           taxLabel: !viewing && discount > 0 ? `GST (after ₹${discount} off)` : 'CGST + SGST',
+          subtotalAmount: displaySubtotal,
+          discountAmount: displayDiscount,
           amount: displayTotal,
           due: viewing?.status === 'paid'
             ? (viewing._parts?.length ? viewing._parts : [viewing]).reduce((sum, part) => sum + Number(part.settlement?.tender || 0), 0)
@@ -1575,7 +1641,7 @@ export default function BillingPage() {
               </p>
             </div>
           ) : null,
-          payMethods: (viewing ? viewing.status !== 'paid' : form.payNow) && amountDue > 0
+          payMethods: (viewing ? viewing.status !== 'paid' : form.payNow)
             ? {
                 active: form.payMethod || 'upi',
                 options: payMethodOptions,
@@ -1583,33 +1649,49 @@ export default function BillingPage() {
               }
             : null,
           footer: (
-            <button
-              type="button"
-              disabled={saving || (!viewing && !cart.length) || chargeMissing}
-              onClick={checkout}
-              className={`w-full py-2.5 rounded-xl text-[13px] font-semibold disabled:cursor-not-allowed ${viewing ? '' : 'btn-primary'}`}
-              style={viewing
-                ? { background: '#3B82F6', color: '#fff', border: '1px solid #3B82F6' }
-                : undefined}
-            >
-              {saving
-                ? 'Saving…'
-                : viewing
-                  ? 'Save & print'
-                  : chargeMissing
-                    ? 'Enter the home charge'
-                    : (form.payNow
-                      ? (amountDue > 0 ? `Collect ${inr.format(amountDue)} & print` : 'Save & print')
-                      : 'Save unpaid bill')}
-            </button>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <button
+                type="button"
+                disabled={saving || (!viewing && !cart.length) || chargeMissing}
+                onClick={checkout}
+                className="btn-primary w-full py-2.5 rounded-xl text-[13px] font-semibold disabled:cursor-not-allowed"
+              >
+                {saving
+                  ? 'Saving…'
+                  : viewing
+                    ? 'Save bill'
+                    : chargeMissing
+                      ? 'Enter the home charge'
+                      : (form.payNow
+                        ? (amountDue > 0 ? `Collect ${inr.format(amountDue)}` : 'Save bill')
+                        : 'Save unpaid bill')}
+              </button>
+              <button
+                type="button"
+                disabled={!billLines.length}
+                onClick={() => printBill(previewBill())}
+                className="btn-ghost w-full py-2.5 rounded-xl text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 disabled:cursor-not-allowed"
+              >
+                <Printer size={14} /> Print invoice
+              </button>
+              <button
+                type="button"
+                disabled={!billLines.length}
+                onClick={() => shareWhatsApp(viewing || previewBill())}
+                className="w-full py-2.5 rounded-xl text-[13px] font-semibold disabled:cursor-not-allowed"
+                style={{ background: 'var(--text-primary)', color: 'var(--invert-text, #fff)' }}
+              >
+                WhatsApp invoice
+              </button>
+            </div>
           ),
         })}
-      </div>
+      </section>
     </div>
   )
 
   return (
-    <div className="space-y-5">
+    <div className={`billing-page space-y-4 ${tab === 'editor' ? 'is-editor' : ''}`}>
       {payConfirm && createPortal(
         <div
           className="fixed inset-0 z-[200] bg-black/50 flex items-center justify-center p-4"
@@ -1711,8 +1793,8 @@ export default function BillingPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-[13px] text-fg-muted">
           {tab === 'editor'
-            ? (viewing ? `${viewing.number} · ${viewing.customerName}` : 'Create a GST bill. A salon service uses its catalogue price. If that price excludes GST, GST is added. A home visit uses the amount typed on that visit, with no extra GST.')
-            : 'Bills for this salon. A salon service uses its catalogue price, including or excluding GST as saved. A home visit is the amount typed on that visit. Collect UPI, cash, or card, and print or send the invoice.'}
+            ? (viewing ? `${viewing.number} · ${viewing.customerName}` : 'Choose services, confirm the customer, then collect payment.')
+            : 'Bills for this salon. Open a bill to collect payment, print, or send the invoice.'}
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <SalonPicker {...desk} />
@@ -1730,14 +1812,27 @@ export default function BillingPage() {
       </div>
 
       {error && <p className="text-sm rounded-xl px-3 py-2.5" style={{ color: 'var(--danger)', background: 'var(--danger-soft)' }}>{error}</p>}
-      {notice && <p className="text-sm text-fg-2">{notice}</p>}
+      {notice && (
+        <p
+          role="status"
+          className="text-sm rounded-xl px-3 py-2.5 flex items-start gap-2"
+          style={{
+            color: 'var(--success)',
+            background: 'var(--success-soft)',
+            border: '1px solid color-mix(in srgb, var(--success) 28%, transparent)',
+          }}
+        >
+          <Check size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+          <span>{notice}</span>
+        </p>
+      )}
 
       {tab === 'editor' && editor}
 
       {tab === 'bills' && (
         <>
           <div className="flex gap-1.5 overflow-x-auto pb-0.5">
-            {['all', 'paid', 'unpaid'].map(key => (
+            {['unpaid', 'paid', 'all'].map(key => (
               <button
                 key={key}
                 type="button"
@@ -1756,7 +1851,7 @@ export default function BillingPage() {
             loading={invoices === null}
             rows={filtered}
             keyField="id"
-            empty="No bills yet. Create the first one."
+            empty={filter === 'unpaid' ? 'No unpaid bills.' : filter === 'paid' ? 'No paid bills.' : 'No bills yet. Create the first one.'}
             onRowClick={openBill}
             columns={[
               {
@@ -1770,8 +1865,8 @@ export default function BillingPage() {
                 label: 'Items',
                 render: row => (row.lines || []).map(l => l.name).join(', ') || '—',
               },
-              { key: 'total', label: 'Total', align: 'right', render: row => inr.format(row.total) },
-              { key: 'gst', label: 'GST', align: 'right', render: row => inr.format(row.gst) },
+              { key: 'total', label: 'Total', align: 'right', render: row => inrExact.format(row.total) },
+              { key: 'gst', label: 'GST', align: 'right', render: row => inrExact.format(row.gst) },
               {
                 key: 'status',
                 label: 'Status',

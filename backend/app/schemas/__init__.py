@@ -5,7 +5,7 @@ import uuid
 from datetime import date, datetime, time
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, StringConstraints, model_validator
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, EmailStr, Field, StringConstraints, model_validator
 from pydantic.alias_generators import to_camel
 
 from app.models import Role, SalonStatus
@@ -56,6 +56,15 @@ def _password(v: str) -> str:
 Phone = Annotated[str, AfterValidator(_phone)]
 OptPhone = Annotated[str | None, AfterValidator(_phone)]
 Email = Annotated[EmailStr, AfterValidator(_lower_email)]
+
+
+def _blank_email(v: str | None) -> str | None:
+    if v is None or str(v).strip() == "":
+        return None
+    return v
+
+
+OptEmail = Annotated[Email | None, BeforeValidator(_blank_email)]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 Password = Annotated[str, AfterValidator(_password)]
 
@@ -87,6 +96,39 @@ def _dob(v: date | None) -> date | None:
 Dob = Annotated[date, AfterValidator(_dob)]
 OptDob = Annotated[date | None, AfterValidator(_dob)]
 LongText = Annotated[str | None, StringConstraints(strip_whitespace=True, max_length=2000)]
+
+# Desk forms collect month and day only. Year 2000 is a storage placeholder, never shown.
+_MD_YEAR = 2000
+
+
+def _month_day(v: date | str | None) -> date | None:
+    if v is None or v == "":
+        return None
+    if isinstance(v, datetime):
+        v = v.date()
+    if isinstance(v, date):
+        try:
+            return date(_MD_YEAR, v.month, v.day)
+        except ValueError:
+            return date(_MD_YEAR, 2, 28)
+    text = str(v).strip()
+    full = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", text)
+    if full:
+        try:
+            parsed = date(int(full[1]), int(full[2]), int(full[3]))
+        except ValueError as exc:
+            raise ValueError("Enter a real month and day") from exc
+        return date(_MD_YEAR, parsed.month, parsed.day)
+    parts = re.fullmatch(r"(\d{1,2})[/-](\d{1,2})", text)
+    if not parts:
+        raise ValueError("Enter the date as MM/DD")
+    try:
+        return date(_MD_YEAR, int(parts[1]), int(parts[2]))
+    except ValueError as exc:
+        raise ValueError("Enter a real month and day") from exc
+
+
+OptMonthDay = Annotated[date | None, BeforeValidator(_month_day)]
 
 
 class RegisterCustomerIn(Camel):
@@ -672,7 +714,7 @@ class ServiceIn(Camel):
     duration_minutes: Annotated[int, Field(ge=5, le=480)]
     price: Annotated[float, Field(ge=0, le=10_000_000)]
     description: LongText = None
-    gst_rate: Annotated[float, Field(ge=0, le=28)] = 18
+    gst_rate: Annotated[float, Field(ge=0, le=28)] = 5
     gst_included: bool = True
     for_whom: Literal["all", "women", "men"] | None = None
     is_active: bool = True
@@ -742,7 +784,10 @@ class CustomerIn(Camel):
     phone: OptPhone = None
     email: Email | None = None
     notes: LongText = None
-    date_of_birth: OptDob = None
+    date_of_birth: OptMonthDay = None
+    anniversary_on: OptMonthDay = None
+    special_on: OptMonthDay = None
+    special_label: Annotated[str | None, StringConstraints(strip_whitespace=True, max_length=80)] = None
     allergies: LongText = None
     preferences: LongText = None
     is_demo: bool = False
@@ -753,7 +798,10 @@ class CustomerPatch(Camel):
     phone: OptPhone = None
     email: Email | None = None
     notes: LongText = None
-    date_of_birth: OptDob = None
+    date_of_birth: OptMonthDay = None
+    anniversary_on: OptMonthDay = None
+    special_on: OptMonthDay = None
+    special_label: Annotated[str | None, StringConstraints(strip_whitespace=True, max_length=80)] = None
     allergies: LongText = None
     preferences: LongText = None
     share_across_branches: bool | None = None
@@ -778,6 +826,9 @@ class CustomerOut(Camel):
     email: str | None
     notes: str | None
     date_of_birth: date | None
+    anniversary_on: date | None = None
+    special_on: date | None = None
+    special_label: str | None = None
     allergies: str | None
     preferences: str | None
     loyalty_points: int
@@ -945,6 +996,7 @@ class AppointmentOut(Camel):
     home_charge_pending: bool = False
     notes: str | None
     is_demo: bool = False
+    removed_at: datetime | None = None
 
 
 class SlotOut(Camel):
@@ -1078,6 +1130,7 @@ class InvoiceIn(Camel):
     customer_id: uuid.UUID | None = None
     customer_name: Name | None = None
     customer_phone: OptPhone = None
+    customer_email: OptEmail = None
     appointment_id: uuid.UUID | None = None
     discount_percent: Annotated[float, Field(ge=0, le=100)] = 0
     pay_now: bool = True
@@ -1125,6 +1178,7 @@ class InvoiceOut(Camel):
     number: str
     customer_id: uuid.UUID
     customer_name: str
+    customer_email: str | None = None
     appointment_id: uuid.UUID | None
     status: str
     pay_method: str | None

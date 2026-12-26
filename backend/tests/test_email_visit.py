@@ -1,7 +1,12 @@
 """Visit completed email template and billed-visit delivery."""
 
-import pytest
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
+import pytest
+from sqlalchemy import text as sql_text
+
+from app.db.session import get_sessionmaker
 from app.services import email as mailer
 from app.services.email import public_frontend_url
 from app.services.email_templates import appointment_notice_email, payment_received_email, sender_contact_email, visit_completed_email
@@ -99,6 +104,20 @@ async def test_billed_visit_sends_premium_completion_email(client):
     )
     assert booked.status_code == 201, booked.text
     mailer.outbox.clear()
+    confirmed = await client.patch(
+        f"{API}/appointments/{booked.json()['id']}",
+        headers=auth(desk["token"]),
+        json={"status": "confirmed"},
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    start = datetime.now(UTC) + timedelta(minutes=10)
+    async with get_sessionmaker()() as db:
+        await db.execute(
+            sql_text("UPDATE appointments SET starts_at = :start, ends_at = :end WHERE id = :id"),
+            {"start": start, "end": start + timedelta(minutes=30), "id": booked.json()["id"]},
+        )
+        await db.commit()
+    mailer.outbox.clear()
     done = await client.patch(
         f"{API}/appointments/{booked.json()['id']}",
         headers=auth(desk["token"]),
@@ -112,7 +131,7 @@ async def test_billed_visit_sends_premium_completion_email(client):
     assert "Hello Asha Rao," in html
     assert "Visit Salon" in html
     assert "Haircut" in html
-    assert "15 Jun 2027" in html
+    assert datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%d %b %Y") in html
     assert "Completed" in html
     assert "View Appointment Details" in html
     assert f"{public_frontend_url()}/dashboard" in html

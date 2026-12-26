@@ -197,3 +197,92 @@ async def test_desk_booking_shows_on_the_customer_login(client):
     home = await client.get(f"{API}/dashboard", headers=auth(token))
     assert home.status_code == 200, home.text
     assert home.json()["cards"][0]["value"] == 2
+
+
+async def test_customer_file_keeps_month_day_and_optional_dates(client):
+    owner = await register_owner(client, email="dates-owner@example.com", business="Dates Salon")
+    salon_id = owner["user"]["salons"][0]["id"]
+    desk = await invite_and_accept(
+        client, owner["accessToken"], email="dates-desk@example.com", role="employee", salon_ids=[salon_id]
+    )
+    created = await client.post(
+        f"{API}/customers",
+        headers=auth(desk["token"]),
+        json={
+            "salonId": salon_id,
+            "fullName": "Meera Shah",
+            "phone": "9000004441",
+            "dateOfBirth": "04/02",
+            "anniversaryOn": "11/20",
+            "specialOn": "08/15",
+            "specialLabel": "Engagement",
+        },
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert body["dateOfBirth"] == "2000-04-02"
+    assert body["anniversaryOn"] == "2000-11-20"
+    assert body["specialOn"] == "2000-08-15"
+    assert body["specialLabel"] == "Engagement"
+
+    patched = await client.patch(
+        f"{API}/customers/{body['id']}",
+        headers=auth(desk["token"]),
+        json={"dateOfBirth": "12/25", "anniversaryOn": None, "specialOn": "01/01", "specialLabel": "Housewarming"},
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["dateOfBirth"] == "2000-12-25"
+    assert patched.json()["anniversaryOn"] is None
+    assert patched.json()["specialOn"] == "2000-01-01"
+    assert patched.json()["specialLabel"] == "Housewarming"
+
+
+async def test_bill_keeps_optional_customer_email(client):
+    owner = await register_owner(client, email="bill-email-owner@example.com", business="Bill Email Salon")
+    salon_id = owner["user"]["salons"][0]["id"]
+    desk = await invite_and_accept(
+        client, owner["accessToken"], email="bill-email-desk@example.com", role="employee", salon_ids=[salon_id]
+    )
+    headers = auth(desk["token"])
+    service = await client.post(
+        f"{API}/services",
+        headers=headers,
+        json={"salonId": salon_id, "name": "Haircut", "durationMinutes": 30, "price": 400},
+    )
+    assert service.status_code == 201, service.text
+
+    blank = await client.post(
+        f"{API}/invoices",
+        headers=headers,
+        json={
+            "salonId": salon_id,
+            "customerName": "Walk In",
+            "customerPhone": "9000088001",
+            "customerEmail": "",
+            "payNow": False,
+            "staffUserId": desk["user"]["id"],
+            "lines": [{"kind": "service", "refId": service.json()["id"], "qty": 1}],
+        },
+    )
+    assert blank.status_code == 201, blank.text
+    assert blank.json()["customerEmail"] is None
+
+    saved = await client.post(
+        f"{API}/invoices",
+        headers=headers,
+        json={
+            "salonId": salon_id,
+            "customerName": "Mail Guest",
+            "customerPhone": "9000088002",
+            "customerEmail": "Mail.Guest@example.com",
+            "payNow": False,
+            "staffUserId": desk["user"]["id"],
+            "lines": [{"kind": "service", "refId": service.json()["id"], "qty": 1}],
+        },
+    )
+    assert saved.status_code == 201, saved.text
+    assert saved.json()["customerEmail"] == "mail.guest@example.com"
+
+    listed = await client.get(f"{API}/customers?salonId={salon_id}", headers=headers)
+    match = next(row for row in listed.json() if row["phone"] == "9000088002")
+    assert match["email"] == "mail.guest@example.com"

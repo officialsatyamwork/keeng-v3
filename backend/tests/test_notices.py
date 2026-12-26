@@ -1,5 +1,9 @@
-import pytest
+from datetime import UTC, datetime, timedelta
 
+import pytest
+from sqlalchemy import text
+
+from app.db.session import get_sessionmaker
 from app.services import email as mailer
 from tests.conftest import API, PASSWORD, auth, invite_and_accept, register_owner
 
@@ -88,6 +92,19 @@ async def test_confirmation_reaches_every_role(client):
     assert "Booking confirmed" in await titles(desk["token"])
     assert "Booking confirmed" in await titles(other["token"])
 
+    confirmed = await client.patch(
+        f"{API}/appointments/{booked.json()['id']}",
+        headers=auth(desk["token"]),
+        json={"status": "confirmed"},
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    start = datetime.now(UTC) + timedelta(minutes=10)
+    async with get_sessionmaker()() as db:
+        await db.execute(
+            text("UPDATE appointments SET starts_at = :start, ends_at = :end WHERE id = :id"),
+            {"start": start, "end": start + timedelta(minutes=30), "id": booked.json()["id"]},
+        )
+        await db.commit()
     before = len(mailer.outbox)
     checked = await client.patch(
         f"{API}/appointments/{booked.json()['id']}",

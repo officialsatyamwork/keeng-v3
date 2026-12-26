@@ -1,13 +1,24 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { Plus, X } from 'lucide-react'
 import { get, patch, post } from '../../lib/api'
 import { useAuth } from '../../store/auth'
 import DataTable from '../../components/ui/DataTable'
 import { SalonPicker, inr, useDeskSalon } from './useDeskSalon.jsx'
 
-const empty = { fullName: '', phone: '', email: '', notes: '', dateOfBirth: '', allergies: '', preferences: '' }
+const empty = { fullName: '', phone: '', email: '', notes: '', dateOfBirth: '', anniversaryOn: '', specialOn: '', specialLabel: '', allergies: '', preferences: '' }
 const when = value => value ? new Date(value).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'
 const day = value => value ? new Date(value).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'
+const monthDay = value => {
+  if (!value) return ''
+  const iso = String(value).match(/^(\d{4})-(\d{2})-(\d{2})/)
+  if (iso) return `${iso[2]}/${iso[3]}`
+  return String(value)
+}
+const typeMonthDay = value => {
+  const digits = String(value).replace(/\D/g, '').slice(0, 4)
+  return digits.length > 2 ? `${digits.slice(0, 2)}/${digits.slice(2)}` : digits
+}
 
 function Field({ label, hint, children }) {
   return (
@@ -21,8 +32,22 @@ function Field({ label, hint, children }) {
   )
 }
 
+function MonthDayInput({ value, onChange, className = 'input-field text-sm' }) {
+  return (
+    <input
+      className={className}
+      inputMode="numeric"
+      placeholder="MM/DD"
+      maxLength={5}
+      value={value}
+      onChange={e => onChange(typeMonthDay(e.target.value))}
+    />
+  )
+}
+
 export default function CustomersPage() {
   const desk = useDeskSalon()
+  const [params, setParams] = useSearchParams()
   const role = useAuth(s => s.user?.role)
   const canShare = ['admin', 'manager', 'platform_admin'].includes(role)
   const [rows, setRows] = useState(null)
@@ -68,6 +93,9 @@ export default function CustomersPage() {
         email: form.email || null,
         notes: form.notes || null,
         dateOfBirth: form.dateOfBirth || null,
+        anniversaryOn: form.anniversaryOn || null,
+        specialOn: form.specialOn || null,
+        specialLabel: form.specialLabel.trim() || null,
         allergies: form.allergies.trim() || null,
         preferences: form.preferences.trim() || null,
       })
@@ -82,7 +110,13 @@ export default function CustomersPage() {
   }
 
   const openFile = async (row) => {
-    setFile({ ...row, dateOfBirth: row.dateOfBirth || '' })
+    setFile({
+      ...row,
+      dateOfBirth: monthDay(row.dateOfBirth),
+      anniversaryOn: monthDay(row.anniversaryOn),
+      specialOn: monthDay(row.specialOn),
+      specialLabel: row.specialLabel || '',
+    })
     setVisits(null)
     try {
       setVisits(await get(`/customers/${row.id}/visits`))
@@ -91,18 +125,44 @@ export default function CustomersPage() {
     }
   }
 
+  const closeFile = () => {
+    setFile(null)
+    if (!params.get('customerId')) return
+    const next = new URLSearchParams(params)
+    next.delete('customerId')
+    setParams(next, { replace: true })
+  }
+
+  useEffect(() => {
+    const id = params.get('customerId')
+    if (!id || !rows) return
+    const row = rows.find(item => String(item.id) === String(id))
+    if (row) openFile(row)
+  }, [rows, params])
+
   const saveFile = async (e) => {
     e.preventDefault()
     setSaving(true)
+    setError('')
     try {
       const saved = await patch(`/customers/${file.id}`, {
         notes: file.notes || null,
-        shareAcrossBranches: file.shareAcrossBranches !== false,
+        ...(canShare ? { shareAcrossBranches: file.shareAcrossBranches !== false } : {}),
         dateOfBirth: file.dateOfBirth || null,
+        anniversaryOn: file.anniversaryOn || null,
+        specialOn: file.specialOn || null,
+        specialLabel: file.specialLabel || null,
         allergies: file.allergies || null,
         preferences: file.preferences || null,
       })
-      setFile(current => ({ ...current, ...saved, dateOfBirth: saved.dateOfBirth || '' }))
+      setFile(current => ({
+        ...current,
+        ...saved,
+        dateOfBirth: monthDay(saved.dateOfBirth),
+        anniversaryOn: monthDay(saved.anniversaryOn),
+        specialOn: monthDay(saved.specialOn),
+        specialLabel: saved.specialLabel || '',
+      }))
       load()
     } catch (err) {
       setError(err.message)
@@ -230,12 +290,24 @@ export default function CustomersPage() {
                     />
                   </Field>
                 </div>
-                <Field label="Date of birth" hint="optional">
+                <Field label="Date of birth" hint="MM/DD, optional">
+                  <MonthDayInput value={form.dateOfBirth} onChange={dateOfBirth => setForm(f => ({ ...f, dateOfBirth }))} />
+                </Field>
+                <p className="text-[12px] text-fg-muted">If they are comfortable sharing more dates</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <Field label="Anniversary" hint="optional">
+                    <MonthDayInput value={form.anniversaryOn} onChange={anniversaryOn => setForm(f => ({ ...f, anniversaryOn }))} />
+                  </Field>
+                  <Field label="Special date" hint="optional">
+                    <MonthDayInput value={form.specialOn} onChange={specialOn => setForm(f => ({ ...f, specialOn }))} />
+                  </Field>
+                </div>
+                <Field label="What is special" hint="optional">
                   <input
-                    type="date"
                     className="input-field text-sm"
-                    value={form.dateOfBirth}
-                    onChange={e => setForm(f => ({ ...f, dateOfBirth: e.target.value }))}
+                    placeholder="e.g. Engagement, housewarming"
+                    value={form.specialLabel}
+                    onChange={e => setForm(f => ({ ...f, specialLabel: e.target.value }))}
                   />
                 </Field>
               </section>
@@ -284,14 +356,14 @@ export default function CustomersPage() {
       )}
 
       {file && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={() => setFile(null)}>
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={closeFile}>
           <form onSubmit={saveFile} onClick={e => e.stopPropagation()} className="glass-card rounded-2xl p-5 w-full max-w-lg space-y-3 max-h-[85vh] overflow-auto">
             <div className="flex justify-between gap-3">
               <div>
                 <p className="font-semibold text-fg">{file.fullName}</p>
                 <p className="text-[12.5px] text-fg-muted">{file.phone}{file.email ? ` · ${file.email}` : ''}</p>
               </div>
-              <button type="button" aria-label="Close" className="btn-icon-close" onClick={() => setFile(null)}><X size={17} strokeWidth={2.25} /></button>
+              <button type="button" aria-label="Close" className="btn-icon-close" onClick={closeFile}><X size={17} strokeWidth={2.25} /></button>
             </div>
             <div className="grid grid-cols-2 gap-2 text-[12.5px] text-fg-2">
               <p>First visit<br /><span className="text-fg">{day(file.firstVisitAt)}</span></p>
@@ -306,8 +378,25 @@ export default function CustomersPage() {
                 Share this customer with other branches
               </label>
             )}
-            <label className="block text-[12px] text-fg-muted">Date of birth
-              <input type="date" className="input-field text-sm mt-1" value={file.dateOfBirth || ''} onChange={e => setFile(f => ({ ...f, dateOfBirth: e.target.value }))} />
+            <label className="block text-[12px] text-fg-muted">Date of birth · MM/DD
+              <MonthDayInput className="input-field text-sm mt-1" value={file.dateOfBirth || ''} onChange={dateOfBirth => setFile(f => ({ ...f, dateOfBirth }))} />
+            </label>
+            <p className="text-[12px] text-fg-muted">If they are comfortable sharing more dates</p>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block text-[12px] text-fg-muted">Anniversary
+                <MonthDayInput className="input-field text-sm mt-1" value={file.anniversaryOn || ''} onChange={anniversaryOn => setFile(f => ({ ...f, anniversaryOn }))} />
+              </label>
+              <label className="block text-[12px] text-fg-muted">Special date
+                <MonthDayInput className="input-field text-sm mt-1" value={file.specialOn || ''} onChange={specialOn => setFile(f => ({ ...f, specialOn }))} />
+              </label>
+            </div>
+            <label className="block text-[12px] text-fg-muted">What is special
+              <input
+                className="input-field text-sm mt-1"
+                placeholder="e.g. Engagement, housewarming"
+                value={file.specialLabel || ''}
+                onChange={e => setFile(f => ({ ...f, specialLabel: e.target.value }))}
+              />
             </label>
             <label className="block text-[12px] text-fg-muted">Allergies
               <textarea className="input-field text-sm mt-1 min-h-[64px]" value={file.allergies || ''} onChange={e => setFile(f => ({ ...f, allergies: e.target.value }))} />
@@ -318,6 +407,7 @@ export default function CustomersPage() {
             <label className="block text-[12px] text-fg-muted">Notes (optional)
               <textarea className="input-field text-sm mt-1 min-h-[64px]" value={file.notes || ''} onChange={e => setFile(f => ({ ...f, notes: e.target.value }))} />
             </label>
+            {error && <p className="text-[13px]" style={{ color: 'var(--danger)' }}>{error}</p>}
             <button disabled={saving} className="btn-primary px-3 py-2 rounded-xl text-sm">Save file</button>
             <p className="text-[13px] font-semibold text-fg pt-2">Every visit, from the first</p>
             <DataTable

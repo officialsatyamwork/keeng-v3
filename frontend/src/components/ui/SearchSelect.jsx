@@ -22,7 +22,8 @@ export default function SearchSelect({
   useDismiss(rootRef, open, () => setOpen(false), menuRef)
   const selected = options.find(option => String(option.value) === String(value))
   const needle = searchable ? query.trim().toLowerCase() : ''
-  const shown = options.filter(option => !needle || option.label.toLowerCase().includes(needle))
+  const pinned = options.filter(option => option.pin)
+  const shown = options.filter(option => !option.pin && (!needle || option.label.toLowerCase().includes(needle)))
 
   const placeMenu = () => {
     const el = rootRef.current
@@ -113,6 +114,25 @@ export default function SearchSelect({
               </button>
             </div>
           )}
+          {pinned.map(option => {
+            const on = String(option.value) === String(value)
+            return (
+              <button
+                type="button"
+                key={String(option.value)}
+                onClick={() => { onChange(option.value); setOpen(false); setQuery('') }}
+                className={`w-full text-left px-2.5 py-2 rounded-lg text-sm whitespace-nowrap mb-1 ${on ? 'font-semibold' : 'text-fg-muted italic'}`}
+                style={on
+                  ? {
+                      background: 'var(--brand)',
+                      color: 'var(--invert-text, #fff)',
+                    }
+                  : { background: 'var(--surface)', borderBottom: '1px solid var(--border)' }}
+              >
+                {option.label}
+              </button>
+            )
+          })}
           {shown.length === 0 && <p className="text-[12px] text-fg-muted px-2 py-2">No matches</p>}
           {shown.map(option => {
             const on = String(option.value) === String(value)

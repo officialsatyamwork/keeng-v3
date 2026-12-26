@@ -94,7 +94,9 @@ async def _count_appts(
 ) -> int:
     if not salon_ids and staff_id is None:
         return 0
-    q = select(func.count()).select_from(Appointment).where(Appointment.starts_at >= start, Appointment.starts_at < end)
+    q = select(func.count()).select_from(Appointment).where(
+        Appointment.starts_at >= start, Appointment.starts_at < end, Appointment.removed_at.is_(None)
+    )
     if salon_ids:
         q = q.where(Appointment.salon_id.in_(salon_ids))
     if staff_id:
@@ -128,7 +130,7 @@ async def _today_rows(db: DB, salon_ids: list[uuid.UUID], start: datetime, end: 
         .join(Service, Service.id == Appointment.service_id)
         .join(Salon, Salon.id == Appointment.salon_id)
         .outerjoin(staff, staff.id == Appointment.staff_user_id)
-        .where(Appointment.status != AppointmentStatus.cancelled)
+        .where(Appointment.status != AppointmentStatus.cancelled, Appointment.removed_at.is_(None))
         .order_by(Appointment.starts_at)
         .limit(8)
     )
@@ -179,6 +181,7 @@ async def dashboard(user: CurrentUser, db: DB, salon_id: uuid.UUID | None = Quer
                 .where(
                     Customer.user_id == user.id,
                     Appointment.starts_at >= datetime.now(UTC),
+                    Appointment.removed_at.is_(None),
                     Appointment.status.in_(
                         [AppointmentStatus.booked, AppointmentStatus.confirmed, AppointmentStatus.checked_in, AppointmentStatus.in_service]
                     ),
@@ -191,7 +194,7 @@ async def dashboard(user: CurrentUser, db: DB, salon_id: uuid.UUID | None = Quer
                 select(func.count())
                 .select_from(Appointment)
                 .join(Customer, Customer.id == Appointment.customer_id)
-                .where(Customer.user_id == user.id, Appointment.status.in_(FINISHED))
+                .where(Customer.user_id == user.id, Appointment.removed_at.is_(None), Appointment.status.in_(FINISHED))
             )
             or 0
         )

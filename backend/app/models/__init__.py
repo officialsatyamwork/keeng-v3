@@ -296,7 +296,7 @@ class Service(UUIDPk, Timestamps, Base):
     duration_minutes: Mapped[int] = mapped_column(Integer)
     price: Mapped[float] = mapped_column(Numeric(12, 2))
     description: Mapped[str | None] = mapped_column(Text)
-    gst_rate: Mapped[float] = mapped_column(Numeric(5, 2), default=18)
+    gst_rate: Mapped[float] = mapped_column(Numeric(5, 2), default=5)
     gst_included: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
     for_whom: Mapped[str] = mapped_column(String(12), default="all", server_default="all")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -329,6 +329,9 @@ class Customer(UUIDPk, Timestamps, Base):
     email: Mapped[str | None] = mapped_column(String(254))
     notes: Mapped[str | None] = mapped_column(Text)
     date_of_birth: Mapped[date | None] = mapped_column(Date)
+    anniversary_on: Mapped[date | None] = mapped_column(Date)
+    special_on: Mapped[date | None] = mapped_column(Date)
+    special_label: Mapped[str | None] = mapped_column(String(80))
     allergies: Mapped[str | None] = mapped_column(Text)
     preferences: Mapped[str | None] = mapped_column(Text)
     loyalty_points: Mapped[int] = mapped_column(Integer, default=0)
@@ -439,7 +442,7 @@ class Appointment(UUIDPk, Timestamps, Base):
             name="ex_appointments_staff_during",
             using="gist",
             where=text(
-                "staff_user_id IS NOT NULL AND status NOT IN ('cancelled'::appointment_status, 'no_show'::appointment_status)"
+                "staff_user_id IS NOT NULL AND removed_at IS NULL AND status NOT IN ('cancelled'::appointment_status, 'no_show'::appointment_status, 'completed'::appointment_status, 'billed'::appointment_status)"
             ),
         ),
         CheckConstraint("ends_at > starts_at", name="ck_appointments_time_order"),
@@ -467,6 +470,7 @@ class Appointment(UUIDPk, Timestamps, Base):
     home_charge_set: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     # Sample booking from onboarding. No invoice, payment, or customer notification.
     is_demo: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Notice(UUIDPk, Timestamps, Base):
@@ -593,6 +597,7 @@ class InvoiceLine(UUIDPk, Base):
     qty: Mapped[int] = mapped_column(Integer)
     unit_price: Mapped[float] = mapped_column(Numeric(12, 2))
     gst_rate: Mapped[float] = mapped_column(Numeric(5, 2))
+    gst_included: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     line_total: Mapped[float] = mapped_column(Numeric(12, 2))
     service_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("services.id", ondelete="SET NULL"))
     product_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("products.id", ondelete="SET NULL"))

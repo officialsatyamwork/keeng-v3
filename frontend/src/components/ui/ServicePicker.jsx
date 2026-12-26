@@ -40,7 +40,9 @@ export default function ServicePicker({
   emptyHint,
   hidePrice = false,
   compact = false,
+  fill = false,
 }) {
+  const dense = compact || fill
   const [query, setQuery] = useState('')
   const groups = useMemo(() => groupServices(services, categories), [services, categories])
   const multi = Array.isArray(selectedIds)
@@ -74,7 +76,7 @@ export default function ServicePicker({
 
   if (groups.length === 0) {
     return emptyHint
-      ? <p className="text-[12px] text-fg-muted mt-1">{emptyHint}</p>
+      ? <p className="text-[13px] text-fg-muted py-6 text-center">{emptyHint}</p>
       : null
   }
 
@@ -84,7 +86,7 @@ export default function ServicePicker({
     : (active?.services || []).map(s => ({ ...s, _group: active.name }))
 
   return (
-    <div className={compact ? 'flex flex-col min-h-0 flex-1 gap-1.5' : 'space-y-3'}>
+    <div className={dense ? 'flex flex-col min-h-0 flex-1 gap-2' : 'space-y-3'}>
       <div className="relative flex-shrink-0">
         <Search size={compact ? 13 : 15} className="absolute left-3 top-1/2 -translate-y-1/2 text-fg-muted pointer-events-none" />
         <input
@@ -98,7 +100,7 @@ export default function ServicePicker({
       </div>
 
       {!q && (
-        <div className={`flex flex-wrap items-center flex-shrink-0 ${compact ? 'gap-1' : 'gap-1'}`}>
+        <div className={`flex flex-wrap items-center flex-shrink-0 ${compact ? 'gap-1' : 'gap-1.5'}`}>
           {groups.map(group => {
             const selected = active && group.name === active.name
             return (
@@ -119,7 +121,7 @@ export default function ServicePicker({
       )}
 
       <div
-        className={`rounded-xl overflow-hidden ${compact ? 'flex flex-col min-h-0 flex-1' : ''}`}
+        className={`rounded-xl overflow-hidden ${dense ? 'flex flex-col min-h-0 flex-1' : ''}`}
         style={{ border: '1px solid var(--border)', background: 'var(--card-bg, #fff)' }}
       >
         <div
@@ -139,7 +141,7 @@ export default function ServicePicker({
             {q ? `No services match “${query.trim()}”.` : 'No services in this category.'}
           </p>
         ) : (
-          <div className={`${compact ? 'min-h-0 flex-1 overflow-y-auto' : 'max-h-[348px] overflow-y-auto'} divide-y`} style={{ borderColor: 'var(--border)' }}>
+          <div className={`${fill ? 'max-h-[min(560px,calc(100dvh-18rem))] overflow-y-auto' : dense ? 'max-h-64 overflow-y-auto' : 'max-h-[348px] overflow-y-auto'} divide-y`} style={{ borderColor: 'var(--border)' }}>
             {list.map(service => {
               const selected = multi
                 ? multi.has(String(service.id))

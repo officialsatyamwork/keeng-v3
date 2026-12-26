@@ -76,6 +76,9 @@ export default function StaffPage() {
   const [saving, setSaving] = useState(false)
   // When invite hits email_taken for an active user, offer to assign them instead.
   const [assignExisting, setAssignExisting] = useState(null) // { id, fullName, email, role, salonIds }
+  const [salaryFor, setSalaryFor] = useState(null)
+  const [salaryValue, setSalaryValue] = useState('')
+  const [salarySaving, setSalarySaving] = useState(false)
 
   const load = useCallback(() => {
     if (!desk.salonId) return
@@ -143,6 +146,32 @@ export default function StaffPage() {
       load()
     } catch (err) {
       setError(err.message)
+    }
+  }
+
+  const openSalary = (row) => {
+    setSalaryFor(row)
+    setSalaryValue(row.baseSalary ? String(row.baseSalary) : '')
+    setError('')
+  }
+
+  const saveSalary = async (e) => {
+    e.preventDefault()
+    if (!salaryFor) return
+    const amount = Number(salaryValue)
+    if (!Number.isFinite(amount) || amount < 0) {
+      setError('Enter a salary amount')
+      return
+    }
+    setSalarySaving(true)
+    try {
+      await patch(`/staff/${salaryFor.userId}?salonId=${desk.salonId}`, { baseSalary: amount })
+      setSalaryFor(null)
+      load()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setSalarySaving(false)
     }
   }
 
@@ -215,6 +244,13 @@ export default function StaffPage() {
 
   const people = rows || []
   const person = people.find(p => p.userId === selectedId) || null
+  const monthTotals = people.reduce((sum, row) => ({
+    salary: sum.salary + (Number(row.salaryPay) || 0),
+    commission: sum.commission + (Number(row.servicePay) || 0) + (Number(row.productPay) || 0),
+    incentive: sum.incentive + (Number(row.incentive) || 0),
+    advance: sum.advance + (Number(row.advance) || 0),
+    total: sum.total + (Number(row.monthPay) || 0),
+  }), { salary: 0, commission: 0, incentive: 0, advance: 0, total: 0 })
 
   return (
     <div className="space-y-5">
@@ -248,7 +284,7 @@ export default function StaffPage() {
         rows={people}
         keyField="userId"
         empty="No staff assigned to this salon yet."
-        onRowClick={payrollLocked ? undefined : row => setSelectedId(row.userId)}
+        onRowClick={undefined}
         columns={[
           {
             key: 'fullName',
@@ -265,9 +301,23 @@ export default function StaffPage() {
             key: 'monthPay',
             label: <span className="inline-flex items-center gap-0.5">Month pay{payrollLocked && <ProLock message={lockMsg} />}</span>,
             align: 'right',
+            stopRowClick: true,
             render: row => payrollLocked
               ? <span className="text-fg-muted text-[11px]">Pro</span>
-              : (row.monthPay != null ? inr.format(row.monthPay) : '—'),
+              : (
+                <div className="inline-flex flex-col items-end gap-1" onClick={e => e.stopPropagation()}>
+                  <span className="tabular-nums">{row.monthPay != null ? inr.format(row.monthPay) : '—'}</span>
+                  {canEdit && !(Number(row.baseSalary) > 0) && (
+                    <button
+                      type="button"
+                      className="btn-ghost px-2 py-0.5 rounded-lg text-[11px] inline-flex items-center gap-1"
+                      onClick={() => openSalary(row)}
+                    >
+                      <Plus size={12} /> Add
+                    </button>
+                  )}
+                </div>
+              ),
           },
           {
             key: 'commission',
@@ -323,8 +373,8 @@ export default function StaffPage() {
               ? <span className="text-fg-muted text-[11px]">Pro</span>
               : (
               <div onClick={e => e.stopPropagation()}>
-                <button type="button" className="btn-ghost px-2.5 py-1 rounded-lg text-[12px]" onClick={() => setSelectedId(row.userId)}>
-                  {selectedId === row.userId ? 'Editing' : 'Edit'}
+                <button type="button" className="btn-ghost px-2.5 py-1 rounded-lg text-[12px]" onClick={() => setSelectedId(current => current === row.userId ? null : row.userId)}>
+                  {selectedId === row.userId ? 'Close' : 'Edit'}
                 </button>
               </div>
             ),
@@ -332,176 +382,276 @@ export default function StaffPage() {
         ]}
       />
       {person && !payrollLocked && (
-          <div className="glass rounded-2xl p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="glass rounded-2xl p-4">
+          <p className="text-fg font-semibold">This month total</p>
+          <p className="text-[12px] text-fg-muted mt-0.5">Salary, commission, incentive, and advance for everyone on this salon.</p>
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 mt-3">
+            <div>
+              <p className="text-[11px] text-fg-muted">Salary</p>
+              <p className="text-fg font-semibold tabular-nums">{inr.format(monthTotals.salary)}</p>
+            </div>
+            <div>
+              <p className="text-[11px] text-fg-muted">Commission</p>
+              <p className="text-fg font-semibold tabular-nums">{inr.format(monthTotals.commission)}</p>
+            </div>
+            <div>
+              <p className="text-[11px] text-fg-muted">Incentive</p>
+              <p className="text-fg font-semibold tabular-nums">{inr.format(monthTotals.incentive)}</p>
+            </div>
+            <div>
+              <p className="text-[11px] text-fg-muted">Advance</p>
+              <p className="text-fg font-semibold tabular-nums">{inr.format(monthTotals.advance)}</p>
+            </div>
+            <div>
+              <p className="text-[11px] text-fg-muted">Total pay</p>
+              <p className="text-fg font-semibold tabular-nums">{inr.format(monthTotals.total)}</p>
+            </div>
+          </div>
+        </div>
+      )}
+      {person && !payrollLocked && (
+          <div className="glass rounded-2xl p-5 space-y-5">
+            <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="text-fg font-semibold">{person.fullName}</p>
                 <p className="text-[12.5px] text-fg-muted">{person.jobTitle || 'Team'}</p>
               </div>
-              {person.monthPay != null && (
-                <div className="text-right">
-                  <p className="text-fg font-semibold">{inr.format(person.monthPay)}</p>
-                  <p className="text-[12px] text-fg-muted">This month · {person.payoutStatus}</p>
-                  {person.servicePay != null && <p className="text-[11px] text-fg-muted">Service {inr.format(person.servicePay)} · Product {inr.format(person.productPay)} · Salary {inr.format(person.salaryPay)}</p>}
-                  {canEdit && person.payoutStatus !== 'paid' && (
-                    <button className="btn-ghost mt-1 px-2 py-1 rounded-lg text-[12px]" onClick={() => payMonth(person)}>Mark month paid</button>
-                  )}
-                  <button className="btn-ghost mt-1 ml-1 px-2 py-1 rounded-lg text-[12px]" onClick={() => download(`/staff/${person.userId}/payslip?salonId=${desk.salonId}&month=${monthKey()}`, `payslip-${monthKey()}.pdf`).catch(err => setError(err.message))}>Payslip</button>
-                </div>
-              )}
+              <button type="button" aria-label="Close" className="btn-icon-close" onClick={() => setSelectedId(null)}>
+                <X size={17} strokeWidth={2.25} />
+              </button>
             </div>
+            {person.monthPay != null && (
+              <div className="rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3" style={{ background: 'var(--bg-2)' }}>
+                <div>
+                  <p className="text-fg font-semibold tabular-nums">{inr.format(person.monthPay)}</p>
+                  <p className="text-[12px] text-fg-muted mt-0.5">This month · {person.payoutStatus}</p>
+                  {person.servicePay != null && (
+                    <p className="text-[11px] text-fg-muted mt-1">
+                      Salary {inr.format(person.salaryPay)} · Commission {inr.format((Number(person.servicePay) || 0) + (Number(person.productPay) || 0))} · Total {inr.format(person.monthPay)}
+                    </p>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {canEdit && person.payoutStatus !== 'paid' && (
+                    <button className="btn-ghost px-3 py-1.5 rounded-lg text-[12px]" onClick={() => payMonth(person)}>Mark month paid</button>
+                  )}
+                  <button className="btn-ghost px-3 py-1.5 rounded-lg text-[12px]" onClick={() => download(`/staff/${person.userId}/payslip?salonId=${desk.salonId}&month=${monthKey()}`, `payslip-${monthKey()}.pdf`).catch(err => setError(err.message))}>Payslip</button>
+                </div>
+              </div>
+            )}
             {homeOn && (
-              <label className="text-[12.5px] text-fg-muted flex items-start gap-2">
+              <label className="text-[12.5px] text-fg-muted flex items-start gap-2.5">
                 <input type="checkbox" className="mt-0.5" checked={Boolean(person.availableForHome)} disabled={!canEdit}
                   onChange={e => savePlan(person, { availableForHome: e.target.checked })} />
                 <span>
                   Available for home
-                  <span className="block text-[11px]">Only ticked stylists can be chosen for a home visit, and only when they are free.</span>
+                  <span className="block text-[11px] mt-0.5">Only ticked stylists can be chosen for a home visit, and only when they are free.</span>
                 </span>
               </label>
             )}
             {person.commissionPercent != null && (
-              <div className="space-y-2">
-              <p className="text-[12px] text-fg-muted">Commission is a share of paid bill lines. Percent is a flat share. Slab changes the percent after a sales level. Fixed amount is a set rupee amount per service.</p>
-              <div className="flex flex-wrap gap-3">
-                <label className="text-[12.5px] text-fg-muted flex items-center gap-2">Plan
-                  <SearchSelect
-                    className="min-w-[140px]"
-                    disabled={!canEdit}
-                    value={person.commissionKind || 'percent'}
-                    onChange={commissionKind => savePlan(person, { commissionKind })}
-                    options={[{ value: 'percent', label: 'Percent' }, { value: 'slab', label: 'Slab' }, { value: 'fixed', label: 'Fixed amount' }]}
-                  />
-                </label>
-                <label className="text-[12.5px] text-fg-muted flex items-center gap-2">
-                  Service %
-                  <input defaultValue={person.commissionPercent} disabled={!canEdit} key={`${person.userId}-svc-${person.commissionPercent}`}
-                    onBlur={e => canEdit && e.target.value !== String(person.commissionPercent) && savePlan(person, { commissionPercent: Number(e.target.value) })}
-                    className="input-field text-sm w-20 py-1.5" />
-                </label>
-                <label className="text-[12.5px] text-fg-muted flex items-center gap-2">
-                  Product %
-                  <input defaultValue={person.productCommissionPercent} disabled={!canEdit} key={`${person.userId}-prd-${person.productCommissionPercent}`}
-                    onBlur={e => canEdit && e.target.value !== String(person.productCommissionPercent) && savePlan(person, { productCommissionPercent: Number(e.target.value) })}
-                    className="input-field text-sm w-20 py-1.5" />
-                </label>
-                {person.commissionKind === 'slab' && (
-                  <>
-                    <label className="text-[12.5px] text-fg-muted flex items-center gap-2">Up to ₹
-                      <input defaultValue={person.slabUpto} key={`${person.userId}-upto`} className="input-field text-sm w-24 py-1.5" disabled={!canEdit}
-                        onBlur={e => savePlan(person, { slabUpto: Number(e.target.value) })} />
-                    </label>
-                    <label className="text-[12.5px] text-fg-muted flex items-center gap-2">Then %
-                      <input defaultValue={person.slabPercent} key={`${person.userId}-low`} className="input-field text-sm w-16 py-1.5" disabled={!canEdit}
-                        onBlur={e => savePlan(person, { slabPercent: Number(e.target.value) })} />
-                    </label>
-                    <label className="text-[12.5px] text-fg-muted flex items-center gap-2">After %
-                      <input defaultValue={person.slabAfterPercent} key={`${person.userId}-high`} className="input-field text-sm w-16 py-1.5" disabled={!canEdit}
-                        onBlur={e => savePlan(person, { slabAfterPercent: Number(e.target.value) })} />
-                    </label>
-                  </>
-                )}
-                {person.commissionKind === 'fixed' && (
-                  <label className="text-[12.5px] text-fg-muted flex items-center gap-2">₹ per service
-                    <input defaultValue={person.fixedAmount} key={`${person.userId}-fix`} className="input-field text-sm w-20 py-1.5" disabled={!canEdit}
-                      onBlur={e => savePlan(person, { fixedAmount: Number(e.target.value) })} />
+              <section className="space-y-3 pt-1" style={{ borderTop: '1px solid var(--border)' }}>
+                <div className="pt-4">
+                  <p className="text-[12px] font-semibold uppercase tracking-wide text-fg-muted">Pay plan</p>
+                  <p className="text-[12px] text-fg-muted mt-1">Commission is a share of paid bill lines. Percent is a flat share. Slab changes the percent after a sales level. Fixed amount is a set rupee amount per service.</p>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                  <label className="block text-[12px] text-fg-muted">Plan
+                    <SearchSelect
+                      className="mt-1.5"
+                      disabled={!canEdit}
+                      value={person.commissionKind || 'percent'}
+                      onChange={commissionKind => savePlan(person, { commissionKind })}
+                      options={[{ value: 'percent', label: 'Percent' }, { value: 'slab', label: 'Slab' }, { value: 'fixed', label: 'Fixed amount' }]}
+                    />
                   </label>
-                )}
-                <label className="text-[12.5px] text-fg-muted flex items-center gap-2">Salary
-                  <input defaultValue={person.baseSalary || 0} key={`${person.userId}-sal`} className="input-field text-sm w-24 py-1.5" disabled={!canEdit}
-                    onBlur={e => savePlan(person, { baseSalary: Number(e.target.value) })} />
-                </label>
-                <label className="text-[12.5px] text-fg-muted flex items-center gap-2">Incentive
-                  <input defaultValue={person.incentive || 0} key={`${person.userId}-inc`} className="input-field text-sm w-20 py-1.5" disabled={!canEdit}
-                    onBlur={e => savePlan(person, { incentive: Number(e.target.value) })} />
-                </label>
-                <label className="text-[12.5px] text-fg-muted flex items-center gap-2">Advance
-                  <input defaultValue={person.advance || 0} key={`${person.userId}-adv`} className="input-field text-sm w-20 py-1.5" disabled={!canEdit}
-                    onBlur={e => savePlan(person, { advance: Number(e.target.value) })} />
-                </label>
-              </div>
-              </div>
+                  <label className="block text-[12px] text-fg-muted">Service %
+                    <input defaultValue={person.commissionPercent} disabled={!canEdit} key={`${person.userId}-svc-${person.commissionPercent}`}
+                      onBlur={e => canEdit && e.target.value !== String(person.commissionPercent) && savePlan(person, { commissionPercent: Number(e.target.value) })}
+                      className="input-field text-sm mt-1.5 py-1.5" />
+                  </label>
+                  <label className="block text-[12px] text-fg-muted">Product %
+                    <input defaultValue={person.productCommissionPercent} disabled={!canEdit} key={`${person.userId}-prd-${person.productCommissionPercent}`}
+                      onBlur={e => canEdit && e.target.value !== String(person.productCommissionPercent) && savePlan(person, { productCommissionPercent: Number(e.target.value) })}
+                      className="input-field text-sm mt-1.5 py-1.5" />
+                  </label>
+                  {person.commissionKind === 'slab' && (
+                    <>
+                      <label className="block text-[12px] text-fg-muted">Up to ₹
+                        <input defaultValue={person.slabUpto} key={`${person.userId}-upto`} className="input-field text-sm mt-1.5 py-1.5" disabled={!canEdit}
+                          onBlur={e => savePlan(person, { slabUpto: Number(e.target.value) })} />
+                      </label>
+                      <label className="block text-[12px] text-fg-muted">Then %
+                        <input defaultValue={person.slabPercent} key={`${person.userId}-low`} className="input-field text-sm mt-1.5 py-1.5" disabled={!canEdit}
+                          onBlur={e => savePlan(person, { slabPercent: Number(e.target.value) })} />
+                      </label>
+                      <label className="block text-[12px] text-fg-muted">After %
+                        <input defaultValue={person.slabAfterPercent} key={`${person.userId}-high`} className="input-field text-sm mt-1.5 py-1.5" disabled={!canEdit}
+                          onBlur={e => savePlan(person, { slabAfterPercent: Number(e.target.value) })} />
+                      </label>
+                    </>
+                  )}
+                  {person.commissionKind === 'fixed' && (
+                    <label className="block text-[12px] text-fg-muted">₹ per service
+                      <input defaultValue={person.fixedAmount} key={`${person.userId}-fix`} className="input-field text-sm mt-1.5 py-1.5" disabled={!canEdit}
+                        onBlur={e => savePlan(person, { fixedAmount: Number(e.target.value) })} />
+                    </label>
+                  )}
+                  <label className="block text-[12px] text-fg-muted">Salary
+                    <input defaultValue={person.baseSalary || 0} key={`${person.userId}-sal`} className="input-field text-sm mt-1.5 py-1.5" disabled={!canEdit}
+                      onBlur={e => savePlan(person, { baseSalary: Number(e.target.value) })} />
+                  </label>
+                  <label className="block text-[12px] text-fg-muted">Incentive
+                    <input defaultValue={person.incentive || 0} key={`${person.userId}-inc`} className="input-field text-sm mt-1.5 py-1.5" disabled={!canEdit}
+                      onBlur={e => savePlan(person, { incentive: Number(e.target.value) })} />
+                  </label>
+                  <label className="block text-[12px] text-fg-muted">Advance
+                    <input defaultValue={person.advance || 0} key={`${person.userId}-adv`} className="input-field text-sm mt-1.5 py-1.5" disabled={!canEdit}
+                      onBlur={e => savePlan(person, { advance: Number(e.target.value) })} />
+                  </label>
+                </div>
+              </section>
             )}
             {canEdit && (
-              <div className="flex flex-wrap gap-2">
-                {services.filter(row => row.isActive).map(service => {
-                  const on = (person.serviceIds || []).includes(service.id)
-                  return (
-                    <button key={service.id} type="button"
-                      onClick={() => saveSkills(person, on ? person.serviceIds.filter(id => id !== service.id) : [...(person.serviceIds || []), service.id])}
-                      className="px-2.5 py-1 rounded-lg text-[12px] font-medium"
-                      style={on
-                        ? { background: 'var(--brand)', color: 'var(--invert-text, #fff)' }
-                        : { background: 'var(--surface)', color: 'var(--text-secondary)', border: '1px solid var(--border)' }}
-                    >
-                      {service.name}
-                    </button>
-                  )
-                })}
-              </div>
+              <section className="space-y-3 pt-1" style={{ borderTop: '1px solid var(--border)' }}>
+                <p className="text-[12px] font-semibold uppercase tracking-wide text-fg-muted pt-4">Services</p>
+                <div className="flex flex-wrap gap-2">
+                  {services.filter(row => row.isActive).map(service => {
+                    const on = (person.serviceIds || []).includes(service.id)
+                    return (
+                      <button key={service.id} type="button"
+                        onClick={() => saveSkills(person, on ? person.serviceIds.filter(id => id !== service.id) : [...(person.serviceIds || []), service.id])}
+                        className="px-2.5 py-1.5 rounded-lg text-[12px] font-medium"
+                        style={on
+                          ? { background: 'var(--brand)', color: 'var(--invert-text, #fff)' }
+                          : { background: 'var(--surface)', color: 'var(--text-secondary)', border: '1px solid var(--border)' }}
+                      >
+                        {service.name}
+                      </button>
+                    )
+                  })}
+                </div>
+              </section>
             )}
             {canEdit && (
-              <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2">
-                {DAYS.map((day, weekday) => {
-                  const shift = (person.shifts || []).find(s => s.weekday === weekday)
-                  const brk = (person.breaks || []).find(s => s.weekday === weekday)
-                  return (
-                    <div key={day} className="text-[12px]">
-                      <p className="text-fg-muted mb-1">{day} shift</p>
-                      <div className="flex gap-1">
-                        <input type="time" defaultValue={shift?.startTime || ''} key={`${person.userId}-ss-${weekday}-${shift?.startTime || ''}`} className="input-field text-xs py-1"
-                          onBlur={e => {
-                            const end = e.target.parentElement.querySelector('[data-end]').value
-                            if (e.target.value && end) saveShift(person, weekday, e.target.value, end)
-                          }} />
-                        <input type="time" data-end defaultValue={shift?.endTime || ''} key={`${person.userId}-se-${weekday}-${shift?.endTime || ''}`} className="input-field text-xs py-1"
-                          onBlur={e => {
-                            const start = e.target.parentElement.querySelector('input').value
-                            if (start && e.target.value) saveShift(person, weekday, start, e.target.value)
-                          }} />
+              <section className="space-y-3 pt-1" style={{ borderTop: '1px solid var(--border)' }}>
+                <p className="text-[12px] font-semibold uppercase tracking-wide text-fg-muted pt-4">Shifts and breaks</p>
+                <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-3">
+                  {DAYS.map((day, weekday) => {
+                    const shift = (person.shifts || []).find(s => s.weekday === weekday)
+                    const brk = (person.breaks || []).find(s => s.weekday === weekday)
+                    return (
+                      <div key={day} className="rounded-xl p-3 text-[12px]" style={{ border: '1px solid var(--border)' }}>
+                        <p className="text-fg font-medium mb-2">{day}</p>
+                        <p className="text-fg-muted mb-1">Shift</p>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <input type="time" defaultValue={shift?.startTime || ''} key={`${person.userId}-ss-${weekday}-${shift?.startTime || ''}`} className="input-field text-xs py-1.5 min-w-0"
+                            onBlur={e => {
+                              const end = e.target.parentElement.querySelector('[data-end]').value
+                              if (e.target.value && end) saveShift(person, weekday, e.target.value, end)
+                            }} />
+                          <input type="time" data-end defaultValue={shift?.endTime || ''} key={`${person.userId}-se-${weekday}-${shift?.endTime || ''}`} className="input-field text-xs py-1.5 min-w-0"
+                            onBlur={e => {
+                              const start = e.target.parentElement.querySelector('input').value
+                              if (start && e.target.value) saveShift(person, weekday, start, e.target.value)
+                            }} />
+                        </div>
+                        <p className="text-fg-muted mt-2.5 mb-1">Break</p>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <input type="time" defaultValue={brk?.startTime || ''} key={`${person.userId}-bs-${weekday}-${brk?.startTime || ''}`} className="input-field text-xs py-1.5 min-w-0"
+                            onBlur={e => {
+                              const end = e.target.parentElement.querySelector('[data-bend]').value
+                              saveBreak(person, weekday, e.target.value, end)
+                            }} />
+                          <input type="time" data-bend defaultValue={brk?.endTime || ''} key={`${person.userId}-be-${weekday}-${brk?.endTime || ''}`} className="input-field text-xs py-1.5 min-w-0"
+                            onBlur={e => {
+                              const start = e.target.parentElement.querySelector('input').value
+                              saveBreak(person, weekday, start, e.target.value)
+                            }} />
+                        </div>
                       </div>
-                      <p className="text-fg-muted mt-2 mb-1">Break</p>
-                      <div className="flex gap-1">
-                        <input type="time" defaultValue={brk?.startTime || ''} key={`${person.userId}-bs-${weekday}-${brk?.startTime || ''}`} className="input-field text-xs py-1"
-                          onBlur={e => {
-                            const end = e.target.parentElement.querySelector('[data-bend]').value
-                            saveBreak(person, weekday, e.target.value, end)
-                          }} />
-                        <input type="time" data-bend defaultValue={brk?.endTime || ''} key={`${person.userId}-be-${weekday}-${brk?.endTime || ''}`} className="input-field text-xs py-1"
-                          onBlur={e => {
-                            const start = e.target.parentElement.querySelector('input').value
-                            saveBreak(person, weekday, start, e.target.value)
-                          }} />
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
+                    )
+                  })}
+                </div>
+              </section>
             )}
             {!canEdit && person.shifts?.length > 0 && (
               <p className="text-[12.5px] text-fg-muted">
                 {person.shifts.map(s => `${DAYS[s.weekday]} ${s.startTime}–${s.endTime}`).join(' · ')}
               </p>
             )}
-            {(person.leave || []).length > 0 && (
+            {canEdit && (
+              <section className="space-y-3 pt-1" style={{ borderTop: '1px solid var(--border)' }}>
+                <p className="text-[12px] font-semibold uppercase tracking-wide text-fg-muted pt-4">Leave</p>
+                {(person.leave || []).length > 0 && (
+                  <div className="flex flex-wrap gap-2 text-[12.5px]">
+                    {person.leave.map(item => (
+                      <span key={item.id} className="glass rounded-lg px-2.5 py-1.5 text-fg-2">
+                        Leave {item.day}
+                        <button type="button" className="ml-2 text-fg-muted" onClick={() => del(`/staff/${person.userId}/leave/${item.id}`).then(load).catch(err => setError(err.message))}>Remove</button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2 items-center">
+                  <input type="date" className="input-field text-sm py-1.5 w-auto" value={leaveDay} onChange={e => setLeaveDay(e.target.value)} />
+                  <button type="button" className="btn-ghost px-3 py-1.5 rounded-lg text-sm" onClick={() => addLeave(person)}>Add leave</button>
+                </div>
+              </section>
+            )}
+            {!canEdit && (person.leave || []).length > 0 && (
               <div className="flex flex-wrap gap-2 text-[12.5px]">
                 {person.leave.map(item => (
-                  <span key={item.id} className="glass rounded-lg px-2 py-1 text-fg-2">
+                  <span key={item.id} className="glass rounded-lg px-2.5 py-1.5 text-fg-2">
                     Leave {item.day}
-                    {canEdit && (
-                      <button type="button" className="ml-2 text-fg-muted" onClick={() => del(`/staff/${person.userId}/leave/${item.id}`).then(load).catch(err => setError(err.message))}>Remove</button>
-                    )}
                   </span>
                 ))}
               </div>
             )}
-            {canEdit && (
-              <div className="flex gap-2 items-center">
-                <input type="date" className="input-field text-sm py-1.5" value={leaveDay} onChange={e => setLeaveDay(e.target.value)} />
-                <button type="button" className="btn-ghost px-2.5 py-1.5 rounded-lg text-sm" onClick={() => addLeave(person)}>Add leave</button>
-              </div>
-            )}
           </div>
+      )}
+
+      {salaryFor && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setSalaryFor(null)}
+        >
+          <form
+            onSubmit={saveSalary}
+            onClick={e => e.stopPropagation()}
+            className="w-full sm:max-w-[400px] rounded-t-2xl sm:rounded-2xl p-5 space-y-4"
+            style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)', boxShadow: '0 24px 64px rgba(0,0,0,0.28)' }}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[16px] font-semibold text-fg">Add salary</p>
+                <p className="text-[12px] text-fg-muted mt-1">{salaryFor.fullName} · monthly base pay</p>
+              </div>
+              <button type="button" aria-label="Close" className="btn-icon-close" onClick={() => setSalaryFor(null)}>
+                <X size={17} strokeWidth={2.25} />
+              </button>
+            </div>
+            {error && <p className="text-[12px] rounded-lg px-2.5 py-2" style={{ color: 'var(--danger)', background: 'var(--danger-soft)' }}>{error}</p>}
+            <label className="block">
+              <span className="text-[12px] font-medium text-fg">Monthly salary</span>
+              <input
+                autoFocus
+                inputMode="decimal"
+                value={salaryValue}
+                onChange={e => setSalaryValue(e.target.value.replace(/[^\d.]/g, ''))}
+                className="input-field text-sm mt-1.5"
+                placeholder="0"
+              />
+            </label>
+            <div className="flex justify-end gap-2">
+              <button type="button" className="btn-ghost px-3 py-2 rounded-xl text-sm" onClick={() => setSalaryFor(null)}>Cancel</button>
+              <button type="submit" disabled={salarySaving} className="btn-primary px-3.5 py-2 rounded-xl text-sm inline-flex items-center gap-1.5">
+                {salarySaving && <Loader2 size={14} className="animate-spin" />}
+                Save salary
+              </button>
+            </div>
+          </form>
+        </div>
       )}
 
       {assignExisting && (

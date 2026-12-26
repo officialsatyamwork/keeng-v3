@@ -95,6 +95,7 @@ from app.schemas import (
     StaffPatch,
 )
 from app.services.access import accessible_salon_ids, ensure_salon_access, require_role
+from app.services.gst import SERVICE_GST_RATE, payable as gst_payable
 from app.services.ids import catalogue_salt_ok, parse_catalogue_token
 from app.services.customers import (
     attach_login,
@@ -114,15 +115,13 @@ KOLKATA = ZoneInfo("Asia/Kolkata")
 SLOT_TAKEN = "This time slot was just taken. Please choose another available time."
 # Cancelled and no-show visits free the stylist. Every other status still occupies the chair.
 RELEASED = {AppointmentStatus.cancelled, AppointmentStatus.no_show}
+# Completed and billed visits free the chair from the actual finish time.
+CHAIR_FREE = RELEASED | FINISHED
 _VISIT_NOTE = re.compile(r"^__visit:([0-9a-f-]{36})__", re.I)
 # Desk actions already offered in the appointments list.
 STATUS_FLOW = {
     AppointmentStatus.booked: {
         AppointmentStatus.confirmed,
-        AppointmentStatus.checked_in,
-        AppointmentStatus.in_service,
-        AppointmentStatus.completed,
-        AppointmentStatus.billed,
         AppointmentStatus.cancelled,
         AppointmentStatus.no_show,
     },
@@ -150,14 +149,10 @@ STATUS_FLOW = {
     AppointmentStatus.completed: {AppointmentStatus.billed},
     AppointmentStatus.billed: set(),
     AppointmentStatus.cancelled: {
-        AppointmentStatus.booked,
         AppointmentStatus.confirmed,
-        AppointmentStatus.checked_in,
     },
     AppointmentStatus.no_show: {
-        AppointmentStatus.booked,
         AppointmentStatus.confirmed,
-        AppointmentStatus.checked_in,
     },
 }
 DESK = {Role.platform_admin, Role.super_admin, Role.admin, Role.manager, Role.employee}
@@ -181,11 +176,7 @@ def _money(value) -> float:
 
 def _payable(service: Service) -> float:
     """Amount the guest pays for this service. GST is added only when the listed price excludes it."""
-    price = _money(service.price)
-    rate = _money(service.gst_rate)
-    if bool(service.gst_included) or not rate:
-        return price
-    return round(price * (1 + rate / 100), 2)
+    return gst_payable(service.price, service.gst_rate, bool(service.gst_included))
 
 
 def _with_visit_note(notes: str | None, count: int) -> str | None:
@@ -220,6 +211,25 @@ def _assert_status_change(previous: AppointmentStatus, new: AppointmentStatus) -
         return
     if new not in STATUS_FLOW.get(previous, set()):
         raise Conflict("That status change is not allowed", code="bad_status")
+
+
+ACTION_LEAD = timedelta(minutes=15)
+
+
+def _visit_ended(appt: Appointment) -> bool:
+    return appt.ends_at.astimezone(UTC) <= datetime.now(UTC)
+
+
+def _actions_open(starts_at: datetime) -> bool:
+    return datetime.now(UTC) >= starts_at.astimezone(UTC) - ACTION_LEAD
+
+
+def _mark_missed(appt: Appointment) -> bool:
+    """Guests who never checked in become Didn't arrive after the visit window."""
+    if appt.status in {AppointmentStatus.booked, AppointmentStatus.confirmed} and _visit_ended(appt):
+        appt.status = AppointmentStatus.no_show
+        return True
+    return False
 
 
 async def _customer_for_desk(db: DB, salon: Salon, customer_id: uuid.UUID) -> Customer:
@@ -394,6 +404,7 @@ def _appt_out(
         home_charge_pending=is_home and (hide or not priced),
         notes=appt.notes,
         is_demo=bool(getattr(appt, "is_demo", False)),
+        removed_at=appt.removed_at,
     )
 
 
@@ -466,7 +477,8 @@ async def _overlap(
     pad = timedelta(minutes=30)
     q = select(Appointment).where(
         Appointment.staff_user_id == staff_id,
-        Appointment.status.notin_(list(RELEASED)),
+        Appointment.removed_at.is_(None),
+        Appointment.status.notin_(list(CHAIR_FREE)),
         Appointment.starts_at < ends + pad,
         Appointment.ends_at > starts - pad,
     )
@@ -599,6 +611,23 @@ async def _apply_complete(db: DB, appt: Appointment) -> None:
     if customer is None:
         return
     customer.loyalty_points = (customer.loyalty_points or 0) + 1
+
+
+async def _release_finished_visit(db: DB, appt: Appointment) -> None:
+    """Free the stylist from the actual completion time, not the scheduled end."""
+    siblings = await _visit_rows(db, appt)
+    staff_id = next((row.staff_user_id for row in siblings if row.staff_user_id), None)
+    if staff_id:
+        await _lock_staff_row(db, staff_id)
+    now = datetime.now(UTC)
+    for row in siblings:
+        start = row.starts_at.astimezone(UTC)
+        end = row.ends_at.astimezone(UTC)
+        if end <= now:
+            continue
+        finish = now if now > start else start + timedelta(seconds=1)
+        if finish < end:
+            row.ends_at = finish
 
 
 # ---------- Service categories (master) + services (sub) ----------
@@ -792,7 +821,7 @@ async def create_service(body: ServiceIn, user: CurrentUser, db: DB) -> ServiceO
         duration_minutes=body.duration_minutes,
         price=body.price,
         description=body.description,
-        gst_rate=body.gst_rate,
+        gst_rate=SERVICE_GST_RATE,
         gst_included=body.gst_included,
         for_whom=body.for_whom or infer_for_whom(body.name, category_name),
         is_active=body.is_active,
@@ -840,9 +869,10 @@ async def update_service(service_id: uuid.UUID, body: ServicePatch, user: Curren
         await _ensure_unique_service_name(db, salon.id, data["name"], exclude_id=row.id)
     if "description" in data:
         row.description = data["description"] or None
-    for field in ("name", "duration_minutes", "price", "gst_rate", "gst_included", "for_whom", "is_active", "allow_home_service", "home_charge"):
+    for field in ("name", "duration_minutes", "price", "gst_included", "for_whom", "is_active", "allow_home_service", "home_charge"):
         if field in data and data[field] is not None:
             setattr(row, field, data[field])
+    row.gst_rate = SERVICE_GST_RATE
     await db.flush()
     return await _service_out(row)
 
@@ -907,7 +937,7 @@ async def install_sample_catalogue(
                     category=cat.name,
                     duration_minutes=duration,
                     price=price,
-                    gst_rate=18,
+                    gst_rate=SERVICE_GST_RATE,
                     for_whom=infer_for_whom(name, cat.name),
                     is_active=True,
                 )
@@ -1003,6 +1033,9 @@ async def _customer_outs(db: DB, rows: list[Customer]) -> list[CustomerOut]:
                 email=row.email,
                 notes=row.notes,
                 date_of_birth=row.date_of_birth,
+                anniversary_on=row.anniversary_on,
+                special_on=row.special_on,
+                special_label=row.special_label,
                 allergies=row.allergies,
                 preferences=row.preferences,
                 loyalty_points=row.loyalty_points,
@@ -1075,6 +1108,9 @@ async def create_customer(body: CustomerIn, user: CurrentUser, db: DB) -> Custom
         email=email,
         notes=body.notes,
         date_of_birth=body.date_of_birth,
+        anniversary_on=body.anniversary_on,
+        special_on=body.special_on,
+        special_label=body.special_label,
         allergies=body.allergies,
         preferences=body.preferences,
     )
@@ -1126,7 +1162,7 @@ async def update_customer(customer_id: uuid.UUID, body: CustomerPatch, user: Cur
         for other in same_name:
             if not next_phone or not other.phone or other.phone == next_phone:
                 raise Conflict(f"{other.full_name} is already a customer. A second profile was not saved.", code="customer_exists")
-    for field in ("full_name", "phone", "notes", "date_of_birth", "allergies", "preferences"):
+    for field in ("full_name", "phone", "notes", "date_of_birth", "anniversary_on", "special_on", "special_label", "allergies", "preferences"):
         if field in data:
             setattr(row, field, data[field])
     if "email" in data and data["email"] is not None:
@@ -1559,7 +1595,10 @@ async def list_appointments(
     salon_id: uuid.UUID | None = Query(None, alias="salonId"),
     start: datetime | None = None,
     end: datetime | None = None,
+    removed: bool = Query(False),
 ) -> list[AppointmentOut]:
+    if removed and user.role not in DESK:
+        removed = False
     now = datetime.now(KOLKATA)
     window_start = _aware(start) if start else now - timedelta(days=1)
     window_end = _aware(end) if end else now + timedelta(days=30)
@@ -1570,9 +1609,11 @@ async def list_appointments(
         .join(Service, Service.id == Appointment.service_id)
         .join(Salon, Salon.id == Appointment.salon_id)
         .outerjoin(staff, staff.id == Appointment.staff_user_id)
-        .where(Appointment.starts_at < window_end, Appointment.ends_at > window_start)
+        .where(Appointment.removed_at.is_not(None) if removed else Appointment.removed_at.is_(None))
         .order_by(Appointment.starts_at)
     )
+    if not removed:
+        q = q.where(Appointment.starts_at < window_end, Appointment.ends_at > window_start)
     if user.role == Role.customer:
         await attach_login(db, user)
         q = q.where(Customer.user_id == user.id)
@@ -1594,6 +1635,8 @@ async def list_appointments(
                 return []
             q = q.where(Appointment.salon_id.in_(ids))
     rows = (await db.execute(q.limit(300))).all()
+    for appt, *_rest in rows:
+        _mark_missed(appt)
     return [_appt_out(*row, viewer=user) for row in rows]
 
 
@@ -1907,6 +1950,9 @@ async def _set_visit_status(db: DB, appt: Appointment, new_status: AppointmentSt
     siblings = await _lock_visit(db, appt)
     for row in siblings:
         _assert_status_change(row.status, new_status)
+        # A billed visit stays billed if complete is sent again.
+        if row.status == AppointmentStatus.billed and new_status in {AppointmentStatus.completed, AppointmentStatus.billed}:
+            continue
         row.status = new_status
 
 
@@ -1957,9 +2003,23 @@ async def update_appointment(appointment_id: uuid.UUID, body: AppointmentPatch, 
     if locked is None:
         raise NotFound("Appointment not found")
     appt, customer, service, salon, _staff = await _load_appt(db, appointment_id)
+    if appt.removed_at is not None:
+        raise Conflict("This booking is in Removed", code="removed")
     previous = appt.status
     previous_start = appt.starts_at
     previous_staff = appt.staff_user_id
+    if _mark_missed(appt):
+        await _flush_booking(db)
+        if body.status and body.status != "no_show":
+            raise Conflict("This visit time has passed", code="visit_ended")
+        if body.starts_at is not None or body.staff_user_id is not None:
+            raise Conflict("This visit time has passed", code="visit_ended")
+
+    timed = body.status in {"checked_in", "in_service", "completed", "no_show"} or body.starts_at is not None or body.staff_user_id is not None
+    if user.role != Role.customer and timed and appt.status != AppointmentStatus.booked:
+        visit_start = min(row.starts_at for row in await _visit_rows(db, appt))
+        if not _actions_open(visit_start):
+            raise Conflict("These actions open 15 minutes before the appointment", code="too_early")
 
     if user.role == Role.customer:
         await attach_login(db, user)
@@ -2012,6 +2072,7 @@ async def update_appointment(appointment_id: uuid.UUID, body: AppointmentPatch, 
             and appt.starts_at.astimezone(UTC) > datetime.now(UTC)
         ):
             raise Conflict("This visit has not started yet", code="too_early")
+        await _release_finished_visit(db, appt)
         await _apply_complete(db, appt)
         from app.api.routes.commerce import raise_visit_bill
 
@@ -2039,21 +2100,56 @@ async def update_appointment(appointment_id: uuid.UUID, body: AppointmentPatch, 
 
 
 @router.delete("/appointments/{appointment_id}", status_code=204)
-async def delete_appointment(appointment_id: uuid.UUID, user: CurrentUser, db: DB) -> None:
-    """Hard-remove a booking from the desk list (linked invoices keep history)."""
+async def delete_appointment(
+    appointment_id: uuid.UUID,
+    user: CurrentUser,
+    db: DB,
+    permanent: bool = Query(False),
+) -> None:
+    """Move a booking to Removed. Permanent delete is only allowed from that bin."""
     require_role(user, *DESK)
     appt = await db.get(Appointment, appointment_id)
     if appt is None:
         raise NotFound("Appointment not found")
     await ensure_salon_access(db, user, appt.salon_id)
-    # Clear soft FKs first so older DBs without ON DELETE SET NULL still allow remove.
-    for table in ("invoices", "whatsapp_messages", "whatsapp_threads"):
-        await db.execute(
-            text(f"UPDATE {table} SET appointment_id = NULL WHERE appointment_id = :id"),
-            {"id": appointment_id},
-        )
-    await db.delete(appt)
+    rows = await _visit_rows(db, appt)
+    if not permanent:
+        now = datetime.now(UTC)
+        for row in rows:
+            row.removed_at = now
+        await db.flush()
+        return
+    if any(row.removed_at is None for row in rows):
+        raise Conflict("Move this booking to Removed before deleting it permanently", code="not_removed")
+    for row in rows:
+        for table in ("invoices", "whatsapp_messages", "whatsapp_threads"):
+            await db.execute(
+                text(f"UPDATE {table} SET appointment_id = NULL WHERE appointment_id = :id"),
+                {"id": row.id},
+            )
+        await db.delete(row)
     await db.flush()
+
+
+@router.post("/appointments/{appointment_id}/restore", response_model=AppointmentOut)
+async def restore_appointment(appointment_id: uuid.UUID, user: CurrentUser, db: DB) -> AppointmentOut:
+    """Put a removed booking back on the desk list if the slot is still free."""
+    require_role(user, *DESK)
+    appt = await db.get(Appointment, appointment_id)
+    if appt is None:
+        raise NotFound("Appointment not found")
+    await ensure_salon_access(db, user, appt.salon_id)
+    rows = await _visit_rows(db, appt)
+    if any(row.removed_at is None for row in rows):
+        raise Conflict("This booking is not in Removed", code="not_removed")
+    for row in rows:
+        if row.staff_user_id and row.status not in RELEASED:
+            await _overlap(db, row.staff_user_id, row.starts_at, row.ends_at, place=row.place or "salon", ignore={item.id for item in rows})
+    for row in rows:
+        row.removed_at = None
+    await db.flush()
+    loaded = await _load_appt(db, appt.id)
+    return _appt_out(*loaded, viewer=user)
 
 
 def _ago(moment: datetime) -> str:

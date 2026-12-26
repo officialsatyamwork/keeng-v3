@@ -85,7 +85,7 @@ async def test_catalogue_suggestions_are_templates_and_duplicate_services_are_re
     assert created.json()["description"] == "Classic bob"
     assert created.json()["price"] == 450
     assert created.json()["durationMinutes"] == 45
-    assert created.json()["gstRate"] == 18
+    assert created.json()["gstRate"] == 5
     assert created.json()["gstIncluded"] is True
     assert created.json()["forWhom"] == "all"
 
@@ -103,7 +103,7 @@ async def test_catalogue_suggestions_are_templates_and_duplicate_services_are_re
         },
     )
     assert excluded.status_code == 201, excluded.text
-    assert excluded.json()["gstRate"] == 18
+    assert excluded.json()["gstRate"] == 5
     assert excluded.json()["gstIncluded"] is False
 
     women = await client.post(

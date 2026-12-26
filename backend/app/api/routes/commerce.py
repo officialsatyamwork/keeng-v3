@@ -54,6 +54,10 @@ from app.schemas import (
 )
 from app.services.access import ensure_salon_access, require_role
 from app.services.customers import attach_login, claim_account, ensure_customer_access, reuse_or_create
+from app.services.gst import money as gst_money
+from app.services.gst import net_unit as gst_net_unit
+from app.services.gst import payable as gst_payable
+from app.services.gst import price_lines as gst_price_lines
 from app.services.money import revenue_by_day
 
 router = APIRouter(tags=["commerce"])
@@ -139,6 +143,7 @@ async def _invoice_out(db: DB, invoice: Invoice) -> InvoiceOut:
         number=invoice.number,
         customer_id=invoice.customer_id,
         customer_name=customer.full_name if customer else "Customer",
+        customer_email=customer.email if customer else None,
         appointment_id=invoice.appointment_id,
         status=invoice.status.value,
         pay_method=invoice.pay_method,
@@ -170,28 +175,24 @@ async def _next_number(db: DB, salon_id: uuid.UUID) -> str:
 
 def _net_unit(price: float, rate: float, included: bool) -> float:
     """Bill lines store the price before GST. An included price is split so GST is not added twice."""
-    amount = round(float(price), 2)
-    rate = float(rate or 0)
-    if included and rate:
-        tax = round(amount * rate / (100 + rate), 2)
-        return round(amount - tax, 2)
-    return amount
+    return gst_net_unit(price, rate, included)
 
 
-def _price_lines(raw: list[tuple[float, float, float]], discount_percent: float) -> tuple[float, float, float, list[float]]:
+def _price_lines(raw: list[tuple], discount_percent: float) -> tuple[float, float, float, list[float]]:
     """Return subtotal, discount, gst, and each line total including its GST."""
-    subtotal = round(sum(price * qty for price, qty, _rate in raw), 2)
-    discount = round(subtotal * discount_percent / 100, 2)
-    taxable_base = subtotal - discount
-    totals = []
-    gst = 0.0
-    for price, qty, rate in raw:
-        base = round(price * qty, 2)
-        share = 0 if subtotal == 0 else round(base / subtotal * taxable_base, 2)
-        tax = round(share * rate / 100, 2)
-        gst += tax
-        totals.append(round(share + tax, 2))
-    return subtotal, discount, round(gst, 2), totals
+    return gst_price_lines(raw, discount_percent)
+
+
+def _service_price(service: Service, qty: int = 1) -> tuple:
+    included = bool(service.gst_included)
+    listed = gst_money(float(service.price) * qty) if included else None
+    return (_net_unit(service.price, service.gst_rate, included), qty, float(service.gst_rate), included, listed)
+
+
+def _line_price(line: InvoiceLine, keep_listed: bool) -> tuple:
+    included = bool(getattr(line, "gst_included", False))
+    listed = float(line.line_total) if included and keep_listed else None
+    return (float(line.unit_price), int(line.qty), float(line.gst_rate), included, listed)
 
 
 _VISIT_NOTE = re.compile(r"^__visit:([0-9a-f-]{36})__", re.I)
@@ -225,8 +226,10 @@ async def _reprice_invoice(db: DB, invoice: Invoice) -> None:
     lines = (
         await db.scalars(select(InvoiceLine).where(InvoiceLine.invoice_id == invoice.id))
     ).all()
-    raw = [(float(line.unit_price), int(line.qty), float(line.gst_rate)) for line in lines]
-    subtotal, discount, gst, totals = _price_lines(raw, float(invoice.discount or 0))
+    keep_listed = float(invoice.discount or 0) == 0
+    raw = [_line_price(line, keep_listed) for line in lines]
+    discount_percent = 0 if not invoice.subtotal else round(float(invoice.discount or 0) / float(invoice.subtotal) * 100, 2)
+    subtotal, discount, gst, totals = _price_lines(raw, discount_percent)
     for line, total in zip(lines, totals, strict=False):
         line.line_total = total
     invoice.subtotal = subtotal
@@ -270,7 +273,8 @@ async def raise_visit_bill(db: DB, appt: Appointment) -> Invoice | None:
                         qty=1,
                         unit_price=_net_unit(service.price, service.gst_rate, service.gst_included),
                         gst_rate=service.gst_rate,
-                        line_total=_net_unit(service.price, service.gst_rate, service.gst_included),
+                        gst_included=bool(service.gst_included),
+                        line_total=gst_payable(service.price, service.gst_rate, bool(service.gst_included)),
                         service_id=service.id,
                         staff_user_id=appt.staff_user_id,
                     )
@@ -294,7 +298,7 @@ async def raise_visit_bill(db: DB, appt: Appointment) -> Invoice | None:
         # The salon calculated this visit and typed the amount. That is the bill, not the list price.
         charge = round(sum(float(row.home_charge or 0) for row, _service in home_rows), 2)
         names = " · ".join(dict.fromkeys(service.name for _row, service in home_rows))
-        raw = [(charge, 1, 0.0)]
+        raw = [(charge, 1, 0.0, False, None)]
         subtotal, discount, gst, totals = _price_lines(raw, 0)
         invoice = Invoice(
             tenant_id=primary.tenant_id,
@@ -328,7 +332,7 @@ async def raise_visit_bill(db: DB, appt: Appointment) -> Invoice | None:
         await db.flush()
         return invoice
 
-    raw = [(_net_unit(service.price, service.gst_rate, service.gst_included), 1, float(service.gst_rate)) for _, service in priced]
+    raw = [_service_price(service) for _, service in priced]
     subtotal, discount, gst, totals = _price_lines(raw, 0)
     invoice = Invoice(
         tenant_id=primary.tenant_id,
@@ -353,6 +357,7 @@ async def raise_visit_bill(db: DB, appt: Appointment) -> Invoice | None:
                 qty=1,
                 unit_price=_net_unit(service.price, service.gst_rate, service.gst_included),
                 gst_rate=service.gst_rate,
+                gst_included=bool(service.gst_included),
                 line_total=line_total,
                 service_id=service.id,
                 staff_user_id=row.staff_user_id,
@@ -703,21 +708,25 @@ async def create_invoice(body: InvoiceIn, user: CurrentUser, db: DB) -> InvoiceO
     elif appointment is not None:
         customer = await db.get(Customer, appointment.customer_id)
     elif body.customer_name:
-        customer = await reuse_or_create(db, salon, name=body.customer_name, phone=body.customer_phone)
+        customer = await reuse_or_create(
+            db, salon, name=body.customer_name, phone=body.customer_phone, email=body.customer_email
+        )
     else:
         raise Conflict("Choose a customer or enter a name", code="customer_required")
+    if body.customer_email and not customer.email:
+        customer.email = body.customer_email
     await claim_account(db, customer)
     if appointment is not None and customer.id != appointment.customer_id:
         raise Conflict("This visit belongs to a different customer", code="customer_mismatch")
 
-    priced: list[tuple[float, float, float]] = []
+    priced: list[tuple] = []
     built: list[InvoiceLine] = []
     for item in body.lines:
         if item.kind == "service":
             service = await db.get(Service, item.ref_id)
             if service is None or service.salon_id != salon.id or not service.is_active:
                 raise NotFound("Service not found")
-            priced.append((_net_unit(service.price, service.gst_rate, service.gst_included), item.qty, float(service.gst_rate)))
+            priced.append(_service_price(service, item.qty))
             seller = item.staff_user_id or body.staff_user_id
             if seller is None and appointment is not None and appointment.service_id == service.id:
                 seller = appointment.staff_user_id
@@ -731,6 +740,7 @@ async def create_invoice(body: InvoiceIn, user: CurrentUser, db: DB) -> InvoiceO
                     qty=item.qty,
                     unit_price=_net_unit(service.price, service.gst_rate, service.gst_included),
                     gst_rate=service.gst_rate,
+                    gst_included=bool(service.gst_included),
                     line_total=0,
                     service_id=service.id,
                     staff_user_id=item.shares[0].staff_user_id if splits else seller,
@@ -744,7 +754,7 @@ async def create_invoice(body: InvoiceIn, user: CurrentUser, db: DB) -> InvoiceO
             if product.stock < item.qty:
                 raise Conflict(f"{product.name} only has {product.stock} left", code="out_of_stock")
             product.stock -= item.qty
-            priced.append((float(product.price), item.qty, float(product.gst_rate)))
+            priced.append((float(product.price), item.qty, float(product.gst_rate), False, None))
             built.append(
                 InvoiceLine(
                     kind="product",
@@ -761,7 +771,7 @@ async def create_invoice(body: InvoiceIn, user: CurrentUser, db: DB) -> InvoiceO
         # The amount typed for this home visit replaces the catalogue price.
         charge = float(appointment.home_charge or 0)
         kept_lines: list[InvoiceLine] = []
-        kept_prices: list[tuple[float, float, float]] = []
+        kept_prices: list[tuple] = []
         for line, item in zip(built, priced, strict=True):
             if line.kind == "service":
                 continue
@@ -770,7 +780,7 @@ async def create_invoice(body: InvoiceIn, user: CurrentUser, db: DB) -> InvoiceO
         built = kept_lines
         priced = kept_prices
         visit_service = await db.get(Service, appointment.service_id)
-        priced.append((charge, 1, 0.0))
+        priced.append((charge, 1, 0.0, False, None))
         built.append(
             InvoiceLine(
                 kind="home",
@@ -888,7 +898,8 @@ async def add_invoice_lines(invoice_id: uuid.UUID, body: InvoiceLinesIn, user: C
     salon = await ensure_salon_access(db, user, invoice.salon_id)
     appointment = await db.get(Appointment, invoice.appointment_id) if invoice.appointment_id else None
     existing = (await db.scalars(select(InvoiceLine).where(InvoiceLine.invoice_id == invoice.id))).all()
-    priced = [(float(line.unit_price), line.qty, float(line.gst_rate)) for line in existing]
+    keep_listed = float(invoice.discount or 0) == 0
+    priced = [_line_price(line, keep_listed) for line in existing]
     for item in body.lines:
         if item.kind == "service":
             service = await db.get(Service, item.ref_id)
@@ -907,12 +918,13 @@ async def add_invoice_lines(invoice_id: uuid.UUID, body: InvoiceLinesIn, user: C
                 qty=item.qty,
                 unit_price=_net_unit(service.price, service.gst_rate, service.gst_included),
                 gst_rate=service.gst_rate,
+                gst_included=bool(service.gst_included),
                 line_total=0,
                 service_id=service.id,
                 staff_user_id=item.shares[0].staff_user_id if splits else seller,
                 splits=splits or None,
             )
-            priced.append((_net_unit(service.price, service.gst_rate, service.gst_included), item.qty, float(service.gst_rate)))
+            priced.append(_service_price(service, item.qty))
         else:
             product = await db.get(Product, item.ref_id)
             if product is None or product.salon_id != salon.id or not product.is_active:
@@ -931,7 +943,7 @@ async def add_invoice_lines(invoice_id: uuid.UUID, body: InvoiceLinesIn, user: C
                 product_id=product.id,
                 staff_user_id=item.staff_user_id or body.staff_user_id,
             )
-            priced.append((float(product.price), item.qty, float(product.gst_rate)))
+            priced.append((float(product.price), item.qty, float(product.gst_rate), False, None))
         db.add(line)
         existing.append(line)
     discount_percent = 0 if invoice.subtotal == 0 else round(float(invoice.discount) / float(invoice.subtotal) * 100, 2)

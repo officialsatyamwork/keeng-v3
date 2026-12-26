@@ -807,7 +807,13 @@ async def _free_staff(db: AsyncSession, salon: Salon, service: Service, starts: 
         clash = await db.scalar(
             select(Appointment.id).where(
                 Appointment.staff_user_id == person.id,
-                Appointment.status.notin_([AppointmentStatus.cancelled, AppointmentStatus.no_show]),
+                Appointment.removed_at.is_(None),
+                Appointment.status.notin_([
+                    AppointmentStatus.cancelled,
+                    AppointmentStatus.no_show,
+                    AppointmentStatus.completed,
+                    AppointmentStatus.billed,
+                ]),
                 Appointment.starts_at < ends,
                 Appointment.ends_at > starts,
             )
@@ -980,7 +986,12 @@ async def _book_or_move(
                 select(Appointment.id).where(
                     Appointment.staff_user_id == staff.id,
                     Appointment.id != appt.id,
-                    Appointment.status.notin_([AppointmentStatus.cancelled, AppointmentStatus.no_show]),
+                    Appointment.status.notin_([
+                        AppointmentStatus.cancelled,
+                        AppointmentStatus.no_show,
+                        AppointmentStatus.completed,
+                        AppointmentStatus.billed,
+                    ]),
                     Appointment.starts_at < ends,
                     Appointment.ends_at > starts,
                 )
@@ -1301,6 +1312,7 @@ async def _due_reminders(db: AsyncSession, salon: Salon, messaging: SalonMessagi
             .join(Service, Service.id == Appointment.service_id)
             .where(
                 Appointment.salon_id == salon.id,
+                Appointment.removed_at.is_(None),
                 Appointment.status.in_([AppointmentStatus.booked, AppointmentStatus.confirmed]),
                 Appointment.starts_at > now,
                 Appointment.starts_at <= until,

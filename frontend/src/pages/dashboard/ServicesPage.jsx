@@ -339,7 +339,7 @@ export default function ServicesPage() {
 
   return (
     <div className="space-y-4">
-      <p className="text-[13px] text-fg-muted">Each service price can include GST or exclude GST. Including GST is the default.</p>
+      <p className="text-[13px] text-fg-muted">Salon services use 5% GST. Each price can include GST or exclude GST. Including GST is the default.</p>
       {publicUrl && (
         <div className="rounded-2xl p-4 flex flex-wrap items-center gap-4" style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}>
           {qr ? <img src={qr} alt="Customer catalogue QR" className="w-[84px] h-[84px] rounded-xl" /> : <div className="w-[84px] h-[84px] rounded-xl" style={{ background: 'var(--surface)' }} />}

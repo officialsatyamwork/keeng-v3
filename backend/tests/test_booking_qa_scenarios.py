@@ -2,12 +2,12 @@
 
 import asyncio
 import uuid
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.db.session import get_sessionmaker
 from app.models import Appointment, Customer, Service
@@ -178,8 +178,8 @@ async def test_scenario_2_multiple_services_duration_and_gst(client):
     assert len(listed) == 3
     assert sum(row["durationMinutes"] for row in listed) == 90
     assert [row["price"] for row in listed] == [500, 200, 1000]
-    assert [row["payable"] for row in listed] == [500, 236, 1000]
-    assert sum(row["payable"] for row in listed) == 1736
+    assert [row["payable"] for row in listed] == [500, 210, 1000]
+    assert sum(row["payable"] for row in listed) == 1710
     times = [
         datetime.fromisoformat(row["startsAt"]).astimezone(KOLKATA).strftime("%H:%M")
         for row in listed
@@ -426,6 +426,15 @@ async def test_scenario_7_reschedule_releases_old_slot(client):
         ),
     )
     assert booked.status_code == 201, booked.text
+    start = datetime.now(UTC) + timedelta(minutes=10)
+    async with get_sessionmaker()() as db:
+        first = await db.scalar(text("SELECT min(starts_at) FROM appointments WHERE salon_id = :salon"), {"salon": salon["id"]})
+        delta = start - first
+        await db.execute(
+            text("UPDATE appointments SET starts_at = starts_at + :delta, ends_at = ends_at + :delta WHERE salon_id = :salon"),
+            {"delta": delta, "salon": salon["id"]},
+        )
+        await db.commit()
     moved = await client.patch(
         f"{API}/appointments/{booked.json()['id']}",
         headers=headers,

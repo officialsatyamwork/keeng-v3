@@ -112,7 +112,7 @@ async def _seed_catalogue(db, salon: Salon) -> dict[str, Service]:
                 category=cat.name,
                 duration_minutes=duration,
                 price=price,
-                gst_rate=18,
+                gst_rate=5,
                 is_active=True,
             )
             db.add(row)
