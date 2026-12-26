@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from app.services.uploads import uploads_root
-from tests.conftest import API, auth, register_owner
+from tests.conftest import API, auth, invite_and_accept, register_owner
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -113,6 +113,20 @@ async def test_trial_salon_can_replace_its_logo(client):
     served = await client.get(uploaded.json()["logoUrl"])
     assert served.status_code == 200
     assert served.content == _PNG
+
+
+async def test_super_admin_cannot_change_salon_logo(client):
+    owner = await register_owner(client, email="logo-lock-owner@glow.in", phone="9000008700")
+    salon_id = owner["user"]["salons"][0]["id"]
+    admin = await invite_and_accept(
+        client, owner["accessToken"], email="logo-lock-sa@glow.in", role="super_admin", salon_ids=[salon_id]
+    )
+    blocked = await client.post(
+        f"{API}/salons/{salon_id}/logo",
+        headers=auth(admin["token"]),
+        json={"logoDataUrl": _data_url(_PNG)},
+    )
+    assert blocked.status_code == 403, blocked.text
 
 
 async def test_logo_upload_rejects_non_image_bytes(client):

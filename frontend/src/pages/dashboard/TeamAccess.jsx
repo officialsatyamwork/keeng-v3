@@ -722,7 +722,7 @@ export default function TeamAccess() {
               <p className="text-[13px] text-fg-2 mt-1.5">
                 {confirm.type === 'delete'
                   ? (confirm.user.role === 'super_admin'
-                    ? `Delete ${confirm.user.fullName || confirm.user.email} from the database? Their admins, managers, employees, and staff will also be deleted. This cannot be undone.`
+                    ? `Delete ${confirm.user.fullName || confirm.user.email} from the database? Their admins, managers, employees, and staff will also be deleted, and this salon catalogue will be cleared. This cannot be undone.`
                     : `Delete ${confirm.user.fullName || confirm.user.email} from the database? This cannot be undone.`)
                   : confirm.type === 'remove'
                     ? `Remove salon access for ${confirm.user.fullName || confirm.user.email} and move them to Removed? You can enable them again from that tab.`

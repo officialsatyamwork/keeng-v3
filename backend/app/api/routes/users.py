@@ -23,6 +23,7 @@ from app.services.access import accessible_salon_ids, ensure_phone_available, is
 from app.services.audit import audit
 from app.services.ids import allocate_user_hex, ensure_full_user_hex, normalize_hex_query, role_kind
 from app.services.phones import apply_owner_phone_to_salons
+from app.services.salon_reset import reset_salon_setup, salon_has_super_admin
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -342,6 +343,10 @@ async def create_user(body: UserCreateIn, actor: CurrentUser, request: Request, 
         salon_ids = await _check_salons(db, actor, role, body.salon_ids)
 
     tenant_id = await _tenant_id_for_salons(db, actor, salon_ids)
+    if role == Role.super_admin:
+        leftover = [sid for sid in salon_ids if not await salon_has_super_admin(db, sid)]
+        if leftover:
+            await reset_salon_setup(db, leftover)
     onboarding = bool(body.onboarding)
     if onboarding:
         from app.services.entitlements import salon_onboarding_open
@@ -567,11 +572,14 @@ async def delete_user(user_id: uuid.UUID, actor: CurrentUser, request: Request, 
     if target.is_active:
         raise AppError("Move this account to Removed before deleting it permanently", code="not_removed")
 
+    salon_ids = await _salon_ids_for_super_admin_group(db, target) if target.role == Role.super_admin else []
     team = await _team_under_super_admin(db, target) if target.role == Role.super_admin else []
     for member in team:
         await _purge_user(db, actor, request, member)
     await db.flush()
     await _purge_user(db, actor, request, target, with_team=bool(team))
+    if salon_ids:
+        await reset_salon_setup(db, salon_ids)
     await db.commit()
 
 

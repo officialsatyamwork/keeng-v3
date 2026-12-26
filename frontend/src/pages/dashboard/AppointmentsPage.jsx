@@ -899,7 +899,7 @@ export default function AppointmentsPage() {
                           <button
                             type="button"
                             onClick={() => row.customerId && navigate(`${deskTo('/customers')}?customerId=${row.customerId}`)}
-                            className="text-[14px] font-semibold text-fg truncate text-left max-w-full"
+                            className="text-[14px] font-semibold text-fg truncate text-left max-w-full cursor-pointer"
                           >
                             {row.customerName}
                             {isFreshRow(row) && <span className="ml-1.5 text-[11px] font-semibold" style={{ color: 'var(--brand)' }}>New</span>}

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { motion } from 'framer-motion'
-import { Save, Building2, Bell, Lock, Users, Loader2, UserRound } from 'lucide-react'
+import { Save, Building2, Bell, Lock, Users, Loader2, UserRound, ImagePlus } from 'lucide-react'
 import { get, patch, post, put } from '../../lib/api'
 import { useAuth } from '../../store/auth'
 import { passwordError } from '../../lib/password'
@@ -10,7 +10,7 @@ import TeamAccess from './TeamAccess'
 
 const allTabs = [
   { id: 'profile', label: 'My details', icon: UserRound, roles: ['customer'] },
-  { id: 'business', label: 'Business Profile', icon: Building2, roles: ['super_admin', 'admin'] },
+  { id: 'business', label: 'Business Profile', icon: Building2, roles: ['platform_admin', 'super_admin', 'admin'] },
   { id: 'team', label: 'Team & Access', icon: Users, roles: ['platform_admin', 'super_admin', 'admin', 'manager'] },
   { id: 'notifications', label: 'Notifications', icon: Bell, roles: ['platform_admin', 'super_admin', 'admin'] },
   { id: 'security', label: 'Security', icon: Lock, roles: ['platform_admin', 'super_admin', 'admin', 'manager', 'employee', 'staff', 'customer'] },
@@ -24,6 +24,29 @@ const businessFields = [
   { key: 'gst', label: 'GST Number' },
   { key: 'currency', label: 'Currency' },
 ]
+
+const MAX_LOGO_BYTES = 1_500_000
+
+function readLogoFile(file) {
+  return new Promise((resolve, reject) => {
+    if (!file) {
+      resolve(null)
+      return
+    }
+    if (!/^image\/(png|jpe?g|webp)$/i.test(file.type)) {
+      reject(new Error('Use a PNG, JPG, or WebP logo'))
+      return
+    }
+    if (file.size > MAX_LOGO_BYTES) {
+      reject(new Error('Logo must be under 1.5 MB'))
+      return
+    }
+    const reader = new FileReader()
+    reader.onload = () => resolve(reader.result)
+    reader.onerror = () => reject(new Error('Could not read that image'))
+    reader.readAsDataURL(file)
+  })
+}
 
 const notificationFields = [
   { key: 'appointmentReminders', label: 'Appointment Reminders', desc: 'Send reminders to customers before appointments' },
@@ -74,6 +97,12 @@ export default function SettingsPage() {
   const [homeSalonId, setHomeSalonId] = useState('')
   const [offersHome, setOffersHome] = useState(true)
   const [homeSaving, setHomeSaving] = useState(false)
+  const [logoBroken, setLogoBroken] = useState(false)
+  const [logoSaving, setLogoSaving] = useState(false)
+  const [logoNote, setLogoNote] = useState('')
+  const bootstrap = useAuth(s => s.bootstrap)
+  const logoSalon = homeSalon
+  const logoUrl = logoSalon?.logoUrl || null
 
   useEffect(() => {
     setError(''); setFieldErrors({}); setSaved(false)
@@ -180,6 +209,56 @@ export default function SettingsPage() {
               <h3 className="font-bold text-fg">Business information</h3>
               {readOnly && <p className="text-fg-muted text-xs mt-1">Only the platform admin can change these details.</p>}
             </div>
+            {logoSalon && (
+              <div className="flex flex-wrap items-center gap-3">
+                <span
+                  className="flex items-center justify-center overflow-hidden flex-shrink-0"
+                  style={{ width: 56, height: 56, borderRadius: 14, background: 'var(--surface)', border: '1px solid var(--card-border)' }}
+                >
+                  {logoUrl && !logoBroken
+                    ? <img src={logoUrl} alt="" className="w-full h-full object-cover" onError={() => setLogoBroken(true)} />
+                    : <ImagePlus size={18} />}
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-fg">Salon logo</p>
+                  {isOwner ? (
+                    <label className="btn-primary inline-flex px-3 py-1.5 rounded-lg text-[12px] cursor-pointer mt-1.5">
+                      {logoSaving ? 'Saving…' : (logoUrl && !logoBroken ? 'Change logo' : 'Upload logo')}
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        className="hidden"
+                        disabled={logoSaving}
+                        onChange={async e => {
+                          const file = e.target.files?.[0]
+                          e.target.value = ''
+                          if (!file || !logoSalon.id) return
+                          setLogoSaving(true)
+                          setError('')
+                          setLogoNote('')
+                          try {
+                            const logoDataUrl = await readLogoFile(file)
+                            if (!logoDataUrl) return
+                            await post(`/salons/${logoSalon.id}/logo`, { logoDataUrl })
+                            await bootstrap()
+                            setLogoBroken(false)
+                            setLogoNote('Saved. This logo shows on the catalogue and in the desk avatar.')
+                          } catch (err) {
+                            setError(err.message || 'Could not save the logo')
+                          } finally {
+                            setLogoSaving(false)
+                          }
+                        }}
+                      />
+                    </label>
+                  ) : (
+                    <p className="text-fg-muted text-xs mt-1">Only the platform admin can change this logo.</p>
+                  )}
+                  {isOwner && <p className="text-fg-muted text-xs mt-1">PNG, JPG or WebP · max 1.5 MB.</p>}
+                  {logoNote && <p className="text-xs mt-1" style={{ color: 'var(--success)' }}>{logoNote}</p>}
+                </div>
+              </div>
+            )}
             {isOwner && (
               <div>
                 <label className="text-sm text-fg-2 block mb-1" htmlFor="owner-phone">Your sign-in phone</label>

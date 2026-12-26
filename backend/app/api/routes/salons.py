@@ -170,7 +170,7 @@ async def get_salon(salon_id: uuid.UUID, user: CurrentUser, db: DB) -> SalonOut:
 @router.post("/{salon_id}/logo", response_model=SalonOut)
 async def upload_salon_logo(salon_id: uuid.UUID, body: SalonLogoIn, user: CurrentUser, request: Request, db: DB) -> SalonOut:
     """Replace this salon's logo. The file is stored under uploads/salons/{salon_id}.*."""
-    require_role(user, Role.platform_admin, Role.super_admin, Role.admin)
+    require_role(user, Role.platform_admin)
     salon = await ensure_salon_access(db, user, salon_id)
     salon.logo_url = save_salon_logo_data_url(body.logo_data_url, salon_id=salon.id)
     await db.flush()

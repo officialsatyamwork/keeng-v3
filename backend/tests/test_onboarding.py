@@ -207,6 +207,114 @@ async def test_new_platform_salon_waits_for_trial_and_onboarding_writes(client):
     assert leftover.json()["hasDemoData"] is False
 
 
+async def test_permanent_delete_resets_catalogue_for_same_gmail(client):
+    master = await _master(client)
+    owner = await _invite_salon_owner(client, master["accessToken"])
+    headers = auth(owner["token"])
+    created = await client.post(
+        f"{API}/services",
+        headers=headers,
+        json={
+            "salonId": owner["salonId"],
+            "name": "Men's Haircut",
+            "category": "Haircuts",
+            "durationMinutes": 30,
+            "price": 99,
+        },
+    )
+    assert created.status_code == 201, created.text
+
+    sa_id = owner["user"]["id"]
+    cleared = await client.put(
+        f"{API}/users/{sa_id}/salons",
+        headers=auth(master["accessToken"]),
+        json={"salonIds": []},
+    )
+    assert cleared.status_code == 200, cleared.text
+    removed = await client.patch(
+        f"{API}/users/{sa_id}",
+        headers=auth(master["accessToken"]),
+        json={"isActive": False},
+    )
+    assert removed.status_code == 200, removed.text
+    gone = await client.delete(f"{API}/users/{sa_id}", headers=auth(master["accessToken"]))
+    assert gone.status_code == 204, gone.text
+
+    leftover = await client.get(
+        f"{API}/services",
+        headers=auth(master["accessToken"]),
+        params={"salonId": owner["salonId"]},
+    )
+    assert leftover.status_code == 200, leftover.text
+    assert leftover.json() == []
+
+    again = await client.post(
+        f"{API}/users",
+        headers=auth(master["accessToken"]),
+        json={
+            "fullName": "Asha Owner",
+            "email": "asha-owner@lotus.glow.in",
+            "phone": "9123456702",
+            "role": "super_admin",
+            "salonIds": [owner["salonId"]],
+            "branchLimit": 1,
+        },
+    )
+    assert again.status_code == 201, again.text
+    token = last_token_from_email()
+    accepted = await client.post(
+        f"{API}/auth/accept-invite",
+        json={"token": token, "password": PASSWORD, "salonName": "Lotus Studio"},
+    )
+    assert accepted.status_code == 200, accepted.text
+    client.cookies.clear()
+    fresh = auth(accepted.json()["accessToken"])
+    services = await client.get(f"{API}/services", headers=fresh, params={"salonId": owner["salonId"]})
+    assert services.status_code == 200, services.text
+    assert services.json() == []
+    setup = await client.get(f"{API}/onboarding", headers=fresh)
+    assert setup.status_code == 200, setup.text
+    assert setup.json()["services"] == []
+    me = await client.get(f"{API}/auth/me", headers=fresh)
+    assert me.json()["subscription"]["trialActivated"] is False
+
+
+async def test_onboarding_clears_catalogue_left_from_deleted_super_admin(client):
+    from datetime import timedelta
+    from uuid import UUID
+
+    from app.db.session import get_sessionmaker
+    from app.models import Service, User
+
+    master = await _master(client)
+    owner = await _invite_salon_owner(client, master["accessToken"])
+    headers = auth(owner["token"])
+    created = await client.post(
+        f"{API}/services",
+        headers=headers,
+        json={
+            "salonId": owner["salonId"],
+            "name": "Old Haircut",
+            "category": "Haircuts",
+            "durationMinutes": 30,
+            "price": 99,
+        },
+    )
+    assert created.status_code == 201, created.text
+
+    async with get_sessionmaker()() as db:
+        user = await db.get(User, UUID(owner["user"]["id"]))
+        service = await db.get(Service, UUID(created.json()["id"]))
+        service.created_at = user.created_at - timedelta(days=2)
+        await db.commit()
+
+    setup = await client.get(f"{API}/onboarding", headers=headers)
+    assert setup.status_code == 200, setup.text
+    assert setup.json()["services"] == []
+    services = await client.get(f"{API}/services", headers=headers, params={"salonId": owner["salonId"]})
+    assert services.json() == []
+
+
 async def test_register_owner_still_starts_trial_immediately(client):
     from tests.conftest import register_owner
 

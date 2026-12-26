@@ -16,6 +16,7 @@ from app.schemas import Camel
 from app.services.access import accessible_salon_ids, require_role
 from app.services.audit import audit
 from app.services.entitlements import ensure_subscription, refresh_status
+from app.services.salon_reset import reset_salon_setup, salon_has_setup_before
 from app.services.subscriptions import activate_trial_for_tenant
 
 router = APIRouter(prefix="/onboarding", tags=["onboarding"])
@@ -193,6 +194,13 @@ async def _payload(db: DB, user: User) -> dict:
 @router.get("")
 async def get_onboarding(user: CurrentUser, db: DB) -> dict:
     _require_owner(user)
+    if user.terms_accepted_at is None:
+        salon = await _salon_for(db, user)
+        if await salon_has_setup_before(db, salon.id, user.created_at):
+            await reset_salon_setup(db, [salon.id])
+            user.onboarding_step = 3
+            user.onboarding_draft = None
+            await db.flush()
     return await _payload(db, user)
 
 

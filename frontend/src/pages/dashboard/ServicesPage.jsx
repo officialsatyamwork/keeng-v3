@@ -263,7 +263,7 @@ export default function ServicesPage() {
   const [phoneNote, setPhoneNote] = useState('')
   const bootstrap = useAuth(s => s.bootstrap)
   const canEdit = role !== 'staff'
-  const canEditLogo = ['platform_admin', 'super_admin', 'admin'].includes(role)
+  const canEditLogo = role === 'platform_admin'
   const currentBg = catalogueBackground(salon?.catalogueBg)
   const logoKey = `${salon?.id || ''}:${salon?.logoUrl || ''}`
   const logoBroken = logoBrokenFor === logoKey
