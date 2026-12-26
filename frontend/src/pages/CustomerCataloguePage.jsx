@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useParams, useSearchParams } from 'react-router-dom'
-import { ArrowRight, Clock, Heart, MapPin, Menu, Navigation, Phone, Scissors, Search, Share2, ShieldCheck, ShoppingCart, X } from 'lucide-react'
+import { ArrowRight, ChevronDown, Clock, Heart, MapPin, Menu, Navigation, Phone, Scissors, Search, Share2, ShieldCheck, ShoppingCart, X } from 'lucide-react'
 import { get, post } from '../lib/api'
 import { categoryIcon, categoryShortName, matchesAudience } from '../data/serviceCatalogue'
 import { catalogueBackground } from '../data/catalogueBackgrounds'
 import { catalogueKey } from '../lib/paths'
-import { slotClosedLabel } from '../lib/slots'
+import { hasOpenSlot, nextDayWithHours, slotClosedLabel } from '../lib/slots'
 import haircutImg from '../assets/catalogue/haircut.jpg'
 import haircut2Img from '../assets/catalogue/haircut-2.jpg'
 import washImg from '../assets/catalogue/wash.jpg'
@@ -20,6 +21,127 @@ import makeupImg from '../assets/catalogue/makeup.jpg'
 import packageImg from '../assets/catalogue/package.jpg'
 
 const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 })
+const clock = iso => (iso ? new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : '')
+const staffNote = person => (
+  person.status === 'busy'
+    ? `Available after ${clock(person.endsAt) || '—'}`
+    : person.nextStartsAt
+      ? `Available now · next at ${clock(person.nextStartsAt)}`
+      : 'Available now'
+)
+const staffTone = person => (person?.status === 'busy' ? '#B42318' : '#067647')
+const staffLabel = person => (person?.status === 'busy' ? 'In service' : 'Available')
+
+function CatalogueStaffSelect({ value, onChange, people, anyLabel }) {
+  const [open, setOpen] = useState(false)
+  const [menu, setMenu] = useState(null)
+  const root = useRef(null)
+  const list = useRef(null)
+  const selected = people.find(person => String(person.userId) === String(value))
+  const placeMenu = () => {
+    const box = root.current?.getBoundingClientRect()
+    if (!box) return
+    setMenu({ top: box.bottom + 4, left: box.left, width: box.width })
+  }
+  useEffect(() => {
+    if (!open) return
+    placeMenu()
+    const close = event => {
+      if (root.current?.contains(event.target) || list.current?.contains(event.target)) return
+      setOpen(false)
+    }
+    window.addEventListener('mousedown', close)
+    window.addEventListener('resize', placeMenu)
+    window.addEventListener('scroll', placeMenu, true)
+    return () => {
+      window.removeEventListener('mousedown', close)
+      window.removeEventListener('resize', placeMenu)
+      window.removeEventListener('scroll', placeMenu, true)
+    }
+  }, [open])
+  const pick = next => {
+    onChange(next)
+    setOpen(false)
+  }
+  return (
+    <div ref={root} className="relative mt-1.5">
+      <button
+        type="button"
+        onClick={() => setOpen(current => !current)}
+        className="w-full rounded-xl px-3 py-2.5 text-sm text-left flex items-center justify-between gap-2"
+        style={{ border: '1px solid #E5E5E4', background: '#fff' }}
+      >
+        {selected ? (
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center justify-between gap-2">
+              <span className="font-semibold truncate">{selected.fullName}{selected.jobTitle ? ` · ${selected.jobTitle}` : ''}</span>
+              <span className="text-[12px] font-semibold flex-shrink-0" style={{ color: staffTone(selected) }}>{staffLabel(selected)}</span>
+            </span>
+            <span className="block text-[11.5px] mt-0.5 truncate" style={{ color: '#5C5C5A' }}>{staffNote(selected)}</span>
+          </span>
+        ) : (
+          <span className="min-w-0 truncate">{anyLabel}</span>
+        )}
+        <ChevronDown size={16} className={`flex-shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && menu && createPortal(
+        <div
+          ref={list}
+          className="rounded-2xl p-1.5 shadow-lg space-y-1"
+          style={{ position: 'fixed', top: menu.top, left: menu.left, width: menu.width, zIndex: 80, background: '#fff', border: '1px solid #E5E5E4' }}
+        >
+          <button
+            type="button"
+            onClick={() => pick('any')}
+            className="w-full text-left rounded-xl px-3 py-2.5"
+            style={value === 'any'
+              ? { background: '#111', color: '#fff' }
+              : { background: '#F7F7F6', color: '#111' }}
+          >
+            <span className="block text-[13px] font-semibold">{anyLabel}</span>
+            <span className="block text-[11.5px] mt-0.5" style={{ color: value === 'any' ? 'rgba(255,255,255,0.72)' : '#5C5C5A' }}>We pick an available stylist</span>
+          </button>
+          {people.map(person => {
+            const on = String(value) === String(person.userId)
+            const busy = person.status === 'busy'
+            return (
+              <button
+                type="button"
+                key={person.userId}
+                onClick={() => pick(person.userId)}
+                className="w-full text-left rounded-xl px-3 py-2.5"
+                style={on
+                  ? { background: '#111', color: '#fff' }
+                  : { background: '#fff', border: '1px solid #EFEFED' }}
+              >
+                <span className="flex items-center justify-between gap-2">
+                  <span className="text-[13px] font-semibold truncate">{person.fullName}{person.jobTitle ? ` · ${person.jobTitle}` : ''}</span>
+                  <span
+                    className="text-[11px] font-semibold px-2 py-0.5 rounded-full flex-shrink-0"
+                    style={on
+                      ? { background: 'rgba(255,255,255,0.14)', color: '#fff' }
+                      : { background: busy ? 'rgba(180,35,24,0.12)' : 'rgba(6,118,71,0.12)', color: staffTone(person) }}
+                  >
+                    {staffLabel(person)}
+                  </span>
+                </span>
+                <span
+                  className="inline-flex mt-1.5 text-[11px] font-medium px-2 py-0.5 rounded-md"
+                  style={on
+                    ? { background: 'rgba(255,255,255,0.12)', color: 'rgba(255,255,255,0.86)' }
+                    : { background: busy ? 'rgba(180,35,24,0.08)' : 'rgba(6,118,71,0.08)', color: busy ? '#B42318' : '#067647' }}
+                >
+                  {staffNote(person)}
+                </span>
+              </button>
+            )
+          })}
+        </div>,
+        document.body,
+      )}
+    </div>
+  )
+}
 
 function linePayable(row) {
   const price = Number(row?.price) || 0
@@ -117,8 +239,12 @@ function salonStatus(salon) {
   const opens = clockMinutes(salon?.opensAt)
   const closes = clockMinutes(salon?.closesAt)
   if (opens == null || closes == null) return null
+  const today = new Date()
+  const weekday = (today.getDay() + 6) % 7
+  const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+  const closedToday = (salon.closedWeekdays || []).map(Number).includes(weekday) || (salon.closedDates || []).includes(iso)
   const now = minutesNow()
-  const open = opens === closes ? true : opens < closes ? now >= opens && now < closes : now >= opens || now < closes
+  const open = !closedToday && (opens === closes ? true : opens < closes ? now >= opens && now < closes : now >= opens || now < closes)
   return {
     open,
     label: open ? 'Open' : 'Closed',
@@ -192,6 +318,7 @@ function CatalogueBooking({ token, salon, homeService, services, onClose, onBook
   const [customerEmail, setCustomerEmail] = useState('')
   const [notes, setNotes] = useState('')
   const [slotDay, setSlotDay] = useState(() => dayOptions()[0].key)
+  const skipFullDay = useRef(true)
   const [slots, setSlots] = useState([])
   const [chosen, setChosen] = useState(null)
   const [error, setError] = useState('')
@@ -228,9 +355,27 @@ function CatalogueBooking({ token, salon, homeService, services, onClose, onBook
     serviceIds.slice(1).forEach(id => params.append('alsoServiceId', id))
     if (staffUserId !== 'any') params.set('staffUserId', staffUserId)
     get(`/public/catalogue/${encodeURIComponent(token)}/slots?${params}`, { auth: false })
-      .then(data => { setSlots(data) })
+      .then(data => {
+        setSlots(data)
+        if (skipFullDay.current && slotDay === dayOptions()[0].key && !hasOpenSlot(data)) {
+          const next = nextDayWithHours(dayOptions(), slotDay)
+          if (next !== slotDay) {
+            skipFullDay.current = false
+            setChosen(null)
+            setSlotDay(next)
+            return
+          }
+        }
+        skipFullDay.current = false
+      })
       .catch(err => setError(err.message || 'Could not load times'))
   }, [step, token, salon.id, serviceKey, staffUserId, place, slotDay, totalMinutes, slotTick])
+
+  useEffect(() => {
+    if (step !== 2) return
+    const timer = setInterval(() => setSlotTick(n => n + 1), 20000)
+    return () => clearInterval(timer)
+  }, [step])
 
   const detailsError = () => {
     if (!customerName.trim()) return 'Enter your name'
@@ -312,15 +457,15 @@ function CatalogueBooking({ token, salon, homeService, services, onClose, onBook
 
             {step === 1 && (
               <>
-                <label className="block">
+                <div>
                   <span className="text-[12px] font-medium">Stylist</span>
-                  <select className="mt-1.5 w-full rounded-xl px-3 py-2.5 text-sm" style={{ border: '1px solid #E5E5E4' }} value={staffUserId} onChange={e => setStaffUserId(e.target.value)}>
-                    <option value="any">{place === 'home' ? 'Any stylist free for home' : 'Any available'}</option>
-                    {people.map(person => (
-                      <option key={person.userId} value={person.userId}>{person.fullName}{person.jobTitle ? ` · ${person.jobTitle}` : ''}</option>
-                    ))}
-                  </select>
-                </label>
+                  <CatalogueStaffSelect
+                    value={staffUserId}
+                    onChange={setStaffUserId}
+                    people={[...people].sort((a, b) => Number(a.status === 'busy') - Number(b.status === 'busy'))}
+                    anyLabel={place === 'home' ? 'Any stylist free for home' : 'Any available'}
+                  />
+                </div>
 
                 {homeAllowed && (
                   <div>
@@ -387,7 +532,7 @@ function CatalogueBooking({ token, salon, homeService, services, onClose, onBook
               <>
                 <label className="block">
                   <span className="text-[12px] font-medium">Date</span>
-                  <select className="mt-1.5 w-full rounded-xl px-3 py-2.5 text-sm" style={{ border: '1px solid #E5E5E4' }} value={slotDay} onChange={e => { setSlotDay(e.target.value); setChosen(null) }}>
+                  <select className="mt-1.5 w-full rounded-xl px-3 py-2.5 text-sm" style={{ border: '1px solid #E5E5E4' }} value={slotDay} onChange={e => { skipFullDay.current = false; setSlotDay(e.target.value); setChosen(null) }}>
                     {dayOptions().map(day => <option key={day.key} value={day.key}>{day.label}</option>)}
                   </select>
                 </label>

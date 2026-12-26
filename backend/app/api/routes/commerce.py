@@ -137,6 +137,10 @@ async def _invoice_out(db: DB, invoice: Invoice) -> InvoiceOut:
             .order_by(InvoiceLine.name)
         )
     ).all()
+    source = None
+    if invoice.appointment_id:
+        appt = await db.get(Appointment, invoice.appointment_id)
+        source = appt.source.value if appt and appt.source else None
     return InvoiceOut(
         id=invoice.id,
         salon_id=invoice.salon_id,
@@ -145,6 +149,7 @@ async def _invoice_out(db: DB, invoice: Invoice) -> InvoiceOut:
         customer_name=customer.full_name if customer else "Customer",
         customer_email=customer.email if customer else None,
         appointment_id=invoice.appointment_id,
+        source=source,
         status=invoice.status.value,
         pay_method=invoice.pay_method,
         subtotal=_money(invoice.subtotal),
@@ -1101,6 +1106,19 @@ async def send_campaign(campaign_id: uuid.UUID, user: CurrentUser, db: DB) -> Ca
 # ---------- Reports ----------
 
 
+async def _source_counts(db: DB, salon_ids: list[uuid.UUID], start: datetime) -> list[dict]:
+    if not salon_ids:
+        return []
+    rows = (
+        await db.execute(
+            select(Appointment.source, func.count())
+            .where(Appointment.salon_id.in_(salon_ids), Appointment.starts_at >= start, Appointment.removed_at.is_(None))
+            .group_by(Appointment.source)
+        )
+    ).all()
+    return [{"source": (source.value if source else "desk"), "count": count} for source, count in rows]
+
+
 @router.get("/reports", response_model=ReportsOut)
 async def reports(
     user: CurrentUser,
@@ -1187,4 +1205,5 @@ async def reports(
         invoices=len(paid),
         customers=customers,
         appointments=appointments,
+        sources=await _source_counts(db, salon_ids, start),
     )

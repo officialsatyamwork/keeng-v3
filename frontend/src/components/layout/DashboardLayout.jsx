@@ -8,7 +8,7 @@ import { useAuth } from '../../store/auth'
 
 const titles = {
   '/dashboard': 'Today',
-  '/dashboard/appointments': 'Appointments',
+  '/dashboard/appointments': 'Bookings',
   '/dashboard/customers': 'Clients',
   '/dashboard/billing': 'Bills',
   '/dashboard/staff': 'Staff & Commission',

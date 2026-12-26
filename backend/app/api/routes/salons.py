@@ -68,6 +68,8 @@ def _out(
         phone=salon.phone,
         opens_at=salon.opens_at,
         closes_at=salon.closes_at,
+        closed_weekdays=list(salon.closed_weekdays or []),
+        closed_dates=list(salon.closed_dates or []),
         catalogue_bg=salon.catalogue_bg,
         offers_home_service=bool(salon.offers_home_service),
         status=salon.status,
@@ -143,6 +145,8 @@ async def create_salon(body: SalonCreateIn, user: CurrentUser, request: Request,
                 raise NotFound("Business not found")
             tenant_id = tenant.id
     payload = body.model_dump(exclude={"tenant_id"})
+    payload["closed_weekdays"] = payload.get("closed_weekdays") or []
+    payload["closed_dates"] = payload.get("closed_dates") or []
     salon = Salon(tenant_id=tenant_id, **payload)
     await assign_salon_slug(db, salon)
     db.add(salon)
@@ -202,11 +206,22 @@ async def update_salon(salon_id: uuid.UUID, body: SalonUpdateIn, user: CurrentUs
     allowed_bg = {"classic", "haircut", "floor", "colour", "makeup"}
     if "catalogue_bg" in data and data["catalogue_bg"] and data["catalogue_bg"] not in allowed_bg:
         raise AppError("Choose one of the catalogue backgrounds")
+    if "closed_weekdays" in data and data["closed_weekdays"] is not None:
+        if any(day < 0 or day > 6 for day in data["closed_weekdays"]):
+            raise AppError("Closed days must be Monday to Sunday")
+        data["closed_weekdays"] = sorted(set(data["closed_weekdays"]))
+    if "closed_dates" in data and data["closed_dates"] is not None:
+        data["closed_dates"] = sorted({str(day) for day in data["closed_dates"]})
+    hours_changed = any(key in data for key in {"opens_at", "closes_at", "closed_weekdays", "closed_dates"})
     for k, v in data.items():
-        if v is not None or k in {"opens_at", "closes_at", "catalogue_bg", "offers_home_service"}:
+        if v is not None or k in {"opens_at", "closes_at", "catalogue_bg", "offers_home_service", "closed_weekdays", "closed_dates"}:
             setattr(salon, k, v)
     await db.flush()
     await db.refresh(salon)
+    if hours_changed:
+        from app.api.routes.bookings import flag_hours_conflicts
+
+        await flag_hours_conflicts(db, salon)
     audit(
         db,
         actor=user,
@@ -300,6 +315,8 @@ async def _catalogue_payload(db: DB, salons: list[Salon], tenant: Tenant | None,
                 logo_url=salon.logo_url,
                 opens_at=salon.opens_at,
                 closes_at=salon.closes_at,
+                closed_weekdays=list(salon.closed_weekdays or []),
+                closed_dates=list(salon.closed_dates or []),
                 catalogue_bg=salon.catalogue_bg or "classic",
                 offers_home_service=bool(salon.offers_home_service),
                 categories=[

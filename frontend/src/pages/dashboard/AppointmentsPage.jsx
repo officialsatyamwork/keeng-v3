@@ -10,28 +10,46 @@ import ServicePicker from '../../components/ui/ServicePicker'
 import RowMenu from '../../components/ui/RowMenu'
 import { useAuth } from '../../store/auth'
 import MoveDialog from './MoveDialog.jsx'
+import ModifyDialog from './ModifyDialog.jsx'
 import DemoDataBanner from '../../components/dashboard/DemoDataBanner'
+import { StylistNow, stylistNowFromRows } from '../../components/dashboard/LiveDesk'
 import { SalonPicker, inr, linePayable, useDeskSalon, visitAmount } from './useDeskSalon.jsx'
-import { slotClosedLabel } from '../../lib/slots'
+import { hasOpenSlot, nextDayWithHours, slotClosedLabel } from '../../lib/slots'
+import { SOURCE_FILTERS, sourceLabel, sourceMatches } from '../../lib/sources'
 
 const STATUS_FILTERS = [
   { id: 'all', label: 'All' },
-  { id: 'booked', label: 'Booked' },
-  { id: 'confirmed', label: 'Confirmed' },
+  { id: 'waiting', label: 'Waiting' },
   { id: 'in_salon', label: 'In salon' },
   { id: 'done', label: 'Done' },
-  { id: 'no_show', label: "Didn't arrive" },
-  { id: 'cancelled', label: 'Cancelled' },
 ]
+const DEFAULT_FILTER = 'all'
 const matchesStatus = (status, filter) => {
   if (filter === 'all' || filter === 'new') return true
+  if (filter === 'waiting') return status === 'booked' || status === 'confirmed'
   if (filter === 'in_salon') return status === 'checked_in' || status === 'in_service'
   if (filter === 'done') return status === 'billed' || status === 'completed'
   return status === filter
 }
+const filterForStatus = status => {
+  if (status === 'booked' || status === 'confirmed') return 'waiting'
+  if (status === 'checked_in' || status === 'in_service') return 'in_salon'
+  if (status === 'billed' || status === 'completed') return 'done'
+  return 'all'
+}
 const LOCKED = new Set(['completed', 'billed'])
 const STATUS_LABELS = { no_show: "Didn't arrive", checked_in: 'Checked in', in_service: 'In service' }
 const label = s => STATUS_LABELS[s] || String(s || '').replaceAll('_', ' ')
+const STATUS_PILL = {
+  booked: { bg: 'var(--surface)', color: 'var(--text-muted)' },
+  confirmed: { bg: 'var(--success-soft)', color: 'var(--success)' },
+  checked_in: { bg: 'var(--success-soft)', color: 'var(--success)' },
+  in_service: { bg: 'var(--text-primary)', color: 'var(--invert-text, #fff)' },
+  completed: { bg: 'var(--surface)', color: 'var(--text-muted)' },
+  billed: { bg: 'var(--success-soft)', color: 'var(--success)' },
+  no_show: { bg: 'var(--danger-soft)', color: 'var(--danger)' },
+  cancelled: { bg: 'var(--danger-soft)', color: 'var(--danger)' },
+}
 const VISIT_NOTE = /^__visit:([0-9a-f-]{36})__(?:\n)?/i
 const visitKey = notes => String(notes || '').match(VISIT_NOTE)?.[1] || null
 const guestNote = notes => String(notes || '').replace(VISIT_NOTE, '').trim()
@@ -109,6 +127,15 @@ const dayTitle = key => {
   if (key === localDay(1)) return 'Tomorrow'
   return new Date(`${key}T12:00:00`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })
 }
+const dayFilterFor = key => (key === localDay() ? 'today' : 'upcoming')
+const CLOSED_STATUSES = new Set(['completed', 'billed', 'cancelled', 'no_show'])
+const isOpenVisit = row => !CLOSED_STATUSES.has(row.status)
+const matchesDayFilter = (row, filter) => {
+  if (filter === 'today') return dayKey(row.startsAt) === localDay()
+  if (filter === 'upcoming') return dayKey(row.startsAt) > localDay()
+  if (filter === 'not_closed') return isOpenVisit(row)
+  return true
+}
 const timeLabel = iso => new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
 const dayOptions = () => Array.from({ length: 14 }, (_, i) => {
   const day = new Date()
@@ -130,8 +157,9 @@ export default function AppointmentsPage() {
   const [rows, setRows] = useState(null)
   const [error, setError] = useState('')
   const [search, setSearch] = useState('')
-  const [filter, setFilter] = useState('all')
+  const [filter, setFilter] = useState(DEFAULT_FILTER)
   const [dayFilter, setDayFilter] = useState('today')
+  const [sourceFilter, setSourceFilter] = useState('all')
   const [open, setOpen] = useState(false)
   const [form, setForm] = useState(emptyBook)
   const [saving, setSaving] = useState(false)
@@ -140,12 +168,19 @@ export default function AppointmentsPage() {
   const selectedBookSalon = (isCustomer ? options.salons : desk.salons).find(row => String(row.id) === String(form.salonId || desk.salonId))
   const homeOn = user?.featureFlags?.homeService !== false && selectedBookSalon?.offersHomeService !== false
   const [moving, setMoving] = useState(null)
+  const [modifying, setModifying] = useState(null)
   const [bills, setBills] = useState([])
   const [step, setStep] = useState(1)
+  const [bookKind, setBookKind] = useState('appointment')
+  const [freeStaff, setFreeStaff] = useState([])
+  const [liveReady, setLiveReady] = useState(false)
+  const [stylists, setStylists] = useState(null)
+  const [nowTick, setNowTick] = useState(() => Date.now())
   const [slots, setSlots] = useState([])
   const [chosen, setChosen] = useState(null)
   const [slotDay, setSlotDay] = useState(localDay)
   const [slotTick, setSlotTick] = useState(0)
+  const skipFullDay = useRef(true)
   const [done, setDone] = useState(null)
   const slotTaken = 'This time slot was just taken. Please choose another available time.'
   const [busyId, setBusyId] = useState(null)
@@ -235,7 +270,7 @@ export default function AppointmentsPage() {
       for (const id of list) await del(`/appointments/${id}`)
       setFresh(current => {
         const next = current.filter(item => !list.includes(String(item.id)))
-        if (filter === 'new' && next.length === 0) setFilter('all')
+        if (filter === 'new' && next.length === 0) setFilter(DEFAULT_FILTER)
         return next
       })
     } catch (err) {
@@ -273,7 +308,7 @@ export default function AppointmentsPage() {
     try {
       for (const id of list) await del(`/appointments/${id}?permanent=true`)
       if (filter === 'removed' && (previous || []).filter(row => row.removedAt && !list.includes(String(row.id))).length === 0) {
-        setFilter('all')
+        setFilter(DEFAULT_FILTER)
       }
     } catch (err) {
       setRows(previous)
@@ -298,7 +333,17 @@ export default function AppointmentsPage() {
         const data = [...(active || []), ...(removed || [])]
         const ids = (active || []).map(row => String(row.id))
         if (knownIds.current) {
-          const added = (active || []).filter(row => !knownIds.current.has(String(row.id)))
+          const knownVisits = new Set(
+            (active || [])
+              .filter(row => knownIds.current.has(String(row.id)))
+              .map(row => visitKey(row.notes))
+              .filter(Boolean),
+          )
+          const added = (active || []).filter(row => {
+            if (knownIds.current.has(String(row.id))) return false
+            const key = visitKey(row.notes)
+            return !(key && knownVisits.has(key))
+          })
           if (added.length) {
             setFresh(current => {
               const seen = new Set(current.map(row => String(row.id)))
@@ -318,8 +363,12 @@ export default function AppointmentsPage() {
       get('/me/bills', signal ? { signal } : undefined).then(setBills).catch(e => { if (e.name !== 'AbortError') setBills([]) })
     } else if (desk.salonId) {
       get(`/invoices?salonId=${desk.salonId}`, signal ? { signal } : undefined).then(setBills).catch(e => { if (e.name !== 'AbortError') setBills([]) })
+      get(`/appointments/availability?salonId=${desk.salonId}`, signal ? { signal } : undefined)
+        .then(data => setStylists(data.stylists || []))
+        .catch(e => { if (e.name !== 'AbortError') setStylists([]) })
     } else {
       setBills([])
+      setStylists([])
     }
   }, [desk.salonId, isCustomer, canMove])
 
@@ -330,8 +379,19 @@ export default function AppointmentsPage() {
       if (savingStatus.current || document.visibilityState === 'hidden') return
       load()
     }, 4000)
-    return () => { ac.abort(); clearInterval(timer) }
-  }, [load])
+    const liveTimer = setInterval(() => {
+      if (isCustomer || !desk.salonId || document.visibilityState === 'hidden') return
+      get(`/appointments/availability?salonId=${desk.salonId}`)
+        .then(data => setStylists(data.stylists || []))
+        .catch(() => {})
+    }, 1000)
+    return () => { ac.abort(); clearInterval(timer); clearInterval(liveTimer) }
+  }, [load, desk.salonId, isCustomer])
+
+  useEffect(() => {
+    const clock = setInterval(() => setNowTick(Date.now()), 1000)
+    return () => clearInterval(clock)
+  }, [])
 
   const billByAppointment = useMemo(() => {
     const map = new Map()
@@ -361,7 +421,10 @@ export default function AppointmentsPage() {
     setSlots([])
     setCustomerMode('new')
     const salonId = isCustomer ? '' : desk.salonId
+    setBookKind('appointment')
     setForm({ ...emptyBook, salonId, source: 'desk', staffUserId: isStaff ? user.id : 'any' })
+    setSlotDay(localDay())
+    skipFullDay.current = true
     setOpen(true)
     if (isCustomer) {
       const salons = await get('/public/salons').catch(() => [])
@@ -380,12 +443,31 @@ export default function AppointmentsPage() {
     ]).then(([services, categories, staff, customers]) => setOptions(o => ({ ...o, services, categories, staff, customers })))
   }, [open, form.salonId, isCustomer])
 
+  useEffect(() => {
+    if (!open || bookKind !== 'walk_in' || !form.salonId || isCustomer) return
+    setLiveReady(false)
+    get(`/appointments/availability?salonId=${form.salonId}`)
+      .then(data => { setFreeStaff((data.stylists || []).filter(person => person.status === 'free')); setLiveReady(true) })
+      .catch(() => { setFreeStaff([]); setLiveReady(true) })
+  }, [open, bookKind, form.salonId, isCustomer])
+
   const selectedServices = useMemo(
     () => form.serviceIds.map(id => options.services.find(s => s.id === id)).filter(Boolean),
     [form.serviceIds, options.services],
   )
   const totalMinutes = selectedServices.reduce((sum, s) => sum + (s.durationMinutes || 0), 0)
   const totalPayable = selectedServices.reduce((sum, s) => sum + linePayable(s), 0)
+  const gstBreak = selectedServices.reduce((acc, row) => {
+    const payable = linePayable(row)
+    const rate = Number(row.gstRate) || 0
+    if (!rate) return { ...acc, base: acc.base + payable, payable: acc.payable + payable }
+    if (row.gstIncluded !== false) {
+      const base = Math.round((payable / (1 + rate / 100)) * 100) / 100
+      return { base: acc.base + base, gst: acc.gst + Math.round((payable - base) * 100) / 100, payable: acc.payable + payable }
+    }
+    const gst = Math.round((Number(row.price) || 0) * rate) / 100
+    return { base: acc.base + (Number(row.price) || 0), gst: acc.gst + gst, payable: acc.payable + payable }
+  }, { base: 0, gst: 0, payable: 0 })
   const homeServicesOk = selectedServices.length > 0 && selectedServices.every(s => s.allowHomeService)
 
   useEffect(() => {
@@ -406,9 +488,27 @@ export default function AppointmentsPage() {
     if (form.staffUserId && form.staffUserId !== 'any') params.set('staffUserId', form.staffUserId)
     if (form.place === 'home') params.set('place', 'home')
     get(`/appointments/slots?${params}`)
-      .then(data => { setSlots(data) })
+      .then(data => {
+        setSlots(data)
+        if (skipFullDay.current && slotDay === localDay() && !hasOpenSlot(data)) {
+          const next = nextDayWithHours(dayOptions(), slotDay)
+          if (next !== slotDay) {
+            skipFullDay.current = false
+            setChosen(null)
+            setSlotDay(next)
+            return
+          }
+        }
+        skipFullDay.current = false
+      })
       .catch(err => setFormError(err.message))
   }, [open, step, form.salonId, form.serviceIds, form.staffUserId, form.place, slotDay, totalMinutes, slotTick])
+
+  useEffect(() => {
+    if (!open || step !== 2) return
+    const timer = setInterval(() => setSlotTick(n => n + 1), 20000)
+    return () => clearInterval(timer)
+  }, [open, step])
 
   const detailsError = () => {
     if (!form.salonId) return 'Choose a salon'
@@ -417,18 +517,51 @@ export default function AppointmentsPage() {
     if (form.place === 'home' && canPriceHome && form.homeCharge === '') return 'Enter the home charge'
     if (!isCustomer && customerMode === 'existing' && !form.customerId) return 'Choose an existing customer'
     if (!isCustomer && customerMode === 'new' && !form.customerId) {
-      if (!form.customerName.trim()) return 'Enter the customer name before continuing'
-      if (!/^\d{10}$/.test(form.customerPhone)) return 'Enter a 10-digit phone number'
+      if (bookKind !== 'walk_in' && !form.customerName.trim()) return 'Enter the customer name before continuing'
+      if (bookKind !== 'walk_in' && !/^\d{10}$/.test(form.customerPhone)) return 'Enter a 10-digit phone number'
+      if (bookKind === 'walk_in' && form.customerPhone && !/^\d{10}$/.test(form.customerPhone)) return 'Enter a 10-digit phone number'
       if (form.customerEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.customerEmail.trim())) return 'Enter a valid email for the confirmation'
     }
     return ''
+  }
+
+  const pickWalkInStaff = async () => {
+    const data = await get(`/appointments/availability?salonId=${form.salonId}`).catch(() => ({ stylists: [] }))
+    const free = (data.stylists || []).filter(person => person.status === 'free')
+    setFreeStaff(free)
+    setLiveReady(true)
+    if (form.staffUserId && form.staffUserId !== 'any') {
+      const person = free.find(row => String(row.id) === String(form.staffUserId))
+      return person ? { staffUserId: person.id, staffName: person.name } : { busy: true }
+    }
+    if (!free.length) return null
+    const person = free[Math.floor(Math.random() * free.length)]
+    return { staffUserId: person.id, staffName: person.name }
+  }
+
+  const continueDetails = async () => {
+    const message = detailsError()
+    if (message) { setFormError(message); return }
+    setFormError('')
+    setChosen(null)
+    skipFullDay.current = true
+    if (bookKind === 'walk_in') {
+      const picked = await pickWalkInStaff()
+      if (picked?.busy) { setFormError('That stylist is busy right now'); return }
+      if (!picked) { setFormError('No stylist is available right now'); return }
+      setChosen({ ...picked, startsAt: new Date().toISOString(), label: 'Now', bookable: true })
+      setStep(3)
+      return
+    }
+    setStep(2)
   }
 
   const book = async () => {
     if (saving) return
     const missing = detailsError()
     if (missing) { setFormError(missing); setStep(1); return }
-    if (!chosen || chosen.bookable === false) { setFormError('Pick an open time'); setStep(2); return }
+    if (bookKind !== 'walk_in' && (!chosen || chosen.bookable === false)) { setFormError('Pick an open time'); setStep(2); return }
+    if (bookKind === 'walk_in' && !chosen?.staffUserId) { setFormError('No stylist is available right now'); setStep(1); return }
     setSaving(true)
     setFormError('')
     try {
@@ -449,10 +582,10 @@ export default function AppointmentsPage() {
         salonId: form.salonId,
         serviceId: form.serviceIds[0],
         serviceIds: form.serviceIds,
-        startsAt: new Date(chosen.startsAt).toISOString(),
+        startsAt: bookKind === 'walk_in' ? new Date().toISOString() : new Date(chosen.startsAt).toISOString(),
         staffUserId: chosen.staffUserId,
         notes,
-        source: isCustomer ? 'online' : form.source,
+        source: isCustomer ? 'online_platform' : (bookKind === 'walk_in' ? 'walk_in' : 'desk'),
         place: form.place || 'salon',
         address: form.place === 'home' ? form.address.trim() : null,
       }
@@ -460,8 +593,8 @@ export default function AppointmentsPage() {
       if (!isCustomer) {
         if (customerId) body.customerId = customerId
         else {
-          body.customerName = guest.customerName
-          body.customerPhone = guest.customerPhone
+          if (guest.customerName) body.customerName = guest.customerName
+          if (guest.customerPhone) body.customerPhone = guest.customerPhone
           if (guest.customerEmail) body.customerEmail = guest.customerEmail
         }
       }
@@ -477,18 +610,29 @@ export default function AppointmentsPage() {
         customer,
         reused,
         service: serviceLabel,
-        when: `${chosen.label} · ${new Date(`${slotDay}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}`,
+        when: bookKind === 'walk_in' ? 'Walk-in · now' : `${chosen.label} · ${new Date(`${slotDay}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}`,
         staff: chosen.staffName,
       })
       setOpen(false)
+      setDayFilter(bookKind === 'walk_in' ? 'today' : dayFilterFor(slotDay))
+      setFilter(bookKind === 'walk_in' ? 'in_salon' : DEFAULT_FILTER)
+      if (saved) setRows(current => {
+        const next = [...(current || [])]
+        const incoming = Array.isArray(saved) ? saved : [saved]
+        for (const row of incoming) {
+          if (!row?.id || next.some(item => String(item.id) === String(row.id))) continue
+          next.push(row)
+        }
+        return next
+      })
       load()
     } catch (err) {
       const taken = err.status === 409 && (err.code === 'staff_busy' || /just taken/i.test(err.message || ''))
       if (taken) {
         setChosen(null)
-        setStep(2)
+        setStep(bookKind === 'walk_in' ? 1 : 2)
         setSlotTick(n => n + 1)
-        setFormError(slotTaken)
+        setFormError(bookKind === 'walk_in' ? (err.message || 'No stylist is available right now') : slotTaken)
       } else {
         setFormError(err.message)
       }
@@ -530,12 +674,13 @@ export default function AppointmentsPage() {
       }
       setFresh(current => {
         const next = current.filter(item => !list.includes(String(item.id)))
-        if (filter === 'new' && next.length === 0) setFilter('all')
+        if (filter === 'new' && next.length === 0) setFilter(DEFAULT_FILTER)
         return next
       })
       // Keep the row visible after status moves away from the active filter.
-      if (!matchesStatus(shown, filter)) setFilter('all')
+      if (!matchesStatus(shown, filter)) setFilter(filterForStatus(shown))
       setSlotTick(n => n + 1)
+      load()
     } catch (err) {
       setError(err.message || 'Could not update status')
       load()
@@ -545,6 +690,10 @@ export default function AppointmentsPage() {
     }
   }
 
+  const forgetFresh = row => {
+    const ids = new Set((row?.ids || [row?.id]).filter(Boolean).map(String))
+    setFresh(current => current.filter(item => !ids.has(String(item.id))))
+  }
   const isFreshRow = row => (row.ids || [row.id]).some(id => fresh.some(item => String(item.id) === String(id)))
   const freshCount = groupVisitRows(fresh).length
 
@@ -553,10 +702,10 @@ export default function AppointmentsPage() {
   )
   const liveRows = searched.filter(row => !row.removedAt)
   const removedRows = searched.filter(row => row.removedAt)
-  const dayRows = liveRows.filter(row => {
-    if (dayFilter === 'all') return true
-    return dayKey(row.startsAt) === localDay(dayFilter === 'tomorrow' ? 1 : 0)
-  })
+  const scopedRows = liveRows.filter(row => sourceMatches(row.source, sourceFilter))
+  const dayRows = scopedRows.filter(row => matchesDayFilter(row, dayFilter))
+  const dayCount = id => scopedRows.filter(row => matchesDayFilter(row, id)).length
+  const liveStaff = stylistNowFromRows(stylists, rows, nowTick)
   const filtered = (filter === 'removed' ? removedRows : dayRows.filter(row => (filter === 'new' ? isFreshRow(row) : matchesStatus(row.status, filter))))
     .slice()
     .sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime())
@@ -603,6 +752,9 @@ export default function AppointmentsPage() {
         items.push({ label: 'Complete', onClick: () => askStatus(row, 'completed'), disabled: locked, title: lockHint })
       }
     }
+    if (canMove && open && (live || !ended)) {
+      items.push({ label: 'Add Service', onClick: () => setModifying(row) })
+    }
     if (canMove && open && !waiting && (live || !ended)) {
       items.push({ label: 'Re-schedule', onClick: () => setMoving(row), disabled: locked, title: lockHint })
     }
@@ -618,6 +770,132 @@ export default function AppointmentsPage() {
     const primary = items.find(item => ['Confirm', 'Check in', 'Start', 'Complete'].includes(item.label))
     return { items, primary }
   }
+
+  const bookingActions = row => {
+    const busy = busyId && (row.ids || [row.id]).some(id => String(id) === String(busyId))
+    const { items, primary } = appointmentActions(row)
+    const menuItems = primary ? items.filter(item => item.label !== primary.label) : items
+    if (busy) return <span className="text-[12px] text-fg-muted px-2">Updating…</span>
+    return (
+      <div className="flex items-center justify-end gap-1.5">
+        {primary && (
+          <button
+            type="button"
+            disabled={primary.disabled}
+            title={primary.title}
+            onClick={primary.onClick}
+            className="btn-primary px-2.5 py-1.5 rounded-lg text-[12px] font-semibold disabled:opacity-40"
+          >
+            {primary.label}
+          </button>
+        )}
+        {menuItems.length > 0 && (
+          <RowMenu items={menuItems} label={`Actions for ${row.customerName || 'appointment'}`} />
+        )}
+      </div>
+    )
+  }
+
+  const bookingColumns = [
+    {
+      key: 'customer',
+      label: 'Customer',
+      render: row => (
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => row.customerId && navigate(`${deskTo('/customers')}?customerId=${row.customerId}`)}
+              className="text-[14px] font-semibold text-fg truncate text-left max-w-full cursor-pointer"
+            >
+              {row.customerName}
+            </button>
+            {isFreshRow(row) && (
+              <span
+                className="flex-shrink-0 inline-flex items-center h-[18px] px-1.5 rounded-full text-[10px] font-bold uppercase tracking-wide"
+                style={{ background: 'var(--success)', color: '#fff' }}
+              >
+                New
+              </span>
+            )}
+          </div>
+          <p className="text-[12px] text-fg-muted truncate">{sourceLabel(row.source)}</p>
+          {guestNote(row.notes) && (
+            <p
+              className="inline-block mt-1 max-w-full text-[12px] font-medium px-2 py-0.5 rounded-md"
+              style={{ background: 'var(--warning-soft)', color: 'var(--warning)' }}
+            >
+              {guestNote(row.notes)}
+            </p>
+          )}
+          {row.place === 'home' && (
+            <p className="text-[11px] text-fg-muted">
+              {row.homeChargePending ? 'Home · charge pending' : `Home charge ${inr.format(row.homeCharge || 0)}`}
+            </p>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: 'service',
+      label: 'Service',
+      render: row => (
+        <span className="text-fg">
+          {row.serviceName || '—'}
+          {row.durationMinutes ? <span className="text-fg-muted"> · {row.durationMinutes} min</span> : null}
+        </span>
+      ),
+    },
+    { key: 'when', label: 'When', render: row => <span className="tabular-nums">{timeLabel(row.startsAt)}</span> },
+    { key: 'staff', label: 'Staff', render: row => row.staffName || 'Unassigned' },
+    {
+      key: 'price',
+      label: 'Price',
+      align: 'right',
+      render: row => {
+        const amount = visitAmount(row)
+        return <span className="tabular-nums">{row.place === 'home' && amount == null ? 'Pending' : inr.format(amount || 0)}</span>
+      },
+    },
+    {
+      key: 'status',
+      label: 'Status',
+      render: row => {
+        const bill = billFor(row)
+        const pill = STATUS_PILL[row.status] || { bg: 'var(--surface)', color: 'var(--text-muted)' }
+        const unpaid = bill?.status === 'unpaid'
+        return (
+          <div className="min-w-0 flex flex-col items-end lg:items-start gap-1">
+            <span
+              className="inline-flex items-center text-[11px] font-semibold px-2.5 py-1 rounded-full capitalize whitespace-nowrap"
+              style={{ background: pill.bg, color: pill.color }}
+            >
+              {label(row.status)}
+            </span>
+            {bill && (
+              <Link
+                to={`${deskTo('/billing')}?billId=${bill.id}`}
+                className="inline-flex items-center text-[11px] font-semibold px-2 py-0.5 rounded-full whitespace-nowrap"
+                style={unpaid
+                  ? { background: 'var(--warning-soft)', color: 'var(--warning)' }
+                  : { background: 'var(--success-soft)', color: 'var(--success)' }}
+              >
+                {bill.number} · {unpaid ? 'Unpaid' : 'Paid'}
+              </Link>
+            )}
+          </div>
+        )
+      },
+    },
+    {
+      key: 'actions',
+      label: 'Action',
+      align: 'right',
+      sticky: 'right',
+      stopRowClick: true,
+      render: bookingActions,
+    },
+  ]
 
   return (
     <div className={open ? 'h-full min-h-0 flex flex-col gap-3' : 'space-y-5 w-full'}>
@@ -698,24 +976,45 @@ export default function AppointmentsPage() {
         <div className="flex items-center gap-1.5 flex-shrink-0">
           {[
             { id: 'today', label: 'Today' },
-            { id: 'tomorrow', label: 'Tomorrow' },
-            { id: 'all', label: 'All days' },
-          ].map(day => (
+            { id: 'upcoming', label: 'Upcoming' },
+            { id: 'not_closed', label: 'Not Closed' },
+          ].map(day => {
+            const active = dayFilter === day.id
+            return (
             <button
               key={day.id}
               type="button"
-              onClick={() => { setDayFilter(day.id); setFilter('all') }}
-              className="px-3 h-9 rounded-full text-[12.5px] font-semibold whitespace-nowrap"
-              style={dayFilter === day.id
+              onClick={() => { setDayFilter(day.id); setFilter(DEFAULT_FILTER) }}
+              className="pl-3 pr-1.5 h-9 rounded-full text-[12.5px] font-semibold whitespace-nowrap inline-flex items-center gap-1.5"
+              style={active
                 ? { background: 'var(--text-primary)', color: 'var(--invert-text, #fff)' }
                 : { background: 'var(--card-bg)', border: '1px solid var(--border)', color: 'var(--text-primary)' }}
             >
               {day.label}
+              <span
+                className="min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold tabular-nums inline-flex items-center justify-center"
+                style={active
+                  ? { background: 'var(--invert-text, #fff)', color: 'var(--text-primary)' }
+                  : { background: 'var(--text-primary)', color: 'var(--invert-text, #fff)' }}
+              >
+                {dayCount(day.id)}
+              </span>
             </button>
-          ))}
+            )
+          })}
         </div>
         <div className="flex items-center gap-2 w-full sm:w-auto sm:flex-1 min-w-0 sm:justify-end">
           {!isCustomer && !isManager && <SalonPicker {...desk} />}
+          <select
+            className="input-field text-[12.5px] py-2 w-full sm:w-auto"
+            value={sourceFilter}
+            onChange={e => setSourceFilter(e.target.value)}
+            aria-label="Booking source"
+          >
+            {SOURCE_FILTERS.map(item => (
+              <option key={item.id} value={item.id}>{item.label}</option>
+            ))}
+          </select>
           <div className="relative w-full sm:w-[220px]">
             <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-fg-muted pointer-events-none" />
             <input
@@ -731,74 +1030,75 @@ export default function AppointmentsPage() {
         </div>
       </div>
       <div className="-mx-4 px-4 sm:mx-0 sm:px-0 mt-2 overflow-x-auto no-scrollbar">
-        <div className="flex gap-1.5 min-w-max pb-0.5">
-          {STATUS_FILTERS.map(item => {
-            const count = item.id === 'all' ? dayRows.length : statusCount(item.id)
-            const active = filter === item.id
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setFilter(item.id)}
-                className="pl-3 pr-1.5 h-8 rounded-full text-[12px] font-semibold whitespace-nowrap inline-flex items-center gap-1.5"
-                style={active
-                  ? { background: 'var(--text-primary)', color: 'var(--invert-text, #fff)' }
-                  : { background: 'var(--card-bg)', border: '1px solid var(--border)', color: 'var(--text-primary)' }}
-              >
-                {item.label}
-                {(item.id === 'all' || count > 0) && (
+        <div className="flex items-center gap-2 min-w-max pb-0.5">
+          <div
+            className="inline-flex items-center p-0.5 rounded-full"
+            style={{ background: 'var(--card-bg)', border: '1px solid var(--border)' }}
+          >
+            {STATUS_FILTERS.map(item => {
+              const count = item.id === 'all' ? dayRows.length : statusCount(item.id)
+              const active = filter === item.id
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setFilter(item.id)}
+                  className="h-8 px-3 rounded-full text-[12.5px] font-semibold whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer"
+                  style={active
+                    ? { background: 'var(--text-primary)', color: 'var(--invert-text, #fff)' }
+                    : { background: 'transparent', color: count ? 'var(--text-primary)' : 'var(--text-muted)' }}
+                >
+                  {item.label}
                   <span
-                    className="min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold tabular-nums inline-flex items-center justify-center"
+                    className="min-w-[18px] h-[18px] px-1 rounded-full text-[11px] font-bold tabular-nums inline-flex items-center justify-center"
                     style={active
                       ? { background: 'var(--invert-text, #fff)', color: 'var(--text-primary)' }
-                      : { background: 'var(--text-primary)', color: 'var(--invert-text, #fff)' }}
+                      : { background: count ? 'var(--bg-2)' : 'transparent', color: count ? 'var(--text-primary)' : 'var(--text-muted)' }}
                   >
                     {count}
                   </span>
-                )}
-              </button>
-            )
-          })}
+                </button>
+              )
+            })}
+          </div>
           {!isCustomer && freshCount > 0 && (
             <button
               type="button"
               onClick={() => setFilter('new')}
-              className="pl-3 pr-1.5 h-8 rounded-full text-[12px] font-semibold whitespace-nowrap inline-flex items-center gap-1.5"
+              className="h-9 px-3 rounded-full text-[12.5px] font-semibold whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer"
               style={filter === 'new'
                 ? { background: 'var(--text-primary)', color: 'var(--invert-text, #fff)' }
                 : { background: 'var(--card-bg)', border: '1px solid var(--border)', color: 'var(--text-primary)' }}
             >
               New
               <span
-                className="min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold tabular-nums inline-flex items-center justify-center"
+                className="min-w-[18px] h-[18px] px-1 rounded-full text-[11px] font-bold tabular-nums inline-flex items-center justify-center"
                 style={filter === 'new'
                   ? { background: 'var(--invert-text, #fff)', color: 'var(--text-primary)' }
-                  : { background: 'var(--text-primary)', color: 'var(--invert-text, #fff)' }}
+                  : { background: 'var(--bg-2)', color: 'var(--text-primary)' }}
               >
                 {freshCount}
               </span>
             </button>
           )}
-          {canMove && (
+          {canMove && (removedRows.length > 0 || filter === 'removed') && (
             <button
               type="button"
               onClick={() => setFilter('removed')}
-              className="pl-3 pr-1.5 h-8 rounded-full text-[12px] font-semibold whitespace-nowrap inline-flex items-center gap-1.5"
+              className="h-9 px-3 rounded-full text-[12.5px] font-semibold whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer"
               style={filter === 'removed'
                 ? { background: 'var(--text-primary)', color: 'var(--invert-text, #fff)' }
                 : { background: 'var(--card-bg)', border: '1px solid var(--border)', color: 'var(--text-primary)' }}
             >
               Removed
-              {removedRows.length > 0 && (
-                <span
-                  className="min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold tabular-nums inline-flex items-center justify-center"
-                  style={filter === 'removed'
-                    ? { background: 'var(--invert-text, #fff)', color: 'var(--text-primary)' }
-                    : { background: 'var(--text-primary)', color: 'var(--invert-text, #fff)' }}
-                >
-                  {removedRows.length}
-                </span>
-              )}
+              <span
+                className="min-w-[18px] h-[18px] px-1 rounded-full text-[11px] font-bold tabular-nums inline-flex items-center justify-center"
+                style={filter === 'removed'
+                  ? { background: 'var(--invert-text, #fff)', color: 'var(--text-primary)' }
+                  : { background: 'var(--bg-2)', color: 'var(--text-primary)' }}
+              >
+                {removedRows.length}
+              </span>
             </button>
           )}
         </div>
@@ -834,31 +1134,37 @@ export default function AppointmentsPage() {
       )}
 
       {error && <p className="text-sm" style={{ color: 'var(--danger)' }}>{error}</p>}
+      {!isCustomer && stylists && <StylistNow stylists={stylistNowFromRows(stylists, rows, nowTick)} />}
       {rows && filtered.length === 0 && (
         <div
           className="rounded-2xl px-6 py-14 text-center"
           style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}
         >
-          <p className="text-[15px] font-semibold text-fg">No appointments</p>
+          <p className="text-[15px] font-semibold text-fg">No bookings</p>
           <p className="text-[13px] text-fg-muted mt-1 max-w-sm mx-auto">
             {filter === 'removed'
               ? 'Removed is empty.'
               : dayRows.length === 0 && dayFilter === 'today'
-                ? 'No appointments today.'
-                : dayRows.length === 0 && dayFilter === 'tomorrow'
-                  ? 'No appointments tomorrow.'
+                ? 'No bookings today.'
+                : dayRows.length === 0 && dayFilter === 'upcoming'
+                  ? 'No upcoming bookings.'
+                  : dayRows.length === 0 && dayFilter === 'not_closed'
+                    ? 'No open bookings.'
                   : search || filter !== 'all'
                     ? (filter === 'new' ? 'No new bookings in this search.' : 'Nothing matches this filter. Try another status or clear search.')
                     : 'Book the first visit to see it here.'}
           </p>
-          {!search && filter === 'all' && dayFilter !== 'all' && searched.length > 0 && (
-            <button type="button" onClick={() => setDayFilter('all')} className="btn-ghost mt-5 px-4 py-2.5 rounded-xl text-sm">
-              Show all days
+          {!search && filter !== 'removed' && dayFilter === 'today' && scopedRows.some(row => (
+            matchesDayFilter(row, 'upcoming')
+            && (filter === 'new' ? isFreshRow(row) : matchesStatus(row.status, filter))
+          )) && (
+            <button type="button" onClick={() => setDayFilter('upcoming')} className="btn-ghost mt-5 px-4 py-2.5 rounded-xl text-sm">
+              Show upcoming
             </button>
           )}
-          {!search && filter === 'all' && (dayFilter === 'all' || searched.length === 0) && (
+          {!search && (filter === 'all' || filter === DEFAULT_FILTER) && searched.length === 0 && (
             <button onClick={openBook} className="btn-primary mt-5 px-4 py-2.5 rounded-xl text-sm inline-flex items-center gap-1.5">
-              <Plus size={15} /> Book appointment
+              <Plus size={15} /> Book
             </button>
           )}
         </div>
@@ -871,126 +1177,17 @@ export default function AppointmentsPage() {
         <div className="space-y-4">
           {dayGroups.map(group => (
             <section key={group.key} className="space-y-2">
-              {dayFilter === 'all' && (
+              {dayFilter !== 'today' && (
                 <p className="text-[12px] font-semibold text-fg-muted px-1">{dayTitle(group.key)} · {group.rows.length}</p>
               )}
-              <div className="rounded-2xl overflow-hidden" style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}>
-                {group.rows.map((row, index) => {
-                  const bill = billFor(row)
-                  const amount = visitAmount(row)
-                  const busy = busyId && (row.ids || [row.id]).some(id => String(id) === String(busyId))
-                  const { items, primary } = appointmentActions(row)
-                  const menuItems = primary ? items.filter(item => item.label !== primary.label) : items
-                  return (
-                    <div
-                      key={row.id}
-                      className="px-3.5 py-3"
-                      style={{
-                        borderTop: index ? '1px solid var(--border)' : undefined,
-                        background: isFreshRow(row) ? 'var(--bg-2)' : undefined,
-                      }}
-                    >
-                      <div className="flex items-start gap-3">
-                        <div className="w-[68px] flex-shrink-0 pt-0.5">
-                          <p className="text-[13px] font-semibold text-fg tabular-nums">{timeLabel(row.startsAt)}</p>
-                          <p className="text-[11px] text-fg-muted">{row.durationMinutes} min</p>
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <button
-                            type="button"
-                            onClick={() => row.customerId && navigate(`${deskTo('/customers')}?customerId=${row.customerId}`)}
-                            className="text-[14px] font-semibold text-fg truncate text-left max-w-full cursor-pointer"
-                          >
-                            {row.customerName}
-                            {isFreshRow(row) && <span className="ml-1.5 text-[11px] font-semibold" style={{ color: 'var(--brand)' }}>New</span>}
-                          </button>
-                          <p className="text-[12px] text-fg-muted truncate">
-                            {row.serviceName}
-                            {row.staffName ? ` · ${row.staffName}` : ''}
-                          </p>
-                          {guestNote(row.notes) && (
-                            <p
-                              className="inline-block mt-1 max-w-full text-[12px] font-medium px-2 py-0.5 rounded-md"
-                              style={{ background: 'var(--warning-soft)', color: 'var(--warning)' }}
-                            >
-                              {guestNote(row.notes)}
-                            </p>
-                          )}
-                          <p className="text-[11px] text-fg-muted capitalize sm:hidden">
-                            {label(row.status)}
-                            {row.customerPhone ? ` · ${row.customerPhone}` : ''}
-                          </p>
-                          {row.place === 'home' && (
-                            <p className="text-[11px] text-fg-muted">
-                              {row.homeChargePending ? 'Home · charge pending' : `Home charge ${inr.format(row.homeCharge || 0)}`}
-                            </p>
-                          )}
-                        </div>
-                        <div className="hidden sm:block text-right flex-shrink-0 pt-0.5">
-                          <p className="text-[13px] font-medium text-fg tabular-nums">
-                            {row.place === 'home' && amount == null ? 'Pending' : inr.format(amount || 0)}
-                          </p>
-                          {row.status === 'billed' || bill ? (
-                            bill ? (
-                              <Link to={`${deskTo('/billing')}?billId=${bill.id}`} className="text-[11px] text-fg-muted">
-                                {bill.number} · {bill.status}
-                              </Link>
-                            ) : (
-                              <p className="text-[11px] text-fg-muted">Billed</p>
-                            )
-                          ) : (
-                            <p className="text-[11px] text-fg-muted capitalize">{label(row.status)}</p>
-                          )}
-                        </div>
-                        <div className="hidden sm:flex items-center gap-1.5 flex-shrink-0">
-                          {busy ? (
-                            <span className="text-[12px] text-fg-muted px-2">Updating…</span>
-                          ) : (
-                            <>
-                              {primary && (
-                                <button
-                                  type="button"
-                                  disabled={primary.disabled}
-                                  title={primary.title}
-                                  onClick={primary.onClick}
-                                  className="btn-primary px-2.5 py-1.5 rounded-lg text-[12px] font-semibold disabled:opacity-40"
-                                >
-                                  {primary.label}
-                                </button>
-                              )}
-                              {menuItems.length > 0 && (
-                                <RowMenu items={menuItems} label={`Actions for ${row.customerName || 'appointment'}`} />
-                              )}
-                            </>
-                          )}
-                        </div>
-                      </div>
-                      <div className="sm:hidden flex items-center justify-end gap-1.5 mt-2">
-                        {busy ? (
-                          <span className="text-[12px] text-fg-muted px-2">Updating…</span>
-                        ) : (
-                          <>
-                            {primary && (
-                              <button
-                                type="button"
-                                disabled={primary.disabled}
-                                title={primary.title}
-                                onClick={primary.onClick}
-                                className="btn-primary px-3 py-1.5 rounded-lg text-[12px] font-semibold disabled:opacity-40"
-                              >
-                                {primary.label}
-                              </button>
-                            )}
-                            {menuItems.length > 0 && (
-                              <RowMenu items={menuItems} label={`More actions for ${row.customerName || 'appointment'}`} />
-                            )}
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
+              <DataTable
+                rows={group.rows}
+                keyField="id"
+                empty="No bookings."
+                cardsBelow="lg"
+                rowStyle={row => (isFreshRow(row) ? { background: 'var(--success-soft)', boxShadow: 'inset 3px 0 0 var(--success)' } : undefined)}
+                columns={bookingColumns}
+              />
             </section>
           ))}
         </div>
@@ -1006,7 +1203,7 @@ export default function AppointmentsPage() {
         >
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 px-4 sm:px-5 py-2.5" style={{ borderBottom: '1px solid var(--border)' }}>
             <div className="min-w-0 flex-shrink-0">
-              <h2 className="text-[14px] font-semibold text-fg tracking-tight">Book appointment</h2>
+              <h2 className="text-[14px] font-semibold text-fg tracking-tight">{bookKind === 'walk_in' ? 'Walk-in' : 'Book appointment'}</h2>
               <p className="text-[11px] text-fg-muted">
                 {step === 1 ? 'Service and guest details' : step === 2 ? 'Pick an available time' : 'Review and confirm'}
               </p>
@@ -1046,9 +1243,22 @@ export default function AppointmentsPage() {
 
           <div className="px-5 sm:px-6 py-4 w-full flex-1 min-h-0 overflow-y-auto">
             {formError && (
-              <p className="text-[13px] rounded-xl px-3 py-2.5 mb-5" style={{ color: 'var(--danger)', background: 'var(--danger-soft)' }}>
-                {formError}
-              </p>
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-3 text-[13px] rounded-xl px-3 py-2.5 mb-5"
+                style={{ color: 'var(--danger)', background: 'var(--danger-soft)' }}
+              >
+                <p className="min-w-0">{formError}</p>
+                <button
+                  type="button"
+                  aria-label="Close error"
+                  onClick={() => setFormError('')}
+                  className="w-7 h-7 rounded-lg inline-flex items-center justify-center flex-shrink-0 cursor-pointer"
+                  style={{ color: 'var(--danger)', background: 'transparent' }}
+                >
+                  <X size={14} strokeWidth={2.25} />
+                </button>
+              </div>
             )}
 
             {step === 1 && (
@@ -1057,22 +1267,22 @@ export default function AppointmentsPage() {
                   <section className="rounded-xl p-4 sm:p-5 space-y-5 min-w-0" style={{ background: 'var(--bg-2)', border: '1px solid var(--border)' }}>
                     <p className="text-[15px] font-semibold text-fg">Service & stylist</p>
 
-                    <div className={`grid grid-cols-1 gap-3.5 ${(isCustomer || (!isManager && desk.salons.length > 1)) ? 'sm:grid-cols-2' : ''}`}>
-                      {(isCustomer || (!isManager && desk.salons.length > 1)) && (
-                        <label className="block min-w-0">
-                          <span className="text-[12px] font-medium text-fg-2">Salon</span>
-                          <SearchSelect
-                            className="mt-1.5"
-                            value={form.salonId}
-                            placeholder="Select salon"
-                            onChange={salonId => setForm(f => ({ ...f, salonId, serviceIds: [], staffUserId: isCustomer || !isStaff ? 'any' : user.id, customerId: isCustomer ? f.customerId : '' }))}
-                            options={(isCustomer ? options.salons : desk.salons).map(s => ({
-                              value: s.id,
-                              label: s.businessName ? `${s.businessName} · ${s.name}` : s.name,
-                            }))}
-                          />
-                        </label>
-                      )}
+                    {(isCustomer || (!isManager && desk.salons.length > 1)) && (
+                      <label className="block min-w-0">
+                        <span className="text-[12px] font-medium text-fg-2">Salon</span>
+                        <SearchSelect
+                          className="mt-1.5"
+                          value={form.salonId}
+                          placeholder="Select salon"
+                          onChange={salonId => setForm(f => ({ ...f, salonId, serviceIds: [], staffUserId: isCustomer || !isStaff ? 'any' : user.id, customerId: isCustomer ? f.customerId : '' }))}
+                          options={(isCustomer ? options.salons : desk.salons).map(s => ({
+                            value: s.id,
+                            label: s.businessName ? `${s.businessName} · ${s.name}` : s.name,
+                          }))}
+                        />
+                      </label>
+                    )}
+                    <div className={`grid grid-cols-1 gap-3.5 ${isCustomer ? '' : 'sm:grid-cols-2'}`}>
                       <label className="block min-w-0">
                         <span className="text-[12px] font-medium text-fg-2">Stylist</span>
                         <SearchSelect
@@ -1082,17 +1292,70 @@ export default function AppointmentsPage() {
                           onChange={staffUserId => setForm(f => ({ ...f, staffUserId }))}
                           options={[
                             { value: 'any', label: form.place === 'home' ? 'Any stylist free for home' : 'Any available' },
-                            ...(form.place === 'home' ? options.staff.filter(person => person.availableForHome) : options.staff).map(s => ({
-                              value: s.userId,
-                              label: `${s.fullName}${s.jobTitle ? ` · ${s.jobTitle}` : ''}`,
-                            })),
+                            ...(form.place === 'home' ? options.staff.filter(person => person.availableForHome) : options.staff)
+                              .filter(person => bookKind !== 'walk_in' || freeStaff.some(free => String(free.id) === String(person.userId)))
+                              .map(s => {
+                                const live = liveStaff.find(person => String(person.id) === String(s.userId))
+                                const busy = live?.status === 'busy'
+                                return {
+                                  value: s.userId,
+                                  label: `${s.fullName}${s.jobTitle ? ` · ${s.jobTitle}` : ''}`,
+                                  hint: live ? (busy ? 'In service' : 'Available') : undefined,
+                                  detail: live
+                                    ? (busy
+                                      ? `${live.customer || 'Guest'} · available after ${live.endsAt ? timeLabel(live.endsAt) : '—'}`
+                                      : live.nextStartsAt
+                                        ? `Available now · next at ${timeLabel(live.nextStartsAt)}`
+                                        : 'Available now')
+                                    : undefined,
+                                  tone: live?.status,
+                                }
+                              }),
                           ]}
                           searchable={options.staff.length > 6}
                         />
+                        {bookKind === 'walk_in' && liveReady && freeStaff.length === 0 && (
+                          <p className="text-[12px] mt-1.5" style={{ color: 'var(--danger)' }}>No stylist is available right now</p>
+                        )}
                       </label>
+                      {!isCustomer && (
+                        <div className="min-w-0">
+                          <span className="text-[12px] font-medium text-fg-2">Type</span>
+                          <div className="grid grid-cols-2 gap-2 mt-1.5">
+                            {[['appointment', 'Appointment'], ['walk_in', 'Walk-in']].map(([key, label]) => (
+                              <button
+                                key={key}
+                                type="button"
+                                onClick={() => {
+                                  setBookKind(key)
+                                  setForm(f => ({ ...f, source: key === 'walk_in' ? 'walk_in' : 'desk', staffUserId: key === 'walk_in' ? 'any' : f.staffUserId }))
+                                  if (key === 'walk_in' && form.salonId) {
+                                    setLiveReady(false)
+                                    get(`/appointments/availability?salonId=${form.salonId}`).then(data => {
+                                      setFreeStaff((data.stylists || []).filter(person => person.status === 'free'))
+                                      setLiveReady(true)
+                                    }).catch(() => { setFreeStaff([]); setLiveReady(true) })
+                                  }
+                                }}
+                                className="h-11 px-1.5 text-[12px] font-semibold whitespace-nowrap"
+                                style={bookKind === key
+                                  ? { background: 'var(--brand)', color: 'var(--invert-text, #fff)', border: '1px solid var(--brand)', borderRadius: 12 }
+                                  : { background: 'var(--surface)', color: 'var(--text-secondary)', border: '1px solid var(--border)', borderRadius: 12 }}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
 
-                    <div className="space-y-2">
+                    <div
+                      className="space-y-2 rounded-xl"
+                      style={formError === 'Choose at least one service'
+                        ? { outline: '2px solid var(--danger)', outlineOffset: 6 }
+                        : undefined}
+                    >
                       <div className="flex items-baseline justify-between gap-2">
                         <span className="text-[12px] font-medium text-fg-2">Services</span>
                         {form.serviceIds.length > 0 && (
@@ -1105,15 +1368,18 @@ export default function AppointmentsPage() {
                         services={options.services || []}
                         categories={options.categories}
                         selectedIds={form.serviceIds}
-                        onChange={serviceId => setForm(f => {
-                          const on = f.serviceIds.some(id => String(id) === String(serviceId))
-                          return {
-                            ...f,
-                            serviceIds: on
-                              ? f.serviceIds.filter(id => String(id) !== String(serviceId))
-                              : [...f.serviceIds, serviceId],
-                          }
-                        })}
+                        onChange={serviceId => {
+                          setForm(f => {
+                            const on = f.serviceIds.some(id => String(id) === String(serviceId))
+                            return {
+                              ...f,
+                              serviceIds: on
+                                ? f.serviceIds.filter(id => String(id) !== String(serviceId))
+                                : [...f.serviceIds, serviceId],
+                            }
+                          })
+                          if (formError === 'Choose at least one service') setFormError('')
+                        }}
                         emptyHint={
                           !form.salonId
                             ? 'Choose a salon to see services.'
@@ -1202,10 +1468,10 @@ export default function AppointmentsPage() {
                                 setCustomerMode(key)
                                 setForm(f => ({ ...f, customerId: '', customerName: '', customerPhone: '', customerEmail: '' }))
                               }}
-                              className="px-3 py-2 rounded-xl text-[13px] font-medium"
+                              className="h-11 px-1.5 text-[12px] font-semibold whitespace-nowrap"
                               style={customerMode === key
-                                ? { background: 'var(--brand)', color: '#fff' }
-                                : { background: 'var(--input-bg)', color: 'var(--text-secondary)', border: '1px solid var(--border)' }}
+                                ? { background: 'var(--brand)', color: '#fff', border: '1px solid var(--brand)', borderRadius: 12 }
+                                : { background: 'var(--surface)', color: 'var(--text-secondary)', border: '1px solid var(--border)', borderRadius: 12 }}
                             >
                               {label}
                             </button>
@@ -1226,7 +1492,7 @@ export default function AppointmentsPage() {
                         {customerMode === 'new' && (
                           <>
                             <label className="block">
-                              <span className="text-[12px] font-medium text-fg-2">Full name</span>
+                              <span className="text-[12px] font-medium text-fg-2">Full name{bookKind === 'walk_in' ? ' (optional)' : ''}</span>
                               <input
                                 className={`input-field text-sm mt-1.5 ${formError.includes('name') ? 'input-error' : ''}`}
                                 placeholder="Guest name"
@@ -1235,7 +1501,7 @@ export default function AppointmentsPage() {
                               />
                             </label>
                             <label className="block">
-                              <span className="text-[12px] font-medium text-fg-2">Phone</span>
+                              <span className="text-[12px] font-medium text-fg-2">Phone{bookKind === 'walk_in' ? ' (optional)' : ''}</span>
                               <input
                                 className={`input-field text-sm mt-1.5 ${formError.includes('phone') ? 'input-error' : ''}`}
                                 inputMode="numeric"
@@ -1256,6 +1522,15 @@ export default function AppointmentsPage() {
                           </>
                         )}
                       </div>
+                      {bookKind === 'walk_in' && (
+                        <button
+                          type="button"
+                          className="btn-primary w-full px-6 py-2.5 rounded-xl text-sm"
+                          onClick={continueDetails}
+                        >
+                          Review walk-in
+                        </button>
+                      )}
                     </section>
                   )}
                   </div>
@@ -1267,23 +1542,19 @@ export default function AppointmentsPage() {
                   )}
                 </div>
 
+                {bookKind !== 'walk_in' && (
                 <div className="flex justify-end pt-1" style={{ borderTop: '1px solid var(--border)' }}>
                   <div className="pt-4">
                     <button
                       type="button"
                       className="btn-primary px-6 py-2.5 rounded-xl text-sm"
-                      onClick={() => {
-                        const message = detailsError()
-                        if (message) { setFormError(message); return }
-                        setFormError('')
-                        setChosen(null)
-                        setStep(2)
-                      }}
+                      onClick={continueDetails}
                     >
                       Continue to time
                     </button>
                   </div>
                 </div>
+                )}
               </div>
             )}
 
@@ -1320,7 +1591,7 @@ export default function AppointmentsPage() {
                       <SearchSelect
                         className="mt-1.5"
                         value={slotDay}
-                        onChange={day => { setSlotDay(day); setChosen(null) }}
+                        onChange={day => { skipFullDay.current = false; setSlotDay(day); setChosen(null) }}
                         options={dayOptions().map(day => ({ value: day.key, label: day.label }))}
                         placeholder="Date"
                       />
@@ -1420,10 +1691,10 @@ export default function AppointmentsPage() {
                         ? `${form.serviceIds.length} services · one visit row`
                         : undefined,
                     },
-                    { label: 'When', value: chosen?.label || '—', sub: dayOptions().find(day => day.key === slotDay)?.label },
+                    { label: 'When', value: bookKind === 'walk_in' ? 'Now' : (chosen?.label || '—'), sub: bookKind === 'walk_in' ? 'Starts immediately' : dayOptions().find(day => day.key === slotDay)?.label },
                     { label: 'Stylist', value: chosen?.staffName || '—' },
-                    { label: 'Customer', value: form.customerId ? options.customers.find(c => c.id === form.customerId)?.fullName : form.customerName || user.fullName },
-                    { label: 'Total', value: form.place === 'home' ? 'Home charge set by salon' : inr.format(totalPayable), sub: `${totalMinutes} min` },
+                    { label: 'Customer', value: form.customerId ? options.customers.find(c => c.id === form.customerId)?.fullName : (form.customerName || (bookKind === 'walk_in' ? 'Walk-in' : user.fullName)) },
+                    { label: 'Total', value: form.place === 'home' ? 'Home charge set by salon' : inr.format(totalPayable), sub: form.place === 'home' ? `${totalMinutes} min` : `${totalMinutes} min · GST ₹${gstBreak.gst.toFixed(2)} · Price ₹${gstBreak.base.toFixed(2)}` },
                   ].map(card => (
                     <div key={card.label} className="rounded-xl p-4" style={{ background: 'var(--bg-2)', border: '1px solid var(--border)' }}>
                       <p className="text-[11px] uppercase tracking-[0.08em] text-fg-muted font-semibold">{card.label}</p>
@@ -1444,9 +1715,9 @@ export default function AppointmentsPage() {
                 </label>
 
                 <div className="flex justify-between gap-2.5 pt-4" style={{ borderTop: '1px solid var(--border)' }}>
-                  <button type="button" className="btn-ghost px-4 py-2.5 rounded-xl text-sm" onClick={() => setStep(2)}>Back</button>
+                  <button type="button" className="btn-ghost px-4 py-2.5 rounded-xl text-sm" onClick={() => setStep(bookKind === 'walk_in' ? 1 : 2)}>Back</button>
                   <button type="submit" disabled={saving} className="btn-primary px-6 py-2.5 rounded-xl text-sm">
-                    {saving ? 'Booking…' : 'Confirm booking'}
+                    {saving ? 'Booking…' : (bookKind === 'walk_in' ? 'Start Service' : 'Confirm booking')}
                   </button>
                 </div>
               </div>
@@ -1496,6 +1767,7 @@ export default function AppointmentsPage() {
         </div>
       )}
       {moving && <MoveDialog row={moving} onClose={() => setMoving(null)} onSaved={() => { setMoving(null); load() }} />}
+      {modifying && <ModifyDialog row={modifying} onClose={() => setModifying(null)} onSaved={() => { forgetFresh(modifying); setModifying(null); load() }} />}
     </div>
   )
 }

@@ -7,8 +7,9 @@ import {
 } from 'lucide-react'
 import DataTable from '../../components/ui/DataTable'
 import { TodayAppointmentsCard } from '../../components/dashboard/DeskSamples'
+import LiveDesk from '../../components/dashboard/LiveDesk'
 import MobileToday from './MobileToday'
-import { get, post } from '../../lib/api'
+import { get, patch, post } from '../../lib/api'
 import { useAuth } from '../../store/auth'
 import SubscriptionBanner from '../../components/dashboard/SubscriptionBanner'
 
@@ -35,9 +36,9 @@ const roleDesk = {
   platform_admin: { title: 'Platform admin', text: 'Invite Super Admins, watch the dashboard, send payment reminders, and enable login or password resets.', accent: 'var(--text-primary)' },
   super_admin: { title: 'Salon group', text: 'The salons assigned to you, with revenue and an All my salons view.', accent: 'var(--text-primary)' },
   admin: { title: 'Salon desk', text: 'This branch only. Bookings, customers, bills, and this salon’s revenue.', accent: 'var(--ink-subtle)' },
-  manager: { title: 'Manager', text: 'Today’s appointments, walk-ins, and who is on shift. Revenue is not on this desk.', accent: 'var(--success)' },
+  manager: { title: 'Manager', text: 'Today’s bookings, walk-ins, and who is on shift. Revenue is not on this desk.', accent: 'var(--success)' },
   employee: { title: 'Front desk', text: 'Check people in, watch walk-ins, and see the next 7 days.', accent: 'var(--warning)' },
-  staff: { title: 'Your chair', text: 'Your own appointments, commission earned, and the next 7 days.', accent: 'var(--ink-subtle)' },
+  staff: { title: 'Your chair', text: 'Your own bookings, commission earned, and the next 7 days.', accent: 'var(--ink-subtle)' },
   customer: { title: 'My visits', text: 'Request a salon or home visit. For home, enter the address. The salon types the charge when they accept it.', accent: 'var(--ink-muted)' },
 }
 
@@ -72,6 +73,7 @@ export default function DashboardHome() {
   const [bills, setBills] = useState([])
   const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
+  const [finishingId, setFinishingId] = useState('')
 
   useEffect(() => {
     const ctrl = new AbortController()
@@ -84,7 +86,7 @@ export default function DashboardHome() {
     const timer = setInterval(() => {
       if (document.visibilityState === 'hidden') return
       get(path).then(setData).catch(() => {})
-    }, 5000)
+    }, 2000)
     return () => { ctrl.abort(); clearInterval(timer) }
   }, [salonId, reload])
 
@@ -202,9 +204,29 @@ export default function DashboardHome() {
         </div>
       )}
 
+      {user?.role !== 'platform_admin' && user?.role !== 'customer' && (
+        <LiveDesk
+          stylists={data.stylists || []}
+          activeServices={data.activeServices || []}
+          finishingId={finishingId}
+          onFinish={async row => {
+            if (finishingId) return
+            setFinishingId(row.id)
+            try {
+              await patch(`/appointments/${row.id}`, { status: 'completed' })
+              setReload(n => n + 1)
+            } catch (err) {
+              setError(err.message)
+            } finally {
+              setFinishingId('')
+            }
+          }}
+        />
+      )}
+
       {user?.role !== 'platform_admin' && (
         <TodayAppointmentsCard
-          title={user?.role === 'customer' ? 'Your upcoming bookings' : "Today's appointments"}
+          title={user?.role === 'customer' ? 'Your upcoming bookings' : "Today's bookings"}
           rows={data.todayAppointments || []}
           emptyHint={user?.role === 'customer' ? 'Your next bookings will show here.' : undefined}
         />

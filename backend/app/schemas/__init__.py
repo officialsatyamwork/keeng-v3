@@ -215,6 +215,8 @@ class SalonBrief(Camel):
     logo_url: str | None = None
     opens_at: time | None = None
     closes_at: time | None = None
+    closed_weekdays: list[int] = []
+    closed_dates: list[str] = []
     catalogue_bg: str | None = None
     offers_home_service: bool = True
 
@@ -348,6 +350,8 @@ class SalonCreateIn(Camel):
     phone: Phone
     opens_at: time | None = None
     closes_at: time | None = None
+    closed_weekdays: list[int] | None = None
+    closed_dates: list[str] | None = None
     tenant_id: uuid.UUID | None = None
 
 
@@ -362,6 +366,8 @@ class SalonUpdateIn(Camel):
     phone: OptPhone = None
     opens_at: time | None = None
     closes_at: time | None = None
+    closed_weekdays: list[int] | None = None
+    closed_dates: list[str] | None = None
     catalogue_bg: Annotated[str | None, StringConstraints(strip_whitespace=True, max_length=32)] = None
     offers_home_service: bool | None = None
     status: SalonStatus | None = None
@@ -375,6 +381,8 @@ class SalonOut(Camel):
     phone: str | None
     opens_at: time | None = None
     closes_at: time | None = None
+    closed_weekdays: list[int] = []
+    closed_dates: list[str] = []
     catalogue_bg: str | None = None
     offers_home_service: bool = True
     status: SalonStatus
@@ -433,6 +441,8 @@ class PublicCatalogueSalon(Camel):
     logo_url: str | None = None
     opens_at: time | None = None
     closes_at: time | None = None
+    closed_weekdays: list[int] = []
+    closed_dates: list[str] = []
     catalogue_bg: str | None = None
     offers_home_service: bool = True
     categories: list[PublicCatalogueCategory]
@@ -451,6 +461,9 @@ class PublicStaffOut(Camel):
     full_name: str
     job_title: str | None = None
     available_for_home: bool = False
+    status: str = "free"
+    ends_at: datetime | None = None
+    next_starts_at: datetime | None = None
 
 
 class PublicBookingIn(Camel):
@@ -674,6 +687,8 @@ class DashboardOut(Camel):
     top_services: list[dict]
     today_appointments: list[dict]
     upcoming: list[dict]
+    stylists: list[dict] = []
+    active_services: list[dict] = []
 
 
 # ---------- Bookings (V2) ----------
@@ -947,13 +962,13 @@ class AppointmentIn(Camel):
     service_id: uuid.UUID
     # Extra services on the same visit, booked back-to-back in one transaction.
     service_ids: list[uuid.UUID] | None = Field(default=None, max_length=8)
-    starts_at: datetime
+    starts_at: datetime | None = None
     staff_user_id: uuid.UUID | None = None
     customer_id: uuid.UUID | None = None
     customer_name: Name | None = None
     customer_phone: OptPhone = None
     customer_email: Email | None = None
-    source: Literal["desk", "online", "walk_in"] = "desk"
+    source: Literal["desk", "online", "walk_in", "phone", "whatsapp", "online_platform"] = "desk"
     place: Literal["salon", "home"] = "salon"
     address: Annotated[str | None, StringConstraints(strip_whitespace=True, max_length=500)] = None
     home_charge: Annotated[float | None, Field(ge=0, le=10_000_000)] = None
@@ -964,6 +979,7 @@ class AppointmentIn(Camel):
 class AppointmentPatch(Camel):
     starts_at: datetime | None = None
     staff_user_id: uuid.UUID | None = None
+    service_ids: list[uuid.UUID] | None = Field(default=None, min_length=1, max_length=8)
     status: Literal["booked", "confirmed", "checked_in", "in_service", "completed", "billed", "no_show", "cancelled"] | None = None
     notes: Annotated[str | None, StringConstraints(strip_whitespace=True, max_length=2000)] | None = None
     home_charge: Annotated[float | None, Field(ge=0, le=10_000_000)] = None
@@ -1180,6 +1196,7 @@ class InvoiceOut(Camel):
     customer_name: str
     customer_email: str | None = None
     appointment_id: uuid.UUID | None
+    source: str | None = None
     status: str
     pay_method: str | None
     subtotal: float
@@ -1298,3 +1315,4 @@ class ReportsOut(Camel):
     invoices: int
     customers: int
     appointments: int
+    sources: list[dict] = []

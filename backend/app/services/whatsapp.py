@@ -1041,7 +1041,7 @@ async def _book_or_move(
         starts_at=starts,
         ends_at=ends,
         status=AppointmentStatus.booked,
-        source=AppointmentSource.online,
+        source=AppointmentSource.whatsapp,
         notes="Booked on WhatsApp",
     )
     db.add(appt)

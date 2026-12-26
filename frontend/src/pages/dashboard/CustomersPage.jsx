@@ -5,6 +5,7 @@ import { get, patch, post } from '../../lib/api'
 import { useAuth } from '../../store/auth'
 import DataTable from '../../components/ui/DataTable'
 import { SalonPicker, inr, useDeskSalon } from './useDeskSalon.jsx'
+import { sourceLabel } from '../../lib/sources'
 
 const empty = { fullName: '', phone: '', email: '', notes: '', dateOfBirth: '', anniversaryOn: '', specialOn: '', specialLabel: '', allergies: '', preferences: '' }
 const when = value => value ? new Date(value).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'
@@ -423,6 +424,7 @@ export default function CustomersPage() {
                   render: visit => when(visit.startsAt),
                 },
                 { key: 'staffName', label: 'Staff', render: visit => visit.staffName || 'Unassigned' },
+                { key: 'source', label: 'Source', render: visit => sourceLabel(visit.source) },
                 { key: 'status', label: 'Status', render: visit => visit.status.replaceAll('_', ' ') },
                 { key: 'price', label: 'Price', align: 'right', render: visit => inr.format(visit.price) },
               ]}

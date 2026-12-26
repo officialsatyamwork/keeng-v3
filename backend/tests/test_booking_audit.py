@@ -272,6 +272,50 @@ async def test_home_visit_requires_service_and_stylist_flags(client):
     assert allowed.status_code == 201, allowed.text
 
 
+async def test_modify_adds_another_service_to_the_visit(client):
+    owner, salon, headers = await _desk(client, "audit-modify@example.com", "Audit Modify")
+    stylist = await _staff(client, owner["accessToken"], salon["id"], "audit-modify-stylist@example.com")
+    cut = await _service(client, headers, salon["id"], "Cut", 30)
+    colour = await _service(client, headers, salon["id"], "Colour", 45)
+    guest = await _customer(client, headers, salon["id"], "Guest", "9000021701")
+    booked = await client.post(
+        f"{API}/appointments",
+        headers=headers,
+        json=_book(salon["id"], guest["id"], cut["id"], stylist["id"], _slot(14, 0)),
+    )
+    assert booked.status_code == 201, booked.text
+    changed = await client.patch(
+        f"{API}/appointments/{booked.json()['id']}",
+        headers=headers,
+        json={"serviceIds": [cut["id"], colour["id"]]},
+    )
+    assert changed.status_code == 200, changed.text
+    listed = await client.get(
+        f"{API}/appointments",
+        headers=headers,
+        params={"salonId": salon["id"], "start": _slot(13), "end": _slot(18)},
+    )
+    parts = sorted(listed.json(), key=lambda row: row["startsAt"])
+    assert [row["serviceName"] for row in parts] == ["Cut", "Colour"]
+    assert datetime.fromisoformat(parts[0]["startsAt"]).astimezone(KOLKATA).strftime("%H:%M") == "14:00"
+    assert datetime.fromisoformat(parts[1]["startsAt"]).astimezone(KOLKATA).strftime("%H:%M") == "14:30"
+    assert datetime.fromisoformat(parts[1]["endsAt"]).astimezone(KOLKATA).strftime("%H:%M") == "15:15"
+    slots = await client.get(
+        f"{API}/appointments/slots",
+        headers=headers,
+        params={"salonId": salon["id"], "serviceId": cut["id"], "staffUserId": stylist["id"], "day": _when(14).date().isoformat()},
+    )
+    assert slots.status_code == 200, slots.text
+    open_times = {
+        datetime.fromisoformat(row["startsAt"]).astimezone(KOLKATA).strftime("%H:%M")
+        for row in slots.json()
+        if row.get("bookable")
+    }
+    assert "14:30" not in open_times
+    assert "15:00" not in open_times
+    assert "15:15" in open_times
+
+
 async def test_reschedule_moves_every_service_in_the_visit(client):
     owner, salon, headers = await _desk(client, "audit-move@example.com", "Audit Move")
     stylist = await _staff(client, owner["accessToken"], salon["id"], "audit-move-stylist@example.com")

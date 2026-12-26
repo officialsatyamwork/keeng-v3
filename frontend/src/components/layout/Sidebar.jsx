@@ -17,7 +17,7 @@ const NAV = [
     { icon: LayoutDashboard, label: 'Dashboard', module: 'dashboard', suffix: '' },
   ]},
   { group: 'Operations', items: [
-    { icon: Calendar, label: 'Appointments', module: 'appointments', suffix: '/appointments' },
+    { icon: Calendar, label: 'Bookings', module: 'appointments', suffix: '/appointments' },
     { icon: CalendarDays, label: 'Calendar', module: 'calendar', suffix: '/calendar' },
     { icon: Users, label: 'Customers', module: 'customers', suffix: '/customers' },
     { icon: CreditCard, label: 'Bills', module: 'billing', suffix: '/billing' },

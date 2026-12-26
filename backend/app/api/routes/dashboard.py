@@ -13,6 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import aliased
 
 from app.api.deps import DB, CurrentUser
+from app.api.routes.bookings import live_board
 from app.models import (
     FINISHED,
     TEAM_ROLES,
@@ -213,6 +214,8 @@ async def dashboard(user: CurrentUser, db: DB, salon_id: uuid.UUID | None = Quer
             top_services=[],
             today_appointments=mine,
             upcoming=mine,
+            stylists=[],
+            active_services=[],
         )
 
     if salon_id:
@@ -246,19 +249,19 @@ async def dashboard(user: CurrentUser, db: DB, salon_id: uuid.UUID | None = Quer
 
     if user.role == Role.staff:
         cards = [
-            Card(key="my_today", label="My appointments today", value=appointments_today),
+            Card(key="my_today", label="My bookings today", value=appointments_today),
             Card(key="commission", label="Pay this month", value=commission, format="currency"),
             Card(key="next7", label="Next 7 days", value=next7),
         ]
     elif user.role == Role.employee:
         cards = [
-            Card(key="appointments_today", label="Appointments today", value=appointments_today),
+            Card(key="appointments_today", label="Bookings today", value=appointments_today),
             Card(key="walk_ins", label="Walk-ins today", value=walk_ins),
             Card(key="next7", label="Next 7 days", value=next7),
         ]
     elif user.role == Role.manager:
         cards = [
-            Card(key="appointments_today", label="Appointments today", value=appointments_today),
+            Card(key="appointments_today", label="Bookings today", value=appointments_today),
             Card(key="walk_ins", label="Walk-ins today", value=walk_ins),
             Card(key="team", label="Staff on shift", value=team),
             Card(key="customers_today", label="Customers served", value=served),
@@ -275,7 +278,7 @@ async def dashboard(user: CurrentUser, db: DB, salon_id: uuid.UUID | None = Quer
         cards = [
             Card(key="revenue_today", label="Revenue today", value=revenue_today, format="currency", bonus=bonus_today),
             Card(key="revenue_month", label="Revenue this month", value=revenue_month, format="currency", bonus=bonus_month),
-            Card(key="appointments_today", label="Appointments today", value=appointments_today),
+            Card(key="appointments_today", label="Bookings today", value=appointments_today),
             Card(key="customers", label="Customers", value=customer_count),
             Card(key="salons", label="Salons assigned", value=len(scope_ids)),
             Card(key="team", label="Team", value=team),
@@ -296,6 +299,7 @@ async def dashboard(user: CurrentUser, db: DB, salon_id: uuid.UUID | None = Quer
         ]
 
     today_rows = [] if user.role == Role.platform_admin else await _today_rows(db, scope_ids, today_start, today_end, staff_id=staff_filter)
+    stylists, active_services = ([], []) if user.role == Role.platform_admin else await live_board(db, scope_ids, staff_id=staff_filter)
     return DashboardOut(
         role=user.role,
         scope_label=scope_label,
@@ -306,4 +310,6 @@ async def dashboard(user: CurrentUser, db: DB, salon_id: uuid.UUID | None = Quer
         top_services=await top_services(db, scope_ids) if can_view_revenue(user) else [],
         today_appointments=today_rows,
         upcoming=[],
+        stylists=stylists,
+        active_services=active_services,
     )

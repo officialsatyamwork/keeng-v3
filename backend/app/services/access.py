@@ -16,7 +16,7 @@ from app.models import REVENUE_ROLES, Membership, Role, Salon, SalonStatus, Tena
 # Module key -> (label, path, description, release)
 MODULES: dict[str, tuple[str, str, str, str]] = {
     "dashboard": ("Dashboard", "/dashboard", "Today at a glance", "V1"),
-    "appointments": ("Appointments", "/dashboard/appointments", "Bookings and live calendar", "V2"),
+    "appointments": ("Bookings", "/dashboard/appointments", "Walk-ins, appointments, and live chair status", "V2"),
     "customers": ("Customers", "/dashboard/customers", "Profiles, history and notes", "V2"),
     "billing": ("Bills", "/dashboard/billing", "GST invoices and payments", "V3"),
     "staff": ("Staff", "/dashboard/staff", "Profiles, shifts and commission", "V2"),

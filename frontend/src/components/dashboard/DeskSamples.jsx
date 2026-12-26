@@ -1,4 +1,5 @@
 import DataTable from '../ui/DataTable'
+import { sourceLabel } from '../../lib/sources'
 
 const STATUS_STYLE = {
   confirmed: { bg: 'var(--success-soft)', color: 'var(--success)', label: 'Confirmed' },
@@ -17,7 +18,7 @@ function statusMeta(row) {
 }
 
 /** Today's appointments — same DataTable layout as the appointments page. */
-export function TodayAppointmentsCard({ rows = [], title = "Today's appointments", emptyHint }) {
+export function TodayAppointmentsCard({ rows = [], title = "Today's bookings", emptyHint }) {
   const dateLabel = new Date().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })
   const list = rows.map((row, i) => ({ ...row, id: row.id || `${row.time}-${row.customer}-${i}` }))
   return (
@@ -39,7 +40,7 @@ export function TodayAppointmentsCard({ rows = [], title = "Today's appointments
               const mins = row.durationMinutes || row.duration_minutes
               const name = row.service || row.serviceName || '—'
               const line = mins ? `${name} · ${mins} min` : name
-              return row.source === 'online' ? `${line} · Online` : line
+              return row.source ? `${line} · ${sourceLabel(row.source)}` : line
             },
           },
           { key: 'time', label: 'When', render: row => row.time || '—' },

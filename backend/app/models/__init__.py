@@ -84,6 +84,16 @@ class AppointmentSource(str, enum.Enum):
     desk = "desk"
     online = "online"
     walk_in = "walk_in"
+    phone = "phone"
+    whatsapp = "whatsapp"
+    online_platform = "online_platform"
+
+
+CUSTOMER_ONLINE_SOURCES = {
+    AppointmentSource.online,
+    AppointmentSource.online_platform,
+    AppointmentSource.whatsapp,
+}
 
 
 class PackageStatus(str, enum.Enum):
@@ -196,6 +206,8 @@ class Salon(UUIDPk, Timestamps, Base):
     phone: Mapped[str | None] = mapped_column(String(20))
     opens_at: Mapped[time | None] = mapped_column(Time)
     closes_at: Mapped[time | None] = mapped_column(Time)
+    closed_weekdays: Mapped[list] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
+    closed_dates: Mapped[list] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
     catalogue_bg: Mapped[str | None] = mapped_column(String(32))
     # Existing salons stay on. New owners choose this during setup.
     offers_home_service: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")

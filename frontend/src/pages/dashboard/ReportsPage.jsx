@@ -3,6 +3,7 @@ import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Too
 import { get } from '../../lib/api'
 import { useAuth } from '../../store/auth'
 import { inr } from './useDeskSalon.jsx'
+import { sourceLabel } from '../../lib/sources'
 
 export default function ReportsPage() {
   const salonId = useAuth(s => s.salonId)
@@ -70,6 +71,20 @@ export default function ReportsPage() {
           </div>
         ))}
       </div>
+
+      {(data.sources || []).length > 0 && (
+        <div className="rounded-2xl p-5" style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}>
+          <p className="text-[15px] font-semibold text-fg mb-3">Bookings by source</p>
+          <ul className="space-y-2">
+            {data.sources.map(row => (
+              <li key={row.source} className="flex items-center justify-between text-[13px]">
+                <span className="text-fg">{sourceLabel(row.source)}</span>
+                <span className="font-semibold tabular-nums">{row.count}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <div
         className="rounded-2xl p-5"

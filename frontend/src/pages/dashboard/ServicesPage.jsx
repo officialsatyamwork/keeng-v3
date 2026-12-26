@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Clock, Copy, Download, ExternalLink, FileText, Image, ImagePlus, Pencil } from 'lucide-react'
 import { get, patch, post } from '../../lib/api'
@@ -31,18 +32,27 @@ function readLogoFile(file) {
       return
     }
     if (!/^image\/(png|jpe?g|webp)$/i.test(file.type)) {
-      reject(new Error('Use a PNG, JPG, or WebP logo'))
+      reject(new Error('Please use a PNG, JPG, or WebP photo'))
       return
     }
     if (file.size > MAX_LOGO_BYTES) {
-      reject(new Error('Logo must be under 1.5 MB'))
+      reject(new Error('This photo is too big. Use one under 1.5 MB'))
       return
     }
     const reader = new FileReader()
     reader.onload = () => resolve(reader.result)
-    reader.onerror = () => reject(new Error('Could not read that image'))
+    reader.onerror = () => reject(new Error('Could not open that photo. Try another one'))
     reader.readAsDataURL(file)
   })
+}
+
+function lookFailText(err) {
+  const offline = !err?.status || /cannot reach the server/i.test(err?.message || '')
+  return offline ? 'Check internet and try again.' : (err?.message || 'Try again.')
+}
+
+function lookPop(ok, what, text) {
+  return { ok, title: ok ? `${what} saved` : `${what} not saved`, text }
 }
 
 function dayLabel(iso) {
@@ -242,7 +252,6 @@ export default function ServicesPage() {
   const [qr, setQr] = useState('')
   const [copied, setCopied] = useState(false)
   const [downloading, setDownloading] = useState(false)
-  const [downloadError, setDownloadError] = useState('')
   const [reportOpen, setReportOpen] = useState(false)
   const [reportDays, setReportDays] = useState(30)
   const [report, setReport] = useState(null)
@@ -252,15 +261,12 @@ export default function ServicesPage() {
   const [phoneOpen, setPhoneOpen] = useState(false)
   const [logoOpen, setLogoOpen] = useState(false)
   const [logoBrokenFor, setLogoBrokenFor] = useState('')
-  const [logoNote, setLogoNote] = useState('')
   const [opensAt, setOpensAt] = useState('')
   const [closesAt, setClosesAt] = useState('')
+  const [closedWeekdays, setClosedWeekdays] = useState([])
   const [phone, setPhone] = useState('')
   const [savingLook, setSavingLook] = useState(false)
-  const [lookError, setLookError] = useState('')
-  const [hoursNote, setHoursNote] = useState('')
-  const [bgNote, setBgNote] = useState('')
-  const [phoneNote, setPhoneNote] = useState('')
+  const [savePop, setSavePop] = useState(null)
   const bootstrap = useAuth(s => s.bootstrap)
   const canEdit = role !== 'staff'
   const canEditLogo = role === 'platform_admin'
@@ -271,23 +277,23 @@ export default function ServicesPage() {
   useEffect(() => {
     setOpensAt(String(salon?.opensAt || '').slice(0, 5))
     setClosesAt(String(salon?.closesAt || '').slice(0, 5))
+    setClosedWeekdays((salon?.closedWeekdays || []).map(String))
     setPhone(String(salon?.phone || '').replace(/\D/g, '').slice(0, 10))
-  }, [salon?.id, salon?.opensAt, salon?.closesAt, salon?.phone])
+  }, [salon?.id, salon?.opensAt, salon?.closesAt, salon?.closedWeekdays, salon?.phone])
 
   const saveSalonLogo = async (file) => {
     if (!desk.salonId) return
     setSavingLook(true)
-    setLookError('')
-    setLogoNote('')
+    setSavePop(null)
     try {
       const logoDataUrl = await readLogoFile(file)
       if (!logoDataUrl) return
       await post(`/salons/${desk.salonId}/logo`, { logoDataUrl })
       await bootstrap()
       setLogoBrokenFor('')
-      setLogoNote('Saved. Customers will see this logo on the catalogue, and it will show in the desk avatar.')
+      setSavePop(lookPop(true, 'Logo', 'Customers will see this logo.'))
     } catch (err) {
-      setLookError(err.message || 'Could not save the logo')
+      setSavePop(lookPop(false, 'Logo', lookFailText(err)))
     } finally {
       setSavingLook(false)
     }
@@ -296,22 +302,22 @@ export default function ServicesPage() {
   const saveSalonLook = async (payload) => {
     if (!desk.salonId) return
     setSavingLook(true)
-    setLookError('')
+    setSavePop(null)
     try {
       await patch(`/salons/${desk.salonId}`, payload)
       await bootstrap()
       if (payload.opensAt && payload.closesAt) {
-        setHoursNote('Saved. Customers will see Open or Closed, and the closing time, on the catalogue.')
+        setSavePop(lookPop(true, 'Hours', 'Customers will see Open or Closed.'))
       }
       if (payload.catalogueBg) {
-        const chosen = catalogueBackground(payload.catalogueBg)
-        setBgNote(`Saved. Customers will see the ${chosen.name} background on the catalogue.`)
+        setSavePop(lookPop(true, 'Background', 'Customers will see this photo.'))
       }
       if (payload.phone) {
-        setPhoneNote(`Saved. Customers will see ${payload.phone} on the catalogue, and Call Now will use this number.`)
+        setSavePop(lookPop(true, 'Phone', 'Customers will see this number.'))
       }
     } catch (err) {
-      setLookError(err.message || 'Could not save')
+      const what = payload.opensAt ? 'Hours' : payload.catalogueBg ? 'Background' : payload.phone ? 'Phone' : 'Changes'
+      setSavePop(lookPop(false, what, lookFailText(err)))
     } finally {
       setSavingLook(false)
     }
@@ -366,7 +372,7 @@ export default function ServicesPage() {
                 disabled={downloading}
                 onClick={async () => {
                   setDownloading(true)
-                  setDownloadError('')
+                  setSavePop(null)
                   try {
                     const slug = String(salon?.slug || 'salon').trim() || 'salon'
                     await downloadCatalogueQrPoster({
@@ -374,8 +380,9 @@ export default function ServicesPage() {
                       salonName: salon?.name || 'Salon',
                       fileName: `${slug}-catalogue-qr.png`,
                     })
+                    setSavePop(lookPop(true, 'QR', 'The poster is downloaded.'))
                   } catch (err) {
-                    setDownloadError(err.message || 'Could not download the QR poster')
+                    setSavePop(lookPop(false, 'QR', lookFailText(err)))
                   } finally {
                     setDownloading(false)
                   }
@@ -400,7 +407,7 @@ export default function ServicesPage() {
                   type="button"
                   className="btn-ghost px-3 py-1.5 rounded-lg text-[12px] inline-flex items-center gap-1.5"
                   aria-expanded={logoOpen}
-                  onClick={() => { setLogoOpen(open => !open); setBgOpen(false); setHoursOpen(false); setPhoneOpen(false); setLogoNote(''); setBgNote('') }}
+                  onClick={() => { setLogoOpen(open => !open); setBgOpen(false); setHoursOpen(false); setPhoneOpen(false); setSavePop(null) }}
                   style={logoOpen ? { background: 'var(--text-primary)', borderColor: 'var(--text-primary)', color: '#fff' } : undefined}
                 >
                   <ImagePlus size={13} /> {logoOpen ? 'Close logo' : 'Logo'}
@@ -411,7 +418,7 @@ export default function ServicesPage() {
                   type="button"
                   className="btn-ghost px-3 py-1.5 rounded-lg text-[12px] inline-flex items-center gap-1.5"
                   aria-expanded={bgOpen}
-                  onClick={() => { setBgOpen(open => !open); setLogoOpen(false); setHoursOpen(false); setPhoneOpen(false); setBgNote('') }}
+                  onClick={() => { setBgOpen(open => !open); setLogoOpen(false); setHoursOpen(false); setPhoneOpen(false); setSavePop(null) }}
                   style={bgOpen ? { background: 'var(--text-primary)', borderColor: 'var(--text-primary)', color: '#fff' } : undefined}
                 >
                   <Image size={13} /> {bgOpen ? 'Close background' : 'Background'}
@@ -422,7 +429,7 @@ export default function ServicesPage() {
                   type="button"
                   className="btn-ghost px-3 py-1.5 rounded-lg text-[12px] inline-flex items-center gap-1.5"
                   aria-expanded={hoursOpen}
-                  onClick={() => { setHoursOpen(open => !open); setLogoOpen(false); setBgOpen(false); setPhoneOpen(false); setHoursNote(''); setBgNote('') }}
+                  onClick={() => { setHoursOpen(open => !open); setLogoOpen(false); setBgOpen(false); setPhoneOpen(false); setSavePop(null) }}
                   style={hoursOpen ? { background: 'var(--text-primary)', borderColor: 'var(--text-primary)', color: '#fff' } : undefined}
                 >
                   <Clock size={13} /> {hoursOpen ? 'Close hours' : 'Hours'}
@@ -433,15 +440,13 @@ export default function ServicesPage() {
                   type="button"
                   className="btn-ghost px-3 py-1.5 rounded-lg text-[12px] inline-flex items-center gap-1.5"
                   aria-expanded={phoneOpen}
-                  onClick={() => { setPhoneOpen(open => !open); setLogoOpen(false); setBgOpen(false); setHoursOpen(false); setPhoneNote(''); setHoursNote(''); setBgNote('') }}
+                  onClick={() => { setPhoneOpen(open => !open); setLogoOpen(false); setBgOpen(false); setHoursOpen(false); setSavePop(null) }}
                   style={phoneOpen ? { background: 'var(--text-primary)', borderColor: 'var(--text-primary)', color: '#fff' } : undefined}
                 >
                   <Pencil size={13} /> {phoneOpen ? 'Close edit' : 'Edit'}
                 </button>
               )}
             </div>
-            {downloadError && <p className="text-[12px] mt-2" style={{ color: 'var(--danger)' }}>{downloadError}</p>}
-            {lookError && <p className="text-[12px] mt-2" style={{ color: 'var(--danger)' }}>{lookError}</p>}
             {logoOpen && canEditLogo && (
               <div className="mt-3 flex flex-wrap items-center gap-3">
                 <span
@@ -467,9 +472,8 @@ export default function ServicesPage() {
                   />
                 </label>
                 <p className="text-[12px] text-fg-muted w-full">
-                  PNG, JPG or WebP · max 1.5 MB. This saves only this salon’s logo.
+                  Use a PNG, JPG, or WebP photo under 1.5 MB.
                 </p>
-                {logoNote && <p className="text-[12px] w-full" style={{ color: 'var(--success)' }}>{logoNote}</p>}
               </div>
             )}
             {hoursOpen && canEdit && (
@@ -486,20 +490,37 @@ export default function ServicesPage() {
                   type="button"
                   disabled={savingLook || !opensAt || !closesAt}
                   className="btn-primary px-3 py-1.5 rounded-lg text-[12px]"
-                  onClick={() => saveSalonLook({ opensAt, closesAt })}
+                  onClick={() => saveSalonLook({ opensAt, closesAt, closedWeekdays: closedWeekdays.map(Number) })}
                 >
                   Save hours
                 </button>
+                <div className="flex flex-wrap gap-1.5 w-full">
+                  {[['0', 'Mon'], ['1', 'Tue'], ['2', 'Wed'], ['3', 'Thu'], ['4', 'Fri'], ['5', 'Sat'], ['6', 'Sun']].map(([id, label]) => {
+                    const closed = closedWeekdays.includes(id)
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setClosedWeekdays(list => closed ? list.filter(day => day !== id) : [...list, id])}
+                        className="px-2.5 h-7 rounded-full text-[11px] font-semibold"
+                        style={closed
+                          ? { background: 'var(--text-primary)', color: 'var(--invert-text, #fff)' }
+                          : { background: 'var(--card-bg)', border: '1px solid var(--border)', color: 'var(--text-primary)' }}
+                      >
+                        {closed ? `${label} closed` : label}
+                      </button>
+                    )
+                  })}
+                </div>
                 <p className="text-[12px] text-fg-muted w-full">
-                  After you save, customers see Open or Closed and the closing time on the public catalogue. Appointments can be booked until closing time.
+                  Customers will see Open or Closed. Bookings stop at closing time.
                 </p>
-                {hoursNote && <p className="text-[12px] w-full" style={{ color: 'var(--success)' }}>{hoursNote}</p>}
               </div>
             )}
             {bgOpen && canEdit && (
               <div className="mt-3">
                 <p className="text-[12px] text-fg-muted mb-2">
-                  Choose a background. After you save, customers see it on the public catalogue header.
+                  Tap a photo. Customers see it at the top of the catalogue.
                 </p>
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                   {CATALOGUE_BACKGROUNDS.map(item => {
@@ -519,7 +540,6 @@ export default function ServicesPage() {
                     )
                   })}
                 </div>
-                {bgNote && <p className="text-[12px] mt-2" style={{ color: 'var(--success)' }}>{bgNote}</p>}
               </div>
             )}
             {phoneOpen && canEdit && (
@@ -544,9 +564,8 @@ export default function ServicesPage() {
                   Save phone
                 </button>
                 <p className="text-[12px] text-fg-muted w-full">
-                  After you save, customers see this number on the public catalogue, and Call Now dials it.
+                  Customers see this number. Call Now uses it.
                 </p>
-                {phoneNote && <p className="text-[12px] w-full" style={{ color: 'var(--success)' }}>{phoneNote}</p>}
               </div>
             )}
           </div>
@@ -559,6 +578,45 @@ export default function ServicesPage() {
           <SalonPicker {...desk} />
           <CatalogueSetup salonId={desk.salonId} canEdit={canEdit} />
         </div>
+      )}
+      {savePop && createPortal(
+        <div
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+          onClick={() => setSavePop(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="save-pop-title"
+            onClick={e => e.stopPropagation()}
+            className="w-full max-w-sm rounded-xl p-5 space-y-4"
+            style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}
+          >
+            <div
+              className="w-10 h-10 rounded-full flex items-center justify-center text-[13px] font-semibold"
+              style={{
+                background: savePop.ok ? 'var(--success-soft)' : 'var(--danger-soft)',
+                color: savePop.ok ? 'var(--success)' : 'var(--danger)',
+              }}
+            >
+              {savePop.ok ? '✓' : '!'}
+            </div>
+            <div>
+              <h3 id="save-pop-title" className="text-[15px] font-semibold text-fg">{savePop.title}</h3>
+              <p className="text-[13px] text-fg-2 mt-1.5">{savePop.text}</p>
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                className="btn-primary px-4 py-2 rounded-lg text-[13px] font-medium"
+                onClick={() => setSavePop(null)}
+              >
+                OK
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body,
       )}
     </div>
   )

@@ -9,6 +9,7 @@ import SearchSelect from '../../components/ui/SearchSelect'
 import ServicePicker from '../../components/ui/ServicePicker'
 import RowMenu from '../../components/ui/RowMenu'
 import { SalonPicker, inr, useDeskSalon } from './useDeskSalon.jsx'
+import { sourceLabel } from '../../lib/sources'
 
 const inrExact = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
@@ -1860,6 +1861,7 @@ export default function BillingPage() {
                 render: row => <span className="font-semibold text-fg">{row.customerName}</span>,
               },
               { key: 'number', label: 'Bill' },
+              { key: 'source', label: 'Source', render: row => row.source ? sourceLabel(row.source) : '—' },
               {
                 key: 'items',
                 label: 'Items',

@@ -6,6 +6,7 @@ import useDeskPath from '../../hooks/useDeskPath'
 import { useAuth } from '../../store/auth'
 import MoveDialog from './MoveDialog.jsx'
 import { SalonPicker, inr, useDeskSalon, visitAmount } from './useDeskSalon.jsx'
+import { sourceLabel } from '../../lib/sources'
 
 const DAY_START_H = 9
 const DAY_END_H = 20
@@ -238,6 +239,7 @@ function MobileAgenda({ dayRows, staffCols, staffFilter, setStaffFilter, canMove
                   <p className="text-[12.5px] text-fg-2 mt-0.5 truncate">
                     {row.serviceName || 'Service'}
                     {row.staffName ? ` · ${row.staffName.split(' ')[0]}` : ''}
+                    {row.source ? ` · ${sourceLabel(row.source)}` : ''}
                   </p>
                   <p className="text-[11.5px] text-fg-muted mt-1 capitalize">
                     {past ? 'Past · ' : ''}
@@ -535,7 +537,7 @@ export default function CalendarPage() {
     return (
       <div className="space-y-4">
         <h1 className="text-[22px] font-semibold text-fg tracking-tight">Calendar</h1>
-        <p className="text-[13px] text-fg-muted">Your bookings are on Appointments and the home dashboard.</p>
+        <p className="text-[13px] text-fg-muted">Your bookings are on Bookings and the home dashboard.</p>
         <Link to={deskTo('/appointments')} className="btn-primary inline-flex px-3.5 py-2 rounded-xl text-sm">View bookings</Link>
       </div>
     )

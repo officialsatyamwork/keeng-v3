@@ -141,7 +141,7 @@ export default function SearchSelect({
                 type="button"
                 key={String(option.value)}
                 onClick={() => { onChange(option.value); setOpen(false); setQuery('') }}
-                className={`w-full text-left px-2.5 py-2 rounded-lg text-sm whitespace-nowrap ${on ? 'font-semibold' : 'text-fg'}`}
+                className={`w-full text-left px-2.5 py-2 rounded-lg text-sm ${option.hint ? '' : 'whitespace-nowrap'} ${on ? 'font-semibold' : 'text-fg'}`}
                 style={on
                   ? {
                       background: 'var(--brand)',
@@ -149,7 +149,24 @@ export default function SearchSelect({
                     }
                   : undefined}
               >
-                {option.label}
+                {option.hint ? (
+                  <span className="flex items-start justify-between gap-2">
+                    <span className="min-w-0">
+                      <span className="block truncate">{option.label}</span>
+                      {option.detail && (
+                        <span className={`block text-[11.5px] mt-0.5 truncate ${on ? 'opacity-80' : 'text-fg-muted'}`}>
+                          {option.detail}
+                        </span>
+                      )}
+                    </span>
+                    <span
+                      className="text-[12px] font-semibold flex-shrink-0"
+                      style={{ color: on ? 'inherit' : option.tone === 'busy' ? 'var(--danger)' : 'var(--success)' }}
+                    >
+                      {option.hint}
+                    </span>
+                  </span>
+                ) : option.label}
               </button>
             )
           })}

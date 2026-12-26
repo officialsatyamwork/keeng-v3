@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ChevronLeft, Plus, X } from 'lucide-react'
 import { get, patch } from '../../lib/api'
+import LiveDesk from '../../components/dashboard/LiveDesk'
 import useDeskPath from '../../hooks/useDeskPath'
 import DataTable from '../../components/ui/DataTable'
 import { useAuth } from '../../store/auth'
@@ -48,8 +49,10 @@ export default function MobileToday() {
   const deskTo = useDeskPath()
   const salonName = desk.salons.find(s => s.id === desk.salonId)?.name || desk.salons[0]?.name || 'Salon'
   const [rows, setRows] = useState([])
+  const [live, setLive] = useState({ stylists: [], activeServices: [] })
+  const [finishingId, setFinishingId] = useState('')
   const [error, setError] = useState('')
-  const [reload] = useState(0)
+  const [reload, setReload] = useState(0)
   const [selected, setSelected] = useState(null)
   const [busy, setBusy] = useState(false)
   const hour = new Date().getHours()
@@ -62,7 +65,11 @@ export default function MobileToday() {
     const end = addDays(start, 1)
     const params = new URLSearchParams({ start: start.toISOString(), end: end.toISOString() })
     if (desk.salonId) params.set('salonId', desk.salonId)
-    const load = () => get(`/appointments?${params}`).then(setRows).catch(e => setError(e.message))
+    const load = () => {
+      get(`/appointments?${params}`).then(setRows).catch(e => setError(e.message))
+      const liveParams = desk.salonId ? `?salonId=${desk.salonId}` : ''
+      get(`/appointments/availability${liveParams}`).then(setLive).catch(() => {})
+    }
     load()
     const timer = setInterval(() => {
       if (document.visibilityState === 'hidden') return
@@ -149,6 +156,27 @@ export default function MobileToday() {
             Top stylist: {stats.top[0].split(' ')[0]} · {inr.format(stats.top[1])}
           </div>
         )}
+        <div className="mb-6">
+          <LiveDesk
+            stylists={live.stylists || []}
+            activeServices={live.activeServices || []}
+            finishingId={finishingId}
+            onFinish={async row => {
+              if (finishingId) return
+              setFinishingId(row.id)
+              try {
+                await patch(`/appointments/${row.id}`, { status: 'completed' })
+                setReload(n => n + 1)
+                const liveParams = desk.salonId ? `?salonId=${desk.salonId}` : ''
+                get(`/appointments/availability${liveParams}`).then(setLive).catch(() => {})
+              } catch (e) {
+                setError(e.message)
+              } finally {
+                setFinishingId('')
+              }
+            }}
+          />
+        </div>
         <Link
           to={deskTo('/marketing')}
           className="block w-full text-center rounded-xl py-3.5 text-[14px] font-semibold"
@@ -174,6 +202,28 @@ export default function MobileToday() {
       <p className="text-[13px] text-fg-muted mb-5">{dateLine}</p>
 
       {error && <p className="text-[13px] mb-3" style={{ color: 'var(--danger)' }}>{error}</p>}
+
+      <div className="mb-5">
+        <LiveDesk
+          stylists={live.stylists || []}
+          activeServices={live.activeServices || []}
+          finishingId={finishingId}
+          onFinish={async row => {
+            if (finishingId) return
+            setFinishingId(row.id)
+            try {
+              await patch(`/appointments/${row.id}`, { status: 'completed' })
+              setReload(n => n + 1)
+              const liveParams = desk.salonId ? `?salonId=${desk.salonId}` : ''
+              get(`/appointments/availability${liveParams}`).then(setLive).catch(() => {})
+            } catch (e) {
+              setError(e.message)
+            } finally {
+              setFinishingId('')
+            }
+          }}
+        />
+      </div>
 
       <div className="grid grid-cols-2 gap-3 mb-6">
         <div className="rounded-2xl px-4 py-4" style={{ background: 'var(--text-primary)', color: 'var(--invert-text, #fff)' }}>
@@ -259,7 +309,7 @@ export default function MobileToday() {
               {[
                 ['Stylist', (selected.staffName || 'Unassigned').split(' ')[0]],
                 ['Price', selected.place === 'home' && visitAmount(selected) == null ? 'Pending' : inr.format(visitAmount(selected) || 0)],
-                ['Source', statusText(selected.source || 'desk')],
+                ['Source', statusText(selected.source || 'phone')],
                 ['Note', selected.notes || '—'],
               ].map(([k, v], i, arr) => (
                 <div

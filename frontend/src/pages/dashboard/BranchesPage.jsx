@@ -9,7 +9,7 @@ import DataTable from '../../components/ui/DataTable'
 import { useAuth } from '../../store/auth'
 import StoresArchive from './StoresArchive'
 
-const emptyForm = { name: '', city: '', address: '', phone: '', opensAt: '', closesAt: '' }
+const emptyForm = { name: '', city: '', address: '', phone: '', opensAt: '', closesAt: '', closedWeekdays: [] }
 const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 })
 
 export default function BranchesPage() {
@@ -61,6 +61,7 @@ export default function BranchesPage() {
       phone: String(branch.phone || '').replace(/\D/g, '').slice(0, 10),
       opensAt: String(branch.opensAt || '').slice(0, 5),
       closesAt: String(branch.closesAt || '').slice(0, 5),
+      closedWeekdays: (branch.closedWeekdays || []).map(String),
     })
     setShowModal(true)
   }
@@ -75,6 +76,7 @@ export default function BranchesPage() {
       ...form,
       opensAt: form.opensAt || null,
       closesAt: form.closesAt || null,
+      closedWeekdays: (form.closedWeekdays || []).map(Number),
     }
     try {
       if (editing) {
@@ -267,6 +269,24 @@ export default function BranchesPage() {
                   <label className="text-sm text-fg-2 block mb-1" htmlFor="b-closes">Closes</label>
                   <input id="b-closes" type="time" value={form.closesAt} onChange={e => setForm({ ...form, closesAt: e.target.value })} className="input-field text-sm" />
                 </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {[['0', 'Mon'], ['1', 'Tue'], ['2', 'Wed'], ['3', 'Thu'], ['4', 'Fri'], ['5', 'Sat'], ['6', 'Sun']].map(([id, label]) => {
+                  const closed = (form.closedWeekdays || []).includes(id)
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setForm({ ...form, closedWeekdays: closed ? form.closedWeekdays.filter(day => day !== id) : [...(form.closedWeekdays || []), id] })}
+                      className="px-2.5 h-7 rounded-full text-[11px] font-semibold"
+                      style={closed
+                        ? { background: 'var(--text-primary)', color: '#fff' }
+                        : { border: '1px solid var(--border)' }}
+                    >
+                      {closed ? `${label} closed` : label}
+                    </button>
+                  )
+                })}
               </div>
               <div className="flex gap-3 pt-2">
                 <button type="button" onClick={close} className="flex-1 btn-ghost py-2.5 rounded-xl text-sm font-medium">Cancel</button>

@@ -97,6 +97,13 @@ export default function SettingsPage() {
   const [homeSalonId, setHomeSalonId] = useState('')
   const [offersHome, setOffersHome] = useState(true)
   const [homeSaving, setHomeSaving] = useState(false)
+  const [opensAt, setOpensAt] = useState('')
+  const [closesAt, setClosesAt] = useState('')
+  const [closedWeekdays, setClosedWeekdays] = useState([])
+  const [hoursSaving, setHoursSaving] = useState(false)
+  const [hoursPop, setHoursPop] = useState(null)
+  const canEditHours = ['platform_admin', 'super_admin', 'admin'].includes(user?.role)
+  const weekdays = [['0', 'Mon'], ['1', 'Tue'], ['2', 'Wed'], ['3', 'Thu'], ['4', 'Fri'], ['5', 'Sat'], ['6', 'Sun']]
   const [logoBroken, setLogoBroken] = useState(false)
   const [logoSaving, setLogoSaving] = useState(false)
   const [logoNote, setLogoNote] = useState('')
@@ -121,7 +128,12 @@ export default function SettingsPage() {
       const nextId = homeSalonId || homeSalon.id
       setHomeSalonId(nextId)
       get(`/salons/${nextId}`)
-        .then(row => setOffersHome(row.offersHomeService !== false))
+        .then(row => {
+          setOffersHome(row.offersHomeService !== false)
+          setOpensAt(String(row.opensAt || '').slice(0, 5))
+          setClosesAt(String(row.closesAt || '').slice(0, 5))
+          setClosedWeekdays((row.closedWeekdays || []).map(String))
+        })
         .catch(e => setError(e.message))
     }
   }, [tab]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -322,6 +334,88 @@ export default function SettingsPage() {
           </>
         )}
 
+        {tab === 'business' && canEditHours && homeSalon && (
+          <div className="glass rounded-2xl p-6 space-y-3">
+            <h3 className="font-bold text-fg">Opening hours</h3>
+            <p className="text-fg-muted text-xs">These hours control desk bookings and the public catalogue.</p>
+            {(user?.salons || []).length > 1 && (
+              <select
+                className="input-field text-sm"
+                value={homeSalonId || homeSalon.id}
+                onChange={async e => {
+                  const nextId = e.target.value
+                  setHomeSalonId(nextId)
+                  try {
+                    const row = await get(`/salons/${nextId}`)
+                    setOffersHome(row.offersHomeService !== false)
+                    setOpensAt(String(row.opensAt || '').slice(0, 5))
+                    setClosesAt(String(row.closesAt || '').slice(0, 5))
+                    setClosedWeekdays((row.closedWeekdays || []).map(String))
+                  } catch (err) {
+                    setError(err.message)
+                  }
+                }}
+              >
+                {(user.salons || []).map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
+              </select>
+            )}
+            <div className="grid grid-cols-2 gap-3 max-w-md">
+              <label className="text-sm text-fg-2">Opening time
+                <input type="time" value={opensAt} onChange={e => setOpensAt(e.target.value)} className="input-field text-sm mt-1" />
+              </label>
+              <label className="text-sm text-fg-2">Closing time
+                <input type="time" value={closesAt} onChange={e => setClosesAt(e.target.value)} className="input-field text-sm mt-1" />
+              </label>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {weekdays.map(([id, label]) => {
+                const closed = closedWeekdays.includes(id)
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setClosedWeekdays(list => closed ? list.filter(day => day !== id) : [...list, id])}
+                    className="px-3 h-8 rounded-full text-[12px] font-semibold"
+                    style={closed
+                      ? { background: 'var(--text-primary)', color: 'var(--invert-text, #fff)' }
+                      : { background: 'var(--card-bg)', border: '1px solid var(--border)', color: 'var(--text-primary)' }}
+                  >
+                    {closed ? `${label} closed` : label}
+                  </button>
+                )
+              })}
+            </div>
+            <button
+              type="button"
+              disabled={hoursSaving || !opensAt || !closesAt}
+              className="btn-primary px-4 py-2 rounded-xl text-sm"
+              onClick={async () => {
+                setHoursSaving(true)
+                setError('')
+                setHoursPop(null)
+                try {
+                  const saved = await patch(`/salons/${homeSalonId || homeSalon.id}`, {
+                    opensAt,
+                    closesAt,
+                    closedWeekdays: closedWeekdays.map(Number),
+                  })
+                  setOpensAt(String(saved.opensAt || '').slice(0, 5))
+                  setClosesAt(String(saved.closesAt || '').slice(0, 5))
+                  setClosedWeekdays((saved.closedWeekdays || []).map(String))
+                  setHoursPop({ ok: true, title: 'Hours saved', text: 'Desk and catalogue bookings will use these hours.' })
+                } catch (err) {
+                  const offline = !err?.status || /cannot reach the server/i.test(err?.message || '')
+                  setHoursPop({ ok: false, title: 'Hours not saved', text: offline ? 'Check internet and try again.' : (err.message || 'Try again.') })
+                } finally {
+                  setHoursSaving(false)
+                }
+              }}
+            >
+              Save hours
+            </button>
+          </div>
+        )}
+
         {tab === 'business' && canEditHome && homeSalon && (
           <div className={business && !(settingsLocked && proTabs.has('business')) ? 'pt-2' : ''} style={business && !(settingsLocked && proTabs.has('business')) ? { borderTop: '1px solid var(--border)' } : undefined}>
             <h3 className="font-bold text-fg">Home Services</h3>
@@ -513,6 +607,45 @@ export default function SettingsPage() {
         )}
 
         {error && <p role="alert" className="text-sm" style={{ color: 'var(--danger)' }}>{error}</p>}
+
+        {hoursPop && (
+          <div
+            className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+            onClick={() => setHoursPop(null)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="hours-pop-title"
+              onClick={e => e.stopPropagation()}
+              className="w-full max-w-sm rounded-xl p-5 space-y-4"
+              style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}
+            >
+              <div
+                className="w-10 h-10 rounded-full flex items-center justify-center text-[13px] font-semibold"
+                style={{
+                  background: hoursPop.ok ? 'var(--success-soft)' : 'var(--danger-soft)',
+                  color: hoursPop.ok ? 'var(--success)' : 'var(--danger)',
+                }}
+              >
+                {hoursPop.ok ? '✓' : '!'}
+              </div>
+              <div>
+                <h3 id="hours-pop-title" className="text-[15px] font-semibold text-fg">{hoursPop.title}</h3>
+                <p className="text-[13px] text-fg-2 mt-1.5">{hoursPop.text}</p>
+              </div>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  className="btn-primary px-4 py-2 rounded-lg text-[13px] font-medium"
+                  onClick={() => setHoursPop(null)}
+                >
+                  OK
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {tab !== 'team' && tab !== 'features' && !readOnly && !loading && !(settingsLocked && proTabs.has(tab)) && (
           <button onClick={handleSave} disabled={saving} className="btn-primary flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-medium">
