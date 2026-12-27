@@ -9,6 +9,7 @@ import SearchSelect from '../../components/ui/SearchSelect'
 import ServicePicker from '../../components/ui/ServicePicker'
 import RowMenu from '../../components/ui/RowMenu'
 import { SalonPicker, inr, useDeskSalon } from './useDeskSalon.jsx'
+import { useAuth } from '../../store/auth'
 import { sourceLabel } from '../../lib/sources'
 
 const inrExact = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -23,6 +24,9 @@ const empty = {
   customerPhone: '',
   customerEmail: '',
   discount: 0,
+  discountKind: 'percent',
+  discountValue: '',
+  showDiscount: false,
   payMethod: 'upi',
   payNow: true,
   staffUserId: '',
@@ -248,7 +252,7 @@ function priceBeforeGst(row) {
   return money(price - tax)
 }
 
-function cartTotals(cart, discountPercent) {
+function cartTotals(cart, discountPercent, discountAmount) {
   const rows = cart.map(item => {
     const qty = Number(item.qty) || 1
     const net = money((Number(item.price) || 0) * qty)
@@ -258,7 +262,9 @@ function cartTotals(cart, discountPercent) {
     return { net, rate, included, listed }
   })
   const subtotal = money(rows.reduce((sum, row) => sum + row.net, 0))
-  const discount = money(subtotal * Number(discountPercent || 0) / 100)
+  const discount = discountAmount != null && discountAmount !== ''
+    ? money(Math.min(subtotal, Math.max(0, Number(discountAmount) || 0)))
+    : money(subtotal * Number(discountPercent || 0) / 100)
   const taxable = money(subtotal - discount)
   let gst = 0
   let allocated = 0
@@ -276,6 +282,8 @@ function cartTotals(cart, discountPercent) {
 }
 
 export default function BillingPage() {
+  const role = useAuth(s => s.user?.role)
+  const canDiscount = ['super_admin', 'admin', 'manager', 'employee'].includes(role)
   const desk = useDeskSalon()
   const deskTo = useDeskPath()
   const navigate = useNavigate()
@@ -547,10 +555,20 @@ export default function BillingPage() {
   }
 
   const chargeMissing = cart.some(item => item.needsAmount && item.price === '')
-  const { subtotal, discount, gst, total } = cartTotals(cart, form.discount)
+  const discountAmountInput = form.discountKind === 'amount' ? form.discountValue : null
+  const discountPercentInput = form.discountKind === 'percent' ? (form.discountValue || form.discount) : 0
+  const { subtotal, discount, gst, total } = cartTotals(cart, discountPercentInput, discountAmountInput)
   const picked = customers.find(row => row.id === form.customerId)
   const customerLabel = viewing?.customerName || picked?.fullName || form.customerName.trim() || 'Guest'
   const customerId = form.customerId || viewing?.customerId || ''
+  const billServiceIds = useMemo(() => {
+    const ids = new Set()
+    for (const line of (viewing?.lines || cart)) {
+      const id = line.serviceId || line.refId || services.find(item => item.name === line.name)?.id
+      if (id && (line.kind === 'service' || !line.kind)) ids.add(String(id))
+    }
+    return ids
+  }, [viewing, cart, services])
   const customerPacks = useMemo(() => {
     if (!customerId) return []
     const now = Date.now()
@@ -559,8 +577,9 @@ export default function BillingPage() {
       && row.status === 'active'
       && new Date(row.expiresAt).getTime() > now
       && Number(row.sessionsUsed || 0) < Number(row.sessionsTotal || 0)
+      && (row.serviceIds || []).some(id => billServiceIds.has(String(id)))
     ))
-  }, [heldPackages, customerId])
+  }, [heldPackages, customerId, billServiceIds])
   const realWallet = picked && picked.realWallet != null ? Number(picked.realWallet) : Number(picked?.walletBalance || 0)
   const bonusWallet = Number(picked?.bonusWallet || 0)
   const walletBalance = realWallet
@@ -894,7 +913,8 @@ export default function BillingPage() {
       const split = Number(form.splitPercent)
       const body = {
         salonId: desk.salonId,
-        discountPercent: Number(form.discount || 0),
+        discountPercent: form.discountKind === 'percent' ? Number(form.discountValue || form.discount || 0) : 0,
+        ...(form.discountKind === 'amount' && Number(form.discountValue) > 0 ? { discountAmount: Number(form.discountValue) } : {}),
         payNow: form.payNow,
         lines: cart.map(item => {
           const line = { kind: item.kind === 'home' ? 'service' : item.kind, refId: item.refId, qty: item.qty }
@@ -1417,6 +1437,70 @@ export default function BillingPage() {
             <p className="text-[13px] font-medium text-fg mt-1">{viewing.customerName || 'Guest'}</p>
             {viewing.customerPhone && <p className="text-[12px] text-fg-muted">{viewing.customerPhone}</p>}
             {viewing.customerEmail && <p className="text-[12px] text-fg-muted">{viewing.customerEmail}</p>}
+          </div>
+        )}
+
+        {canDiscount && (!viewing || viewing.status !== 'paid') && (
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() => setForm(f => ({ ...f, showDiscount: !f.showDiscount }))}
+              className="w-full px-3 py-2 rounded-xl text-sm font-medium text-left"
+              style={form.showDiscount || Number(form.discountValue) > 0 || Number(viewing?.discount) > 0
+                ? { background: 'var(--brand-soft)', color: 'var(--brand)', border: '1px solid var(--border-brand)' }
+                : { background: 'var(--surface)', color: 'var(--text-primary)', border: '1px solid var(--border)' }}
+            >
+              Discount
+              <span className="float-right text-[12px] opacity-80">{form.showDiscount ? 'Hide' : 'Add'}</span>
+            </button>
+            {form.showDiscount && (
+              <div className="rounded-xl p-3 space-y-2" style={{ background: 'var(--bg-2)', border: '1px solid var(--border)' }}>
+                <div className="grid grid-cols-2 gap-2">
+                  {[['percent', '%'], ['amount', '₹']].map(([kind, label]) => (
+                    <button
+                      key={kind}
+                      type="button"
+                      className="px-3 py-2 rounded-lg text-sm font-medium"
+                      style={form.discountKind === kind
+                        ? { background: 'var(--text-primary)', color: 'var(--invert-text, #fff)' }
+                        : { background: 'var(--surface)', border: '1px solid var(--border)' }}
+                      onClick={() => setForm(f => ({ ...f, discountKind: kind }))}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="number"
+                  min="0"
+                  max={form.discountKind === 'percent' ? 100 : undefined}
+                  className="input-field text-sm"
+                  placeholder={form.discountKind === 'percent' ? 'Percent off' : 'Rupees off'}
+                  value={form.discountValue}
+                  onChange={e => setForm(f => ({ ...f, discountValue: e.target.value, discount: f.discountKind === 'percent' ? e.target.value : f.discount }))}
+                />
+                {viewing && viewing.status !== 'paid' && (
+                  <button
+                    type="button"
+                    className="btn-primary w-full py-2 rounded-xl text-sm"
+                    onClick={async () => {
+                      try {
+                        const body = form.discountKind === 'amount'
+                          ? { discountAmount: Number(form.discountValue || 0) }
+                          : { discountPercent: Number(form.discountValue || 0) }
+                        const saved = await patch(`/invoices/${viewing.id}/discount`, body)
+                        setViewing(saved)
+                        setInvoices(current => (current || []).map(row => String(row.id) === String(saved.id) ? saved : row))
+                      } catch (err) {
+                        setError(err.message)
+                      }
+                    }}
+                  >
+                    Apply discount
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
 

@@ -5,7 +5,7 @@ from sqlalchemy import text
 
 from app.db.session import get_sessionmaker
 from app.services import email as mailer
-from tests.conftest import API, PASSWORD, auth, invite_and_accept, register_owner
+from tests.conftest import API, PASSWORD, auth, grant_skills, invite_and_accept, register_owner
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -34,6 +34,7 @@ async def test_confirmation_reaches_every_role(client):
         json={"salonId": salon_id, "name": "Haircut", "durationMinutes": 30, "price": 500},
     )
     assert service.status_code == 201, service.text
+    await grant_skills(client, auth(desk["token"]), salon_id, desk["user"]["id"], [service.json()["id"]])
     customer = await client.post(
         f"{API}/auth/register/customer",
         json={
@@ -176,6 +177,7 @@ async def test_confirm_sticks_once(client):
         json={"salonId": salon_id, "name": "Haircut", "durationMinutes": 30, "price": 500},
     )
     assert service.status_code == 201, service.text
+    await grant_skills(client, auth(desk["token"]), salon_id, desk["user"]["id"], [service.json()["id"]])
     booked = await client.post(
         f"{API}/appointments",
         headers=auth(desk["token"]),

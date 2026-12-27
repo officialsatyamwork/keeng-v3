@@ -41,6 +41,7 @@ def payable(price, rate, included: bool) -> float:
 def price_lines(
     raw: list[tuple],
     discount_percent: float,
+    discount_amount: float | None = None,
 ) -> tuple[float, float, float, list[float]]:
     """Return subtotal, discount, gst, and each line total including GST.
 
@@ -56,7 +57,10 @@ def price_lines(
         rows.append((net, qty, rate, included, listed))
 
     subtotal = money(sum(net * qty for net, qty, _rate, _included, _listed in rows))
-    discount = money(subtotal * float(discount_percent or 0) / 100)
+    if discount_amount is not None:
+        discount = money(min(subtotal, max(0.0, float(discount_amount or 0))))
+    else:
+        discount = money(subtotal * float(discount_percent or 0) / 100)
     taxable = money(subtotal - discount)
     totals: list[float] = []
     gst = 0.0

@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from tests.conftest import API, auth, last_token_from_email, register_owner
+from tests.conftest import API, auth, grant_skills, last_token_from_email, register_owner
 from tests.test_plans import _master
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -88,6 +88,7 @@ async def test_invite_can_turn_home_service_off_and_booking_rejects_home(client)
         json={"salonId": salon.json()["id"], "name": "Haircut", "durationMinutes": 30, "price": 400},
     )
     assert service.status_code == 201, service.text
+    await grant_skills(client, headers, salon.json()["id"], staff.json()["id"], [service.json()["id"]])
     starts = (datetime.now(UTC) + timedelta(days=1)).replace(hour=6, minute=30, second=0, microsecond=0)
     blocked = await client.post(
         f"{API}/appointments",

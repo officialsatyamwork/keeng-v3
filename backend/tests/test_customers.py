@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.services import email as mailer
-from tests.conftest import API, PASSWORD, auth, invite_and_accept, register_owner
+from tests.conftest import API, PASSWORD, auth, grant_skills, invite_and_accept, register_owner
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -21,6 +21,7 @@ async def test_same_salon_reuses_one_customer_profile(client):
         json={"salonId": salon_id, "name": "Haircut", "durationMinutes": 30, "price": 500},
     )
     assert service.status_code == 201, service.text
+    await grant_skills(client, auth(token), salon_id, desk["user"]["id"], [service.json()["id"]])
 
     created = await client.post(
         f"{API}/customers",
@@ -103,6 +104,7 @@ async def test_same_salon_reuses_one_customer_profile(client):
         json={"salonId": other_salon, "name": "Colour", "durationMinutes": 45, "price": 900},
     )
     assert other_service.status_code == 201, other_service.text
+    await grant_skills(client, auth(other_token), other_salon, other_desk["user"]["id"], [other_service.json()["id"]])
     visit = await client.post(
         f"{API}/appointments",
         headers=auth(other_token),
@@ -140,6 +142,7 @@ async def test_desk_booking_shows_on_the_customer_login(client):
     )
     assert service.status_code == 201, service.text
     service_id = service.json()["id"]
+    await grant_skills(client, auth(desk["token"]), salon_id, stylist["user"]["id"], [service_id])
     first_start = (datetime.now(UTC) + timedelta(days=3)).replace(hour=14, minute=0, second=0, microsecond=0)
     later_start = first_start + timedelta(days=1)
 

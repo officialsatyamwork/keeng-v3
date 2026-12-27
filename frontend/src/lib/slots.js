@@ -8,8 +8,22 @@ export function slotClosedLabel(reason) {
   return 'Already booked'
 }
 
+export function slotHasPassed(slot) {
+  const start = slot?.startsAt ? new Date(slot.startsAt).getTime() : NaN
+  return Number.isFinite(start) && start <= Date.now()
+}
+
+export function slotIsClosed(slot) {
+  return !slot || slot.bookable === false || slotHasPassed(slot)
+}
+
+export function slotClosedReason(slot) {
+  if (slot?.closedReason) return slot.closedReason
+  return slotHasPassed(slot) ? 'passed' : slot?.closedReason
+}
+
 export function hasOpenSlot(slots) {
-  return (slots || []).some(slot => slot.bookable !== false)
+  return (slots || []).some(slot => !slotIsClosed(slot))
 }
 
 /** After today's last bookable time, keep the next calendar day that still has hours. */

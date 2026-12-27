@@ -356,7 +356,9 @@ async def create_user(body: UserCreateIn, actor: CurrentUser, request: Request, 
     email = str(body.email).lower() if body.email else None
     send_invite = bool(body.send_invite) and not onboarding
     if not email:
-        if not onboarding or not body.phone:
+        if not body.phone:
+            raise AppError("Phone is required", code="phone_required")
+        if role not in {Role.staff, Role.employee} and not onboarding:
             raise AppError("Email is required", code="email_required")
         email = f"staff.{body.phone}.{uuid.uuid4().hex[:8]}@staff.keeng.local"
         send_invite = False
@@ -604,6 +606,7 @@ async def update_user(user_id: uuid.UUID, body: UserUpdateIn, actor: CurrentUser
         await tokens.revoke_all_for_user(db, target.id)
     if "phone" in data:
         await ensure_phone_available(db, data["phone"], except_user_id=target.id)
+    invite_after_email = False
     if "email" in data and data["email"]:
         email = data["email"]
         taken = await db.scalar(
@@ -614,6 +617,13 @@ async def update_user(user_id: uuid.UUID, body: UserUpdateIn, actor: CurrentUser
         if taken:
             raise Conflict("A user with this email already exists", code="email_taken")
         data["email"] = email
+        invite_after_email = (
+            target.password_hash is None
+            and (target.email or "").lower().endswith("@staff.keeng.local")
+            and not email.lower().endswith("@staff.keeng.local")
+        )
+    elif "email" in data:
+        data.pop("email")
     if "role" in data:
         new_role = Role(data["role"])
         if new_role not in _assignable_roles(actor):
@@ -660,6 +670,13 @@ async def update_user(user_id: uuid.UUID, body: UserUpdateIn, actor: CurrentUser
         ip=client_ip(request),
     )
     await db.flush()
+    if invite_after_email:
+        raw = await tokens.issue_one_time_token(db, target, TokenPurpose.invite)
+        tenant = await db.get(Tenant, target.tenant_id)
+        await db.commit()
+        emailed = await mailer.send_invite(target.email, target.full_name, tenant.name if tenant else "Your salon", raw)
+        out = await _to_out(db, target)
+        return out.model_copy(update={"invite_link": mailer.invite_link(raw), "invite_email_sent": emailed})
     return await _to_out(db, target)
 
 
@@ -817,6 +834,8 @@ async def resend_invite(user_id: uuid.UUID, actor: CurrentUser, db: DB) -> UserO
     target = await _get_manageable(db, actor, user_id)
     if target.password_hash is not None:
         raise AppError("This user has already accepted their invite", code="already_active")
+    if (target.email or "").lower().endswith("@staff.keeng.local"):
+        raise AppError("Add an email before sending a login invite", code="email_required")
     raw = await tokens.issue_one_time_token(db, target, TokenPurpose.invite)
     tenant = await db.get(Tenant, target.tenant_id)
     await db.commit()

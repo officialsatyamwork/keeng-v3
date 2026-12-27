@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from app.services.whatsapp import inbound_text, parse_when, signature_ok
-from tests.conftest import API, auth, invite_and_accept, register_owner
+from tests.conftest import API, auth, grant_skills, invite_and_accept, register_owner
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -98,6 +98,7 @@ async def test_whatsapp_comes_with_the_salon_and_rebooks(client, monkeypatch):
         json={"salonId": salon_id, "name": "Haircut", "durationMinutes": 30, "price": 500},
     )
     assert service.status_code == 201, service.text
+    await grant_skills(client, auth(token), salon_id, desk["user"]["id"], [service.json()["id"]])
     customer = await client.post(
         f"{API}/customers",
         headers=auth(token),

@@ -24,6 +24,7 @@ from app.models import (
     CUSTOMER_ONLINE_SOURCES,
     Appointment,
     AppointmentSource,
+    AppointmentStatusEvent,
     CatalogueEvent,
     AppointmentStatus,
     Customer,
@@ -31,6 +32,7 @@ from app.models import (
     Membership,
     Notice,
     Package,
+    PackageService,
     PackageStatus,
     Role,
     Salon,
@@ -140,13 +142,11 @@ STATUS_FLOW = {
         AppointmentStatus.completed,
         AppointmentStatus.billed,
         AppointmentStatus.cancelled,
-        AppointmentStatus.no_show,
     },
     AppointmentStatus.in_service: {
         AppointmentStatus.completed,
         AppointmentStatus.billed,
         AppointmentStatus.cancelled,
-        AppointmentStatus.no_show,
     },
     AppointmentStatus.completed: {AppointmentStatus.billed},
     AppointmentStatus.billed: set(),
@@ -254,6 +254,60 @@ def _mark_missed(appt: Appointment) -> bool:
         appt.status = AppointmentStatus.no_show
         return True
     return False
+
+
+async def _desk_restored_ids(db: DB, appointment_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+    """Desk Confirm after Didn't arrive must stay confirmed, even if the slot has ended."""
+    if not appointment_ids:
+        return set()
+    rows = await db.scalars(
+        select(AppointmentStatusEvent.appointment_id).where(
+            AppointmentStatusEvent.appointment_id.in_(appointment_ids),
+            AppointmentStatusEvent.from_status == AppointmentStatus.no_show.value,
+            AppointmentStatusEvent.to_status == AppointmentStatus.confirmed.value,
+        )
+    )
+    return set(rows)
+
+
+CLOSED = {
+    AppointmentStatus.completed,
+    AppointmentStatus.billed,
+    AppointmentStatus.cancelled,
+    AppointmentStatus.no_show,
+}
+
+
+def _record_status(
+    db: DB,
+    appt: Appointment,
+    previous: AppointmentStatus,
+    new: AppointmentStatus,
+    actor_id: uuid.UUID | None,
+) -> None:
+    if previous == new:
+        return
+    db.add(
+        AppointmentStatusEvent(
+            appointment_id=appt.id,
+            from_status=previous.value,
+            to_status=new.value,
+            actor_id=actor_id,
+        )
+    )
+    if new in CLOSED:
+        appt.closed_by_id = actor_id
+        appt.closed_at = datetime.now(UTC)
+    elif previous in CLOSED:
+        appt.closed_by_id = None
+        appt.closed_at = None
+
+
+async def _package_service_ids(db: DB, package: Package) -> list[uuid.UUID]:
+    rows = list(await db.scalars(select(PackageService.service_id).where(PackageService.package_id == package.id)))
+    if package.service_id and package.service_id not in rows:
+        rows.append(package.service_id)
+    return rows
 
 
 async def _customer_for_desk(db: DB, salon: Salon, customer_id: uuid.UUID) -> Customer:
@@ -429,6 +483,7 @@ def _appt_out(
         notes=appt.notes,
         is_demo=bool(getattr(appt, "is_demo", False)),
         removed_at=appt.removed_at,
+        created_at=appt.created_at,
     )
 
 
@@ -545,9 +600,19 @@ def _times_overlap(start: time, end: time, other_start: time, other_end: time) -
     return start < other_end and end > other_start
 
 
+async def _staff_skill_ids(db: DB, staff_id: uuid.UUID) -> set[uuid.UUID]:
+    return set(await db.scalars(select(StaffService.service_id).where(StaffService.user_id == staff_id)))
+
+
 async def _assert_can_do(db: DB, staff_id: uuid.UUID, service_id: uuid.UUID) -> None:
-    # Skills on Staff are informational only — desk can assign any stylist to any service.
-    return
+    skills = await _staff_skill_ids(db, staff_id)
+    if service_id not in skills:
+        raise Conflict("This stylist is not assigned to that service", code="staff_skill")
+
+
+async def _staff_can_visit(db: DB, staff_id: uuid.UUID, service_ids: list[uuid.UUID]) -> bool:
+    skills = await _staff_skill_ids(db, staff_id)
+    return bool(skills) and all(service_id in skills for service_id in service_ids)
 
 
 async def _assert_available(db: DB, staff_id: uuid.UUID, salon_id: uuid.UUID, starts: datetime, ends: datetime) -> None:
@@ -1411,9 +1476,13 @@ async def list_staff(
                 full_name=person.full_name,
                 job_title=person.job_title,
                 salon_id=salon.id,
+                phone=person.phone,
+                email=None if (person.email or "").lower().endswith("@staff.keeng.local") else person.email,
+                role=person.role,
                 commission_percent=percent if show_pay and user.role != Role.customer else None,
                 product_commission_percent=product_percent if show_pay and user.role != Role.customer else None,
                 service_ids=skill_map.get(person.id, []),
+                skill_tags=list(profile.skill_tags or []) if profile else [],
                 shifts=[ShiftOut(weekday=s.weekday, start_time=_clock_out(s.start_time), end_time=_clock_out(s.end_time)) for s in shifts]
                 if user.role != Role.customer
                 else [],
@@ -1493,9 +1562,21 @@ async def replace_shifts(user_id: uuid.UUID, body: ShiftsPut, user: CurrentUser,
     return saved
 
 
+SKILL_TAGS = ("expert", "other")
+
+
+def _clean_skill_tags(tags: list[str] | None) -> list[str]:
+    cleaned: list[str] = []
+    for tag in tags or []:
+        key = str(tag).strip().lower()
+        if key in SKILL_TAGS and key not in cleaned:
+            cleaned.append(key)
+    return cleaned
+
+
 @router.put("/staff/{user_id}/skills", response_model=StaffOut)
 async def replace_skills(user_id: uuid.UUID, body: SkillsPut, user: CurrentUser, db: DB) -> StaffOut:
-    """Empty means this person can do every service at the salon."""
+    """Replace this person's services at the salon. Empty means they cannot be booked."""
     require_role(user, *CATALOGUE)
     salon = await ensure_salon_access(db, user, body.salon_id)
     await _assert_staff(db, salon, user_id)
@@ -1515,8 +1596,15 @@ async def replace_skills(user_id: uuid.UUID, body: SkillsPut, user: CurrentUser,
     ).all()
     for row in existing:
         await db.delete(row)
+    await db.flush()
     for service_id in chosen:
         db.add(StaffService(user_id=user_id, service_id=service_id))
+    if body.skill_tags is not None:
+        profile = await db.scalar(select(StaffProfile).where(StaffProfile.user_id == user_id))
+        if profile is None:
+            profile = StaffProfile(user_id=user_id)
+            db.add(profile)
+        profile.skill_tags = _clean_skill_tags(body.skill_tags)
     await db.flush()
     rows = await list_staff(user, db, salon.id)
     return next(row for row in rows if row.user_id == user_id)
@@ -1707,9 +1795,48 @@ async def list_appointments(
                 return []
             q = q.where(Appointment.salon_id.in_(ids))
     rows = (await db.execute(q.limit(300))).all()
+    restored = await _desk_restored_ids(db, [appt.id for appt, *_rest in rows])
     for appt, *_rest in rows:
-        _mark_missed(appt)
+        previous = appt.status
+        if appt.id not in restored and _mark_missed(appt):
+            _record_status(db, appt, previous, AppointmentStatus.no_show, None)
     return [_appt_out(*row, viewer=user) for row in rows]
+
+
+@router.get("/appointments/unfinished", response_model=list[AppointmentOut])
+async def unfinished_appointments(
+    user: CurrentUser,
+    db: DB,
+    salon_id: uuid.UUID = Query(alias="salonId"),
+) -> list[AppointmentOut]:
+    """Previous-day visits still checked in or in service. They are not auto-completed."""
+    require_role(user, *DESK, Role.staff)
+    salon = await ensure_salon_access(db, user, salon_id)
+    zone = await salon_zone(db, salon)
+    today = datetime.now(zone).date()
+    staff = aliased(User)
+    q = (
+        select(Appointment, Customer, Service, Salon, staff)
+        .join(Customer, Customer.id == Appointment.customer_id)
+        .join(Service, Service.id == Appointment.service_id)
+        .join(Salon, Salon.id == Appointment.salon_id)
+        .outerjoin(staff, staff.id == Appointment.staff_user_id)
+        .where(
+            Appointment.salon_id == salon.id,
+            Appointment.removed_at.is_(None),
+            Appointment.status.in_([AppointmentStatus.checked_in, AppointmentStatus.in_service]),
+        )
+        .order_by(Appointment.starts_at)
+    )
+    if user.role == Role.staff:
+        q = q.where(Appointment.staff_user_id == user.id)
+    rows = (await db.execute(q.limit(200))).all()
+    out = []
+    for row in rows:
+        local_day = row[0].starts_at.astimezone(zone).date()
+        if local_day < today:
+            out.append(_appt_out(*row, viewer=user))
+    return out
 
 
 ACTIVE_SERVICE = {AppointmentStatus.checked_in, AppointmentStatus.in_service}
@@ -1937,6 +2064,13 @@ async def _open_slots(
             await db.scalars(select(StaffProfile.user_id).where(StaffProfile.available_for_home.is_(True)))
         )
         people = [person for person in people if person.id in home_ids]
+    skilled = []
+    for person in people:
+        if await _staff_can_visit(db, person.id, needed):
+            skilled.append(person)
+    people = skilled
+    if staff_user_id and not people:
+        raise Conflict("This stylist is not assigned to that service", code="staff_skill")
     # Duration always comes from the service records. A client cannot shorten the visit.
     duration = timedelta(minutes=service.duration_minutes + extra_minutes)
     _ = duration_minutes
@@ -2191,14 +2325,25 @@ async def _lock_visit(db: DB, appt: Appointment) -> list[Appointment]:
     return siblings
 
 
-async def _set_visit_status(db: DB, appt: Appointment, new_status: AppointmentStatus) -> None:
+async def _set_visit_status(
+    db: DB,
+    appt: Appointment,
+    new_status: AppointmentStatus,
+    actor_id: uuid.UUID | None = None,
+) -> None:
     siblings = await _lock_visit(db, appt)
+    if new_status in {AppointmentStatus.checked_in, AppointmentStatus.in_service, AppointmentStatus.completed}:
+        for row in siblings:
+            if row.staff_user_id:
+                await _assert_can_do(db, row.staff_user_id, row.service_id)
     for row in siblings:
-        _assert_status_change(row.status, new_status)
+        previous = row.status
+        _assert_status_change(previous, new_status)
         # A billed visit stays billed if complete is sent again.
-        if row.status == AppointmentStatus.billed and new_status in {AppointmentStatus.completed, AppointmentStatus.billed}:
+        if previous == AppointmentStatus.billed and new_status in {AppointmentStatus.completed, AppointmentStatus.billed}:
             continue
         row.status = new_status
+        _record_status(db, row, previous, new_status, actor_id)
 
 
 async def _replace_visit_services(db: DB, appt: Appointment, salon: Salon, service_ids: list[uuid.UUID]) -> None:
@@ -2231,6 +2376,8 @@ async def _replace_visit_services(db: DB, appt: Appointment, salon: Salon, servi
     ignore = {row.id for row in siblings}
     if staff_id and any(row.status not in RELEASED for row in siblings):
         await _assert_staff(db, salon, staff_id)
+        for service in services:
+            await _assert_can_do(db, staff_id, service.id)
         await _reserve_staff(db, staff_id, salon.id, start, end, place=appt.place or "salon", ignore=ignore)
     notes = _with_visit_note(_plain_notes(appt.notes), len(services))
     status = appt.status
@@ -2341,7 +2488,8 @@ async def update_appointment(appointment_id: uuid.UUID, body: AppointmentPatch, 
     previous = appt.status
     previous_start = appt.starts_at
     previous_staff = appt.staff_user_id
-    if _mark_missed(appt):
+    restored_miss = appt.id in await _desk_restored_ids(db, [appt.id])
+    if not restored_miss and _mark_missed(appt):
         await _flush_booking(db)
         if body.status and body.status != "no_show":
             raise Conflict("This visit time has passed", code="visit_ended")
@@ -2362,7 +2510,7 @@ async def update_appointment(appointment_id: uuid.UUID, body: AppointmentPatch, 
             raise Forbidden("You can cancel your own booking")
         if appt.status not in {AppointmentStatus.booked, AppointmentStatus.confirmed}:
             raise Conflict("This booking can no longer be cancelled", code="cannot_cancel")
-        await _set_visit_status(db, appt, AppointmentStatus.cancelled)
+        await _set_visit_status(db, appt, AppointmentStatus.cancelled, user.id)
     elif user.role == Role.staff:
         if appt.staff_user_id != user.id:
             raise NotFound("Appointment not found")
@@ -2373,7 +2521,7 @@ async def update_appointment(appointment_id: uuid.UUID, body: AppointmentPatch, 
             if body.home_charge is None:
                 raise Forbidden("You can update the status of your own bookings")
         else:
-            await _set_visit_status(db, appt, AppointmentStatus(body.status))
+            await _set_visit_status(db, appt, AppointmentStatus(body.status), user.id)
         await _require_home_charge(db, appt)
     else:
         require_role(user, *DESK)
@@ -2391,11 +2539,11 @@ async def update_appointment(appointment_id: uuid.UUID, body: AppointmentPatch, 
                 staff_id=body.staff_user_id,
             )
         if body.status is not None:
-            await _set_visit_status(db, appt, AppointmentStatus(body.status))
+            await _set_visit_status(db, appt, AppointmentStatus(body.status), user.id)
         _place_home_charge(appt, body, user)
         await _require_home_charge(db, appt)
         restored = previous in RELEASED and appt.status not in RELEASED
-        if restored and appt.staff_user_id and body.starts_at is None and body.staff_user_id is None:
+        if restored and appt.staff_user_id:
             await _move_visit(db, appt, salon, starts=None, staff_id=appt.staff_user_id)
 
     if previous not in FINISHED and appt.status in {AppointmentStatus.completed, AppointmentStatus.billed}:
@@ -2412,7 +2560,7 @@ async def update_appointment(appointment_id: uuid.UUID, body: AppointmentPatch, 
         from app.api.routes.commerce import raise_visit_bill
 
         await raise_visit_bill(db, appt)
-        await _set_visit_status(db, appt, AppointmentStatus.billed)
+        await _set_visit_status(db, appt, AppointmentStatus.billed, user.id)
     await _flush_booking(db)
     loaded = await _load_appt(db, appt.id)
     event = visit_event(previous.value, previous_start, previous_staff, loaded[0])
@@ -2568,25 +2716,37 @@ async def list_packages(user: CurrentUser, db: DB, salon_id: uuid.UUID = Query(a
     require_role(user, *DESK)
     salon = await ensure_salon_access(db, user, salon_id)
     rows = (await db.scalars(select(Package).where(Package.salon_id == salon.id).order_by(Package.name))).all()
-    return [
-        PackageOut(
-            id=row.id,
-            salon_id=row.salon_id,
-            name=row.name,
-            sessions=row.sessions,
-            price=_money(row.price),
-            validity_days=row.validity_days,
-            service_id=row.service_id,
-            is_active=row.is_active,
+    out = []
+    for row in rows:
+        service_ids = await _package_service_ids(db, row)
+        out.append(
+            PackageOut(
+                id=row.id,
+                salon_id=row.salon_id,
+                name=row.name,
+                sessions=row.sessions,
+                price=_money(row.price),
+                validity_days=row.validity_days,
+                service_id=row.service_id,
+                service_ids=service_ids,
+                is_active=row.is_active,
+            )
         )
-        for row in rows
-    ]
+    return out
 
 
 @router.post("/packages", response_model=PackageOut, status_code=201)
 async def create_package(body: PackageIn, user: CurrentUser, db: DB) -> PackageOut:
     require_role(user, *CATALOGUE)
     salon = await ensure_salon_access(db, user, body.salon_id)
+    chosen = list(dict.fromkeys([*(body.service_ids or []), *([body.service_id] if body.service_id else [])]))
+    if not chosen:
+        raise Conflict("Choose the services this package covers", code="package_services_required")
+    found = (
+        await db.scalars(select(Service.id).where(Service.salon_id == salon.id, Service.id.in_(chosen), Service.is_active.is_(True)))
+    ).all()
+    if set(found) != set(chosen):
+        raise NotFound("Service not found")
     row = Package(
         tenant_id=salon.tenant_id,
         salon_id=salon.id,
@@ -2594,9 +2754,12 @@ async def create_package(body: PackageIn, user: CurrentUser, db: DB) -> PackageO
         sessions=body.sessions,
         price=body.price,
         validity_days=body.validity_days,
-        service_id=body.service_id,
+        service_id=chosen[0] if len(chosen) == 1 else None,
     )
     db.add(row)
+    await db.flush()
+    for service_id in chosen:
+        db.add(PackageService(package_id=row.id, service_id=service_id))
     await db.flush()
     return PackageOut(
         id=row.id,
@@ -2606,6 +2769,7 @@ async def create_package(body: PackageIn, user: CurrentUser, db: DB) -> PackageO
         price=_money(row.price),
         validity_days=row.validity_days,
         service_id=row.service_id,
+        service_ids=chosen,
         is_active=row.is_active,
     )
 
@@ -2630,20 +2794,23 @@ async def list_customer_packages(
         salon = await ensure_salon_access(db, user, salon_id)
         q = q.where(Customer.salon_id == salon.id)
     rows = (await db.execute(q.limit(200))).all()
-    return [
-        CustomerPackageOut(
-            id=held.id,
-            customer_id=customer.id,
-            customer_name=customer.full_name,
-            package_id=package.id,
-            package_name=package.name,
-            sessions_total=held.sessions_total,
-            sessions_used=held.sessions_used,
-            expires_at=held.expires_at,
-            status=held.status.value,
+    out = []
+    for held, customer, package in rows:
+        out.append(
+            CustomerPackageOut(
+                id=held.id,
+                customer_id=customer.id,
+                customer_name=customer.full_name,
+                package_id=package.id,
+                package_name=package.name,
+                sessions_total=held.sessions_total,
+                sessions_used=held.sessions_used,
+                expires_at=held.expires_at,
+                status=held.status.value,
+                service_ids=await _package_service_ids(db, package),
+            )
         )
-        for held, customer, package in rows
-    ]
+    return out
 
 
 @router.post("/customer-packages", response_model=CustomerPackageOut, status_code=201)
@@ -2735,6 +2902,7 @@ async def sell_package(body: SellPackageIn, user: CurrentUser, db: DB) -> Custom
         sessions_used=0,
         expires_at=held.expires_at,
         status=held.status.value,
+        service_ids=await _package_service_ids(db, package),
     )
 
 
@@ -2942,18 +3110,22 @@ async def public_catalogue_staff(
     home_ids = set(await db.scalars(select(StaffProfile.user_id).where(StaffProfile.available_for_home.is_(True))))
     live_rows, _active = await live_board(db, [salon.id])
     live = {row["id"]: row for row in live_rows}
-    return [
-        PublicStaffOut(
-            user_id=person.id,
-            full_name=person.full_name,
-            job_title=person.job_title,
-            available_for_home=person.id in home_ids,
-            status=(live.get(str(person.id)) or {}).get("status") or "free",
-            ends_at=(live.get(str(person.id)) or {}).get("endsAt"),
-            next_starts_at=(live.get(str(person.id)) or {}).get("nextStartsAt"),
+    out = []
+    for person in people:
+        skills = list(await _staff_skill_ids(db, person.id))
+        out.append(
+            PublicStaffOut(
+                user_id=person.id,
+                full_name=person.full_name,
+                job_title=person.job_title,
+                available_for_home=person.id in home_ids,
+                status=(live.get(str(person.id)) or {}).get("status") or "free",
+                ends_at=(live.get(str(person.id)) or {}).get("endsAt"),
+                next_starts_at=(live.get(str(person.id)) or {}).get("nextStartsAt"),
+                service_ids=skills,
+            )
         )
-        for person in people
-    ]
+    return out
 
 
 @public_router.get("/catalogue/{group_hex}/slots", response_model=list[SlotOut])
@@ -2988,6 +3160,8 @@ async def public_catalogue_book(group_hex: str, body: PublicBookingIn, db: DB) -
     if starts <= datetime.now(UTC):
         raise Conflict("That time has already passed", code="time_passed")
     staff = await _assert_staff(db, salon, body.staff_user_id)
+    for service in services:
+        await _assert_can_do(db, staff.id, service.id)
     place = body.place or "salon"
     if place == "home":
         if not await _home_on(db, salon):

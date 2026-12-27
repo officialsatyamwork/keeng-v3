@@ -3,6 +3,9 @@ import { useSearchParams } from 'react-router-dom'
 import { Plus, X, Loader2, Search, Copy, Check, Pencil, Mail, KeyRound, UserX, UserCheck, Store, Trash2 } from 'lucide-react'
 import { del, get, patch, post, put } from '../../lib/api'
 
+const localStaffEmail = email => String(email || '').toLowerCase().endsWith('@staff.keeng.local')
+const visibleEmail = email => (localStaffEmail(email) ? '' : (email || ''))
+
 function SelectedSalons({ ids, names, onRemove, onAdd, addOptions, disabled, limit, compact = false, stacked = false }) {
   const atLimit = typeof limit === 'number' && ids.length >= limit
   return (
@@ -213,7 +216,7 @@ export default function TeamAccess() {
     setEditing(u)
     setEditForm({
       fullName: u.fullName || '',
-      email: u.email || '',
+      email: visibleEmail(u.email),
       phone: u.phone || '',
       jobTitle: u.jobTitle || '',
       role: u.role,
@@ -229,7 +232,12 @@ export default function TeamAccess() {
     if (!editing) return
     const errs = {}
     if (!editForm.fullName.trim()) errs.fullName = 'Required'
-    if (!/\S+@\S+\.\S+/.test(editForm.email)) errs.email = 'Enter a valid email'
+    const staffLike = ['staff', 'employee'].includes(editForm.role)
+    if (editForm.email.trim()) {
+      if (!/\S+@\S+\.\S+/.test(editForm.email)) errs.email = 'Enter a valid email'
+    } else if (!staffLike) {
+      errs.email = 'Enter a valid email'
+    }
     if (editForm.phone && !/^\d{10}$/.test(editForm.phone)) errs.phone = 'Enter a 10-digit number'
     if (!manageable.has(editForm.role) && editForm.role !== editing.role) errs.role = 'You cannot assign this role'
     if (editForm.role === 'super_admin' && isOwner) {
@@ -249,7 +257,7 @@ export default function TeamAccess() {
         : editForm.salonIds.slice(0, 1)
       const patchBody = {
         fullName: editForm.fullName.trim(),
-        email: editForm.email.trim(),
+        ...(editForm.email.trim() ? { email: editForm.email.trim() } : {}),
         phone: editForm.phone || null,
         jobTitle: editForm.jobTitle.trim() || null,
         role: editForm.role,
@@ -540,7 +548,7 @@ export default function TeamAccess() {
               {u.fullName || 'Unnamed'}
               {u.id === me.id && <span className="text-fg-muted font-normal text-sm"> (you)</span>}
             </p>
-            <p className="text-fg-muted text-xs truncate">{u.email}{u.phone ? ` · ${u.phone}` : ''}</p>
+            <p className="text-fg-muted text-xs truncate">{visibleEmail(u.email) || 'No login'}{u.phone ? ` · ${u.phone}` : ''}</p>
             {u.role !== 'super_admin' && (u.sponsorHexCode || u.salonIds?.length) ? (
               <p className="text-[11px] text-fg-2 mt-0.5 truncate">
                 {u.sponsorName || u.sponsorHexCode
@@ -611,6 +619,8 @@ export default function TeamAccess() {
       render: u => (
         !u.isActive
           ? <span className="badge" style={{ background: 'var(--surface)', color: 'var(--text-muted)' }}>Disabled</span>
+          : u.invitePending && localStaffEmail(u.email)
+            ? <span className="badge" style={{ background: 'var(--surface)', color: 'var(--text-muted)' }}>No login</span>
           : u.invitePending
             ? <span className="badge" style={{ background: 'var(--warning-soft)', color: 'var(--warning)' }}>Invite sent</span>
             : <span className="badge" style={{ background: 'var(--success-soft)', color: 'var(--success)' }}>Active</span>
@@ -623,7 +633,7 @@ export default function TeamAccess() {
     const editable = canManage && !self && manageable.has(u.role)
     const items = []
     if (editable) items.push({ label: 'Edit', icon: Pencil, onClick: () => openEdit(u) })
-    if (editable && u.invitePending && u.isActive) {
+    if (editable && u.invitePending && u.isActive && !localStaffEmail(u.email)) {
       items.push({ label: 'Resend invite', icon: Mail, onClick: () => resend(u) })
     }
     if (u.isActive && !u.invitePending) {

@@ -6,7 +6,7 @@ import { get, post } from '../lib/api'
 import { categoryIcon, categoryShortName, matchesAudience } from '../data/serviceCatalogue'
 import { catalogueBackground } from '../data/catalogueBackgrounds'
 import { catalogueKey } from '../lib/paths'
-import { hasOpenSlot, nextDayWithHours, slotClosedLabel } from '../lib/slots'
+import { hasOpenSlot, nextDayWithHours, slotClosedLabel, slotClosedReason, slotIsClosed } from '../lib/slots'
 import haircutImg from '../assets/catalogue/haircut.jpg'
 import haircut2Img from '../assets/catalogue/haircut-2.jpg'
 import washImg from '../assets/catalogue/wash.jpg'
@@ -35,14 +35,12 @@ const staffNote = person => (
       ? `Available now · next at ${clock(person.nextStartsAt)}`
       : 'Available now'
 )
-const staffTone = person => (person?.status === 'busy' ? '#B42318' : '#067647')
 const staffNoteTone = person => (
   person?.status === 'busy' ? '#B42318' : nextSoon(person?.nextStartsAt) ? '#B45309' : '#067647'
 )
 const staffNoteBg = person => (
   person?.status === 'busy' ? 'rgba(180,35,24,0.08)' : nextSoon(person?.nextStartsAt) ? 'rgba(180,83,9,0.10)' : 'rgba(6,118,71,0.08)'
 )
-const staffLabel = person => (person?.status === 'busy' ? 'In service' : 'Available')
 
 function CatalogueStaffSelect({ value, onChange, people, anyLabel }) {
   const [open, setOpen] = useState(false)
@@ -84,12 +82,9 @@ function CatalogueStaffSelect({ value, onChange, people, anyLabel }) {
         style={{ border: '1px solid #E5E5E4', background: '#fff' }}
       >
         {selected ? (
-          <span className="min-w-0 flex-1">
-            <span className="flex items-center justify-between gap-2">
-              <span className="font-semibold truncate">{selected.fullName}{selected.jobTitle ? ` · ${selected.jobTitle}` : ''}</span>
-              <span className="text-[12px] font-semibold flex-shrink-0" style={{ color: staffTone(selected) }}>{staffLabel(selected)}</span>
-            </span>
-            <span className="block text-[11.5px] mt-0.5 truncate" style={{ color: '#5C5C5A' }}>{staffNote(selected)}</span>
+          <span className="min-w-0 flex-1 flex items-center justify-between gap-2">
+            <span className="font-semibold truncate">{selected.fullName}{selected.jobTitle ? ` · ${selected.jobTitle}` : ''}</span>
+            <span className="text-[12px] font-semibold flex-shrink-0" style={{ color: staffNoteTone(selected) }}>{staffNote(selected)}</span>
           </span>
         ) : (
           <span className="min-w-0 truncate">{anyLabel}</span>
@@ -99,51 +94,47 @@ function CatalogueStaffSelect({ value, onChange, people, anyLabel }) {
       {open && menu && createPortal(
         <div
           ref={list}
-          className="rounded-2xl p-1.5 shadow-lg space-y-1"
-          style={{ position: 'fixed', top: menu.top, left: menu.left, width: menu.width, zIndex: 80, background: '#fff', border: '1px solid #E5E5E4' }}
+          className="rounded-xl p-1 shadow-lg"
+          style={{ position: 'fixed', top: menu.top, left: menu.left, width: menu.width, maxHeight: 220, overflowY: 'auto', zIndex: 80, background: '#fff', border: '1px solid #E5E5E4' }}
         >
           <button
             type="button"
             onClick={() => pick('any')}
-            className="w-full text-left rounded-xl px-3 py-2.5"
+            className="w-full text-left rounded-lg px-2.5 py-1.5"
             style={value === 'any'
               ? { background: '#111', color: '#fff' }
               : { background: '#F7F7F6', color: '#111' }}
           >
-            <span className="block text-[13px] font-semibold">{anyLabel}</span>
-            <span className="block text-[11.5px] mt-0.5" style={{ color: value === 'any' ? 'rgba(255,255,255,0.72)' : '#5C5C5A' }}>We pick an available stylist</span>
+            <span className="flex items-center justify-between gap-2">
+              <span className="text-[13px] font-semibold truncate">{anyLabel}</span>
+              <span className="text-[11px] flex-shrink-0" style={{ color: value === 'any' ? 'rgba(255,255,255,0.72)' : '#5C5C5A' }}>We pick a stylist</span>
+            </span>
           </button>
           {people.map(person => {
             const on = String(value) === String(person.userId)
             const busy = person.status === 'busy'
+            const blocked = person.eligible === false
             return (
               <button
                 type="button"
                 key={person.userId}
-                onClick={() => pick(person.userId)}
-                className="w-full text-left rounded-xl px-3 py-2.5"
-                style={on
-                  ? { background: '#111', color: '#fff' }
-                  : { background: '#fff', border: '1px solid #EFEFED' }}
+                disabled={blocked}
+                onClick={() => { if (!blocked) pick(person.userId) }}
+                className="w-full text-left rounded-lg px-2.5 py-1.5 mt-0.5"
+                style={blocked
+                  ? { background: '#F7F7F6', color: '#8A8A87', cursor: 'not-allowed' }
+                  : on
+                    ? { background: '#111', color: '#fff' }
+                    : { background: '#fff' }}
               >
                 <span className="flex items-center justify-between gap-2">
                   <span className="text-[13px] font-semibold truncate">{person.fullName}{person.jobTitle ? ` · ${person.jobTitle}` : ''}</span>
                   <span
-                    className="text-[11px] font-semibold px-2 py-0.5 rounded-full flex-shrink-0"
-                    style={on
-                      ? { background: 'rgba(255,255,255,0.14)', color: '#fff' }
-                      : { background: busy ? 'rgba(180,35,24,0.12)' : 'rgba(6,118,71,0.12)', color: staffTone(person) }}
+                    className="text-[11px] font-medium flex-shrink-0"
+                    style={{ color: blocked ? '#8A8A87' : on ? 'rgba(255,255,255,0.86)' : staffNoteTone(person) }}
                   >
-                    {staffLabel(person)}
+                    {blocked ? (person.blockedReason || 'Not available') : staffNote(person)}
                   </span>
-                </span>
-                <span
-                  className="inline-flex mt-1.5 text-[11px] font-medium px-2 py-0.5 rounded-md"
-                  style={on
-                    ? { background: 'rgba(255,255,255,0.12)', color: 'rgba(255,255,255,0.86)' }
-                    : { background: staffNoteBg(person), color: staffNoteTone(person) }}
-                >
-                  {staffNote(person)}
                 </span>
               </button>
             )
@@ -337,6 +328,7 @@ function CatalogueBooking({ token, salon, homeService, services, onClose, onBook
   const [notes, setNotes] = useState('')
   const [slotDay, setSlotDay] = useState(() => dayOptions()[0].key)
   const skipFullDay = useRef(true)
+  const slotQuery = useRef('')
   const [slots, setSlots] = useState([])
   const [chosen, setChosen] = useState(null)
   const [error, setError] = useState('')
@@ -348,12 +340,33 @@ function CatalogueBooking({ token, salon, homeService, services, onClose, onBook
   const totalMinutes = services.reduce((sum, row) => sum + (row.durationMinutes || 0), 0)
   const totalPayable = services.reduce((sum, row) => sum + linePayable(row), 0)
   const homeAllowed = homeService && services.length > 0 && services.every(row => row.allowHomeService)
-  const people = place === 'home' ? staff.filter(person => person.availableForHome) : staff
+  const canDoServices = person => {
+    const skills = person.serviceIds || []
+    if (!skills.length) return false
+    return serviceIds.every(id => skills.some(skill => String(skill) === String(id)))
+  }
+  const people = (place === 'home' ? staff.filter(person => person.availableForHome) : staff)
+    .filter(canDoServices)
+  const roster = staff.map(person => {
+    const skilled = canDoServices(person)
+    const homeOk = place !== 'home' || person.availableForHome
+    return {
+      ...person,
+      eligible: skilled && homeOk,
+      blockedReason: !skilled ? 'Not assigned to this service' : !homeOk ? 'Not available for home' : '',
+    }
+  })
 
   useEffect(() => {
     if (!homeAllowed && place === 'home') setPlace('salon')
   }, [homeAllowed, place])
   const serviceLabel = services.map(row => row.name).join(', ')
+
+  useEffect(() => {
+    if (staffUserId === 'any') return
+    const chosen = roster.find(person => String(person.userId) === String(staffUserId))
+    if (chosen && chosen.eligible === false) setStaffUserId('any')
+  }, [staffUserId, serviceKey, place, staff])
 
   useEffect(() => {
     get(`/public/catalogue/${encodeURIComponent(token)}/staff?salonId=${salon.id}`, { auth: false })
@@ -372,8 +385,14 @@ function CatalogueBooking({ token, salon, homeService, services, onClose, onBook
     })
     serviceIds.slice(1).forEach(id => params.append('alsoServiceId', id))
     if (staffUserId !== 'any') params.set('staffUserId', staffUserId)
+    const queryKey = params.toString()
+    if (slotQuery.current !== queryKey) {
+      slotQuery.current = queryKey
+      setSlots([])
+    }
     get(`/public/catalogue/${encodeURIComponent(token)}/slots?${params}`, { auth: false })
       .then(data => {
+        if (slotQuery.current !== queryKey) return
         setSlots(data)
         if (skipFullDay.current && slotDay === dayOptions()[0].key && !hasOpenSlot(data)) {
           const next = nextDayWithHours(dayOptions(), slotDay)
@@ -405,7 +424,7 @@ function CatalogueBooking({ token, salon, homeService, services, onClose, onBook
 
   const confirm = async () => {
     if (saving) return
-    if (!chosen || chosen.bookable === false) { setError('Pick an open time'); return }
+    if (!chosen || slotIsClosed(chosen)) { setError('Pick an open time'); return }
     setSaving(true)
     setError('')
     try {
@@ -480,7 +499,7 @@ function CatalogueBooking({ token, salon, homeService, services, onClose, onBook
                   <CatalogueStaffSelect
                     value={staffUserId}
                     onChange={setStaffUserId}
-                    people={[...people].sort((a, b) => Number(a.status === 'busy') - Number(b.status === 'busy'))}
+                    people={[...roster].sort((a, b) => Number(a.eligible === false) - Number(b.eligible === false) || Number(a.status === 'busy') - Number(b.status === 'busy'))}
                     anyLabel={place === 'home' ? 'Any stylist free for home' : 'Any available'}
                   />
                 </div>
@@ -550,14 +569,14 @@ function CatalogueBooking({ token, salon, homeService, services, onClose, onBook
               <>
                 <label className="block">
                   <span className="text-[12px] font-medium">Date</span>
-                  <select className="mt-1.5 w-full rounded-xl px-3 py-2.5 text-sm" style={{ border: '1px solid #E5E5E4' }} value={slotDay} onChange={e => { skipFullDay.current = false; setSlotDay(e.target.value); setChosen(null) }}>
+                  <select className="mt-1.5 w-full rounded-xl px-3 py-2.5 text-sm" style={{ border: '1px solid #E5E5E4' }} value={slotDay} onChange={e => { skipFullDay.current = false; setSlotDay(e.target.value); setChosen(null); setSlots([]) }}>
                     {dayOptions().map(day => <option key={day.key} value={day.key}>{day.label}</option>)}
                   </select>
                 </label>
-                <p className="text-[12px]" style={{ color: '#5C5C5A' }}>{slots.filter(slot => slot.bookable !== false).length} open slots. Passed and booked times stay closed.</p>
+                <p className="text-[12px]" style={{ color: '#5C5C5A' }}>{slots.filter(slot => !slotIsClosed(slot)).length} open slots. Passed and booked times stay closed.</p>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   {slots.map(slot => {
-                    const closed = slot.bookable === false
+                    const closed = slotIsClosed(slot)
                     const on = chosen?.startsAt === slot.startsAt && chosen?.staffUserId === slot.staffUserId
                     return (
                       <button
@@ -573,7 +592,7 @@ function CatalogueBooking({ token, salon, homeService, services, onClose, onBook
                             : { background: '#fff', border: '1px solid #E5E5E4' }}
                       >
                         <span className="block text-[13px] font-semibold">{slot.label}</span>
-                        <span className="block text-[11px] mt-0.5 truncate">{closed ? slotClosedLabel(slot.closedReason) : slot.staffName}</span>
+                        <span className="block text-[11px] mt-0.5 truncate">{closed ? slotClosedLabel(slotClosedReason(slot)) : slot.staffName}</span>
                       </button>
                     )
                   })}
@@ -581,7 +600,7 @@ function CatalogueBooking({ token, salon, homeService, services, onClose, onBook
                 {slots.length === 0 && <p className="text-[13px]" style={{ color: '#5C5C5A' }}>No free slots this day. Try another date or stylist.</p>}
                 <div className="flex gap-2">
                   <button type="button" className="flex-1 px-4 py-2.5 rounded-full text-[14px] font-semibold" style={{ border: '1px solid #E5E5E4' }} onClick={() => setStep(1)}>Back</button>
-                  <button type="button" className="flex-1 px-4 py-2.5 rounded-full text-[14px] font-semibold" style={{ background: '#111', color: '#fff' }} onClick={() => { if (!chosen || chosen.bookable === false) { setError('Pick an open time'); return } setError(''); setStep(3) }}>Review booking</button>
+                  <button type="button" className="flex-1 px-4 py-2.5 rounded-full text-[14px] font-semibold" style={{ background: '#111', color: '#fff' }} onClick={() => { if (!chosen || slotIsClosed(chosen)) { setError('Pick an open time'); return } setError(''); setStep(3) }}>Review booking</button>
                 </div>
               </>
             )}

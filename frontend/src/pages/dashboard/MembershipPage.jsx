@@ -28,7 +28,8 @@ export default function MembershipPage() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [open, setOpen] = useState(false)
-  const [form, setForm] = useState({ name: '', sessions: 6, price: '', validityDays: 180 })
+  const [form, setForm] = useState({ name: '', sessions: 6, price: '', validityDays: 180, serviceIds: [] })
+  const [services, setServices] = useState([])
   const [plans, setPlans] = useState([])
   const [memberships, setMemberships] = useState([])
   const [planForm, setPlanForm] = useState({ name: '', annualFee: '', discountPercent: '10' })
@@ -47,19 +48,25 @@ export default function MembershipPage() {
       get(`/whatsapp/settings?salonId=${desk.salonId}`),
       get(`/membership-plans?salonId=${desk.salonId}`).catch(() => []),
       get(`/customer-memberships?salonId=${desk.salonId}`).catch(() => []),
-    ]).then(([p, h, c, messaging, planRows, membershipRows]) => {
+      get(`/services?salonId=${desk.salonId}`).catch(() => []),
+    ]).then(([p, h, c, messaging, planRows, membershipRows, serviceRows]) => {
       setPackages(p)
       setHeld(h)
       setCustomers(c)
       setLoyalty(messaging)
       setPlans(planRows || [])
       setMemberships(membershipRows || [])
+      setServices((serviceRows || []).filter(row => row.isActive !== false))
     }).catch(e => setError(e.message))
   }, [desk.salonId])
   useEffect(load, [load])
 
   const create = async (e) => {
     e.preventDefault()
+    if (!form.serviceIds.length) {
+      setError('Choose the services this package covers')
+      return
+    }
     try {
       await post('/packages', {
         salonId: desk.salonId,
@@ -67,9 +74,10 @@ export default function MembershipPage() {
         sessions: Number(form.sessions),
         price: Number(form.price),
         validityDays: Number(form.validityDays),
+        serviceIds: form.serviceIds,
       })
       setOpen(false)
-      setForm({ name: '', sessions: 6, price: '', validityDays: 180 })
+      setForm({ name: '', sessions: 6, price: '', validityDays: 180, serviceIds: [] })
       setNotice('Package saved')
       load()
     } catch (err) {
@@ -260,6 +268,7 @@ export default function MembershipPage() {
             empty="No packages yet. Create one to sell."
             columns={[
               { key: 'name', label: 'Package', render: row => <span className="text-fg font-semibold">{row.name}</span> },
+              { key: 'services', label: 'Services', render: row => (row.serviceIds || []).map(id => services.find(s => String(s.id) === String(id))?.name).filter(Boolean).join(', ') || '—' },
               { key: 'sessions', label: 'Visits included', align: 'right', render: row => `${row.sessions} visits` },
               { key: 'price', label: 'Price paid', align: 'right', render: row => inr.format(row.price) },
               { key: 'validityDays', label: 'Valid for', align: 'right', render: row => `${row.validityDays} days` },
@@ -473,6 +482,28 @@ export default function MembershipPage() {
               <span className="block text-[11px] mt-0.5">Paid once for the whole package. This is not added to the wallet. Loyalty points are earned on this amount.</span>
               <input required type="number" min="0" className="input-field text-sm mt-1" value={form.price} onChange={e => setForm(f => ({ ...f, price: e.target.value }))} />
             </label>
+            <div className="block text-[12px] text-fg-muted">
+              Services this package covers
+              <span className="block text-[11px] mt-0.5">A visit can only be used on these services.</span>
+              <div className="mt-1 max-h-36 overflow-y-auto rounded-xl p-2 space-y-1" style={{ border: '1px solid var(--border)' }}>
+                {services.map(service => {
+                  const on = form.serviceIds.some(id => String(id) === String(service.id))
+                  return (
+                    <label key={service.id} className="flex items-center gap-2 text-[13px] text-fg">
+                      <input
+                        type="checkbox"
+                        checked={on}
+                        onChange={() => setForm(f => ({
+                          ...f,
+                          serviceIds: on ? f.serviceIds.filter(id => String(id) !== String(service.id)) : [...f.serviceIds, service.id],
+                        }))}
+                      />
+                      {service.name}
+                    </label>
+                  )
+                })}
+              </div>
+            </div>
             <label className="block text-[12px] text-fg-muted">
               Valid for, days
               <span className="block text-[11px] mt-0.5">Unused visits expire after this many days. 180 days is about 6 months.</span>

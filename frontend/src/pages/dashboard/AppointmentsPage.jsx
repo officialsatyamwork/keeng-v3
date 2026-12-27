@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate } from 'react-router-dom'
-import { Plus, Search, X } from 'lucide-react'
+import { ChevronDown, Plus, Search, X } from 'lucide-react'
 import { del, get, patch, post } from '../../lib/api'
 import useDeskPath from '../../hooks/useDeskPath'
+import useDismiss from '../../hooks/useDismiss'
 import DataTable from '../../components/ui/DataTable'
 import SearchSelect from '../../components/ui/SearchSelect'
 import ServicePicker from '../../components/ui/ServicePicker'
@@ -14,16 +15,16 @@ import ModifyDialog from './ModifyDialog.jsx'
 import DemoDataBanner from '../../components/dashboard/DemoDataBanner'
 import { StylistNow, nextSoon, stylistNowFromRows } from '../../components/dashboard/LiveDesk'
 import { SalonPicker, inr, linePayable, useDeskSalon, visitAmount } from './useDeskSalon.jsx'
-import { hasOpenSlot, nextDayWithHours, slotClosedLabel } from '../../lib/slots'
+import { hasOpenSlot, nextDayWithHours, slotClosedLabel, slotClosedReason, slotIsClosed } from '../../lib/slots'
 import { SOURCE_FILTERS, guestLabel, isGenericWalkIn, sourceCountLabel, sourceMatches, walkInNumberMap } from '../../lib/sources'
 
 const STATUS_FILTERS = [
   { id: 'all', label: 'All' },
   { id: 'waiting', label: 'Waiting' },
   { id: 'in_salon', label: 'In salon' },
-  { id: 'done', label: 'Done' },
+  { id: 'done', label: 'Finish & bill' },
 ]
-const DEFAULT_FILTER = 'all'
+const DEFAULT_FILTER = 'waiting'
 const matchesStatus = (status, filter) => {
   if (filter === 'all' || filter === 'new') return true
   if (filter === 'waiting') return status === 'booked' || status === 'confirmed'
@@ -105,6 +106,11 @@ function groupVisitRows(list) {
         : homeParts.reduce((sum, p) => sum + (Number(p.homeCharge) || 0), 0),
       startsAt: first.startsAt,
       endsAt: last.endsAt,
+      createdAt: parts.reduce((latest, part) => {
+        if (!part.createdAt) return latest
+        if (!latest || new Date(part.createdAt) > new Date(latest)) return part.createdAt
+        return latest
+      }, first.createdAt || null),
       status,
       _parts: parts,
     })
@@ -128,7 +134,113 @@ const dayTitle = key => {
   return new Date(`${key}T12:00:00`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })
 }
 const dayFilterFor = key => (key === localDay() ? 'today' : 'upcoming')
+const DAY_FILTERS = [
+  { id: 'today', label: 'Today' },
+  { id: 'upcoming', label: 'Upcoming' },
+  { id: 'not_closed', label: 'Not Closed' },
+]
+
+function DayFilterMenu({ value, onChange, count }) {
+  const [open, setOpen] = useState(false)
+  const [menuStyle, setMenuStyle] = useState(null)
+  const rootRef = useRef(null)
+  const menuRef = useRef(null)
+  const close = useCallback(() => setOpen(false), [])
+  useDismiss(rootRef, open, close, menuRef)
+  const current = DAY_FILTERS.find(item => item.id === value) || DAY_FILTERS[0]
+  const rest = DAY_FILTERS.filter(item => item.id !== current.id)
+
+  const placeMenu = () => {
+    const el = rootRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    setMenuStyle({
+      position: 'fixed',
+      top: rect.bottom + 6,
+      left: rect.left,
+      minWidth: Math.max(rect.width, 188),
+      zIndex: 80,
+    })
+  }
+
+  useLayoutEffect(() => {
+    if (!open) return
+    placeMenu()
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    const onMove = () => placeMenu()
+    window.addEventListener('resize', onMove)
+    window.addEventListener('scroll', onMove, true)
+    return () => {
+      window.removeEventListener('resize', onMove)
+      window.removeEventListener('scroll', onMove, true)
+    }
+  }, [open])
+
+  const countBadge = (id, onDark) => (
+    <span
+      className="min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold tabular-nums inline-flex items-center justify-center"
+      style={onDark
+        ? { background: 'var(--invert-text, #fff)', color: 'var(--text-primary)' }
+        : { background: 'var(--text-primary)', color: 'var(--invert-text, #fff)' }}
+    >
+      {count(id)}
+    </span>
+  )
+
+  return (
+    <div ref={rootRef} className="relative">
+      <button
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen(currentOpen => !currentOpen)}
+        className="pl-4 pr-3 h-10 min-w-[124px] rounded-full text-[13px] font-semibold whitespace-nowrap inline-flex items-center justify-center gap-2"
+        style={{ background: 'var(--card-bg)', border: '1px solid var(--border)', color: 'var(--text-primary)' }}
+      >
+        {current.label}
+        {countBadge(current.id, false)}
+        <ChevronDown size={14} className={`transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && menuStyle && createPortal(
+        <div
+          ref={menuRef}
+          role="menu"
+          className="rounded-xl p-1.5 space-y-0.5"
+          style={{
+            ...menuStyle,
+            background: 'var(--panel)',
+            border: '1px solid var(--border)',
+            boxShadow: '0 12px 32px rgba(0,0,0,.18)',
+          }}
+        >
+          {rest.map(item => (
+            <button
+              key={item.id}
+              type="button"
+              role="menuitem"
+              onClick={() => { onChange(item.id); setOpen(false) }}
+              className="w-full text-left px-2.5 py-2 rounded-lg text-[12.5px] font-semibold text-fg inline-flex items-center justify-between gap-3"
+            >
+              {item.label}
+              {countBadge(item.id, false)}
+            </button>
+          ))}
+        </div>,
+        document.body,
+      )}
+    </div>
+  )
+}
 const CLOSED_STATUSES = new Set(['completed', 'billed', 'cancelled', 'no_show'])
+
+function staffCanDo(person, serviceIds) {
+  const skills = person?.serviceIds || []
+  if (!skills.length) return false
+  return (serviceIds || []).every(id => skills.some(skill => String(skill) === String(id)))
+}
 const isOpenVisit = row => !CLOSED_STATUSES.has(row.status)
 const matchesDayFilter = (row, filter) => {
   if (filter === 'today') return dayKey(row.startsAt) === localDay()
@@ -181,6 +293,7 @@ export default function AppointmentsPage() {
   const [slotDay, setSlotDay] = useState(localDay)
   const [slotTick, setSlotTick] = useState(0)
   const skipFullDay = useRef(true)
+  const slotQuery = useRef('')
   const [done, setDone] = useState(null)
   const slotTaken = 'This time slot was just taken. Please choose another available time.'
   const [busyId, setBusyId] = useState(null)
@@ -189,6 +302,7 @@ export default function AppointmentsPage() {
   const savingStatus = useRef(false)
   const knownIds = useRef(null)
   const [fresh, setFresh] = useState([])
+  const [unfinished, setUnfinished] = useState([])
 
   const ACTION_COPY = {
     confirmed: { title: 'Confirm this booking?', body: 'Mark this appointment as confirmed?', ok: 'Confirm' },
@@ -201,7 +315,9 @@ export default function AppointmentsPage() {
 
   const askStatus = (row, status) => {
     const ids = row.ids || [row.id]
-    const copy = ACTION_COPY[status]
+    const copy = row.status === 'no_show' && status === 'confirmed'
+      ? { title: 'Confirm this guest?', body: 'The guest asked to keep this booking. Mark it as confirmed?', ok: 'Confirm' }
+      : ACTION_COPY[status]
     if (!copy) {
       setStatus(ids, status)
       return
@@ -354,6 +470,11 @@ export default function AppointmentsPage() {
         knownIds.current = new Set([...(knownIds.current || []), ...ids])
         setRows(data)
         setError('')
+        if (!isCustomer && desk.salonId) {
+          get(`/appointments/unfinished?salonId=${desk.salonId}`, signal ? { signal } : undefined)
+            .then(setUnfinished)
+            .catch(() => setUnfinished([]))
+        }
       })
       .catch(e => {
         if (e.name === 'AbortError') return
@@ -487,8 +608,14 @@ export default function AppointmentsPage() {
     form.serviceIds.slice(1).forEach(id => params.append('alsoServiceId', id))
     if (form.staffUserId && form.staffUserId !== 'any') params.set('staffUserId', form.staffUserId)
     if (form.place === 'home') params.set('place', 'home')
+    const queryKey = params.toString()
+    if (slotQuery.current !== queryKey) {
+      slotQuery.current = queryKey
+      setSlots([])
+    }
     get(`/appointments/slots?${params}`)
       .then(data => {
+        if (slotQuery.current !== queryKey) return
         setSlots(data)
         if (skipFullDay.current && slotDay === localDay() && !hasOpenSlot(data)) {
           const next = nextDayWithHours(dayOptions(), slotDay)
@@ -560,7 +687,7 @@ export default function AppointmentsPage() {
     if (saving) return
     const missing = detailsError()
     if (missing) { setFormError(missing); setStep(1); return }
-    if (bookKind !== 'walk_in' && (!chosen || chosen.bookable === false)) { setFormError('Pick an open time'); setStep(2); return }
+    if (bookKind !== 'walk_in' && (!chosen || slotIsClosed(chosen))) { setFormError('Pick an open time'); setStep(2); return }
     if (bookKind === 'walk_in' && !chosen?.staffUserId) { setFormError('No stylist is available right now'); setStep(1); return }
     setSaving(true)
     setFormError('')
@@ -616,15 +743,21 @@ export default function AppointmentsPage() {
       setOpen(false)
       setDayFilter(bookKind === 'walk_in' ? 'today' : dayFilterFor(slotDay))
       setFilter(bookKind === 'walk_in' ? 'in_salon' : DEFAULT_FILTER)
-      if (saved) setRows(current => {
-        const next = [...(current || [])]
+      if (saved) {
         const incoming = Array.isArray(saved) ? saved : [saved]
-        for (const row of incoming) {
-          if (!row?.id || next.some(item => String(item.id) === String(row.id))) continue
-          next.push(row)
-        }
-        return next
-      })
+        setRows(current => {
+          const next = [...(current || [])]
+          for (const row of incoming) {
+            if (!row?.id || next.some(item => String(item.id) === String(row.id))) continue
+            next.push(row)
+          }
+          return next
+        })
+        setFresh(current => {
+          const seen = new Set(current.map(row => String(row.id)))
+          return [...incoming.filter(row => row?.id && !seen.has(String(row.id))), ...current]
+        })
+      }
       load()
     } catch (err) {
       const taken = err.status === 409 && (err.code === 'staff_busy' || /just taken/i.test(err.message || ''))
@@ -670,6 +803,8 @@ export default function AppointmentsPage() {
           get('/me/bills').then(setBills).catch(() => {})
         } else if (desk.salonId) {
           get(`/invoices?salonId=${desk.salonId}`).then(setBills).catch(() => {})
+          navigate(`${deskTo('/billing')}?appointmentId=${list[0]}`)
+          return
         }
       }
       setFresh(current => {
@@ -698,9 +833,16 @@ export default function AppointmentsPage() {
   const freshCount = groupVisitRows(fresh).length
 
   const walkInNos = walkInNumberMap(rows)
-  const searched = groupVisitRows(
-    (rows || []).filter(row => `${guestLabel(row, walkInNos)} ${sourceCountLabel(row, walkInNos)} ${row.customerName} ${row.serviceName} ${row.staffName || ''} ${row.customerPhone || ''}`.toLowerCase().includes(search.toLowerCase())),
-  )
+  const searchQuery = search.trim().toLowerCase()
+  const searchDigits = searchQuery.replace(/\D/g, '')
+  const matchesGuestSearch = row => {
+    if (!searchQuery) return true
+    const name = `${guestLabel(row, walkInNos)} ${row.customerName || ''}`.toLowerCase()
+    const phone = String(row.customerPhone || '')
+    const phoneDigits = phone.replace(/\D/g, '')
+    return name.includes(searchQuery) || phone.toLowerCase().includes(searchQuery) || (searchDigits.length > 0 && phoneDigits.includes(searchDigits))
+  }
+  const searched = groupVisitRows((rows || []).filter(matchesGuestSearch))
   const liveRows = searched.filter(row => !row.removedAt)
   const removedRows = searched.filter(row => row.removedAt)
   const scopedRows = liveRows.filter(row => sourceMatches(row.source, sourceFilter))
@@ -713,12 +855,19 @@ export default function AppointmentsPage() {
     const bill = billFor(row)
     return row.status === 'billed' && bill && bill.status !== 'unpaid'
   }
-  const filtered = (filter === 'removed' ? removedRows : dayRows.filter(row => (filter === 'new' ? isFreshRow(row) : matchesStatus(row.status, filter))))
+  const filtered = (filter === 'removed' ? removedRows : dayRows.filter(row => (searchQuery ? true : filter === 'new' ? isFreshRow(row) : matchesStatus(row.status, filter))))
     .slice()
     .sort((a, b) => {
       const aLast = paidBilled(a)
       const bLast = paidBilled(b)
       if (aLast !== bLast) return aLast ? 1 : -1
+      if (filter === 'all') {
+        const aNew = isFreshRow(a)
+        const bNew = isFreshRow(b)
+        if (aNew !== bNew) return aNew ? -1 : 1
+        const created = new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+        if (created) return created
+      }
       return new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime()
     })
   const dayGroups = filtered.reduce((groups, row) => {
@@ -751,35 +900,41 @@ export default function AppointmentsPage() {
     const lockHint = locked ? 'Opens 15 minutes before the appointment' : undefined
     const items = []
     if (canStatus && open && !(homeWaiting && !canPriceHome)) {
-      if (row.status === 'booked' ? !ended : ['no_show', 'cancelled'].includes(row.status)) {
+      if (['booked', 'no_show', 'cancelled'].includes(row.status) && (row.status === 'booked' ? !ended : true)) {
         items.push({ label: 'Confirm', onClick: () => askStatus(row, 'confirmed') })
       }
-      if (!waiting && !ended && row.status === 'confirmed') {
+      const lateConfirm = row.status === 'confirmed' && ended
+      if (!waiting && (!ended || lateConfirm) && row.status === 'confirmed') {
         items.push({ label: 'Check in', onClick: () => askStatus(row, 'checked_in'), disabled: locked, title: lockHint })
       }
-      if (!waiting && (live || !ended) && ['checked_in', 'confirmed'].includes(row.status)) {
+      if (!waiting && (live || !ended || lateConfirm) && ['checked_in', 'confirmed'].includes(row.status)) {
         items.push({ label: 'Start', onClick: () => askStatus(row, 'in_service'), disabled: locked, title: lockHint })
       }
-      if (!waiting && (live || !ended) && !['no_show', 'cancelled'].includes(row.status)) {
+      if (!waiting && (live || !ended || lateConfirm) && ['confirmed', 'checked_in', 'in_service'].includes(row.status)) {
         items.push({ label: 'Complete', onClick: () => askStatus(row, 'completed'), disabled: locked, title: lockHint })
       }
     }
-    if (canMove && open && (live || !ended)) {
+    if (canMove && open && (live || !ended) && !['cancelled', 'no_show', 'completed', 'billed'].includes(row.status)) {
       items.push({ label: 'Add Service', onClick: () => setModifying(row) })
     }
-    if (canMove && open && !waiting && (live || !ended)) {
+    if (canMove && open && row.status === 'no_show') {
+      items.push({ label: 'Re-schedule', onClick: () => setMoving(row) })
+    }
+    if (canMove && open && (live || !ended) && ['booked', 'confirmed'].includes(row.status)) {
       items.push({ label: 'Re-schedule', onClick: () => setMoving(row), disabled: locked, title: lockHint })
     }
-    if (canStatus && open && row.status === 'confirmed' && !ended) {
+    if (canStatus && open && ['booked', 'confirmed'].includes(row.status) && !ended) {
       items.push({ label: "Didn't arrive", onClick: () => askStatus(row, 'no_show'), danger: true, disabled: locked, title: lockHint })
     }
-    if (open && row.status !== 'cancelled' && (isCustomer ? ['booked', 'confirmed'].includes(row.status) : true)) {
+    if (open && ['booked', 'confirmed', 'checked_in', 'in_service'].includes(row.status) && (isCustomer ? ['booked', 'confirmed'].includes(row.status) : true)) {
       items.push({ label: 'Cancel', onClick: () => askStatus(row, 'cancelled'), danger: true })
     }
     if (canMove) {
       items.push({ label: 'Remove booking', onClick: () => askRemove(row), danger: true })
     }
-    const primary = items.find(item => ['Confirm', 'Check in', 'Start', 'Complete'].includes(item.label))
+    const primary = row.status === 'no_show'
+      ? items.find(item => item.label === 'Re-schedule')
+      : items.find(item => ['Confirm', 'Check in', 'Start', 'Complete'].includes(item.label))
     return { items, primary }
   }
 
@@ -796,7 +951,7 @@ export default function AppointmentsPage() {
             disabled={primary.disabled}
             title={primary.title}
             onClick={primary.onClick}
-            className="btn-primary px-2.5 py-1.5 rounded-lg text-[12px] font-semibold disabled:opacity-40"
+            className="btn-primary px-2.5 py-1.5 rounded-lg text-[12px] font-semibold whitespace-nowrap disabled:opacity-40"
           >
             {primary.label}
           </button>
@@ -983,37 +1138,35 @@ export default function AppointmentsPage() {
       )}
       {!open && (
       <>
+      {!isCustomer && unfinished.length > 0 && (
+        <div className="rounded-2xl p-4 space-y-3" style={{ background: 'var(--warning-soft, #fff7ed)', border: '1px solid var(--border)' }}>
+          <p className="text-[14px] font-semibold text-fg">Unfinished services from earlier days</p>
+          <p className="text-[12px] text-fg-muted">Review each visit and close it. Nothing is marked completed or paid until you choose.</p>
+          {unfinished.map(row => (
+            <div key={row.id} className="flex flex-wrap items-center gap-2 justify-between rounded-xl px-3 py-2" style={{ background: 'var(--card-bg)', border: '1px solid var(--border)' }}>
+              <div className="min-w-0">
+                <p className="text-[13px] font-semibold text-fg truncate">{row.customerName || 'Guest'} · {row.serviceName}</p>
+                <p className="text-[12px] text-fg-muted">{new Date(row.startsAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} · {String(row.status).replaceAll('_', ' ')}</p>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <button type="button" className="btn-primary px-2.5 py-1.5 rounded-lg text-[12px]" onClick={() => askStatus(row, 'completed')}>Complete & Bill</button>
+                {['booked', 'confirmed'].includes(row.status) && (
+                  <button type="button" className="btn-ghost px-2.5 py-1.5 rounded-lg text-[12px]" onClick={() => askStatus(row, 'no_show')}>No-show</button>
+                )}
+                <button type="button" className="btn-ghost px-2.5 py-1.5 rounded-lg text-[12px]" onClick={() => askStatus(row, 'cancelled')}>Cancel</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="sticky -top-4 sm:-top-5 lg:-top-6 z-20 -mx-4 px-4 sm:-mx-5 sm:px-5 lg:-mx-6 lg:px-6 -mt-4 sm:-mt-5 lg:-mt-6 pt-3 pb-2" style={{ background: 'var(--bg)' }}>
       <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap min-w-0">
         <div className="flex items-center gap-1.5 flex-shrink-0">
-          {[
-            { id: 'today', label: 'Today' },
-            { id: 'upcoming', label: 'Upcoming' },
-            { id: 'not_closed', label: 'Not Closed' },
-          ].map(day => {
-            const active = dayFilter === day.id
-            return (
-            <button
-              key={day.id}
-              type="button"
-              onClick={() => { setDayFilter(day.id); setFilter(DEFAULT_FILTER) }}
-              className="pl-3 pr-1.5 h-9 rounded-full text-[12.5px] font-semibold whitespace-nowrap inline-flex items-center gap-1.5"
-              style={active
-                ? { background: 'var(--text-primary)', color: 'var(--invert-text, #fff)' }
-                : { background: 'var(--card-bg)', border: '1px solid var(--border)', color: 'var(--text-primary)' }}
-            >
-              {day.label}
-              <span
-                className="min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold tabular-nums inline-flex items-center justify-center"
-                style={active
-                  ? { background: 'var(--invert-text, #fff)', color: 'var(--text-primary)' }
-                  : { background: 'var(--text-primary)', color: 'var(--invert-text, #fff)' }}
-              >
-                {dayCount(day.id)}
-              </span>
-            </button>
-            )
-          })}
+          <DayFilterMenu
+            value={dayFilter}
+            count={dayCount}
+            onChange={id => { setDayFilter(id); setFilter(DEFAULT_FILTER) }}
+          />
         </div>
         <div className="flex items-center gap-2 w-full sm:w-auto sm:flex-1 min-w-0 sm:justify-end">
           {!isCustomer && !isManager && <SalonPicker {...desk} />}
@@ -1028,13 +1181,13 @@ export default function AppointmentsPage() {
             ))}
           </select>
           <div className="relative w-full sm:w-[220px]">
-            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-fg-muted pointer-events-none" />
             <input
               value={search}
               onChange={e => setSearch(e.target.value)}
               placeholder="Search guest or phone"
-              className="input-field pl-9 text-sm py-2 w-full"
+              className="input-field pr-9 text-sm py-2 w-full"
             />
+            <Search size={15} className="absolute right-3 top-1/2 -translate-y-1/2 text-fg-muted pointer-events-none" />
           </div>
           <button onClick={openBook} className="btn-primary px-3.5 py-2 rounded-xl text-sm inline-flex items-center gap-1.5 whitespace-nowrap">
             <Plus size={15} /> Book
@@ -1044,7 +1197,7 @@ export default function AppointmentsPage() {
       <div className="-mx-4 px-4 sm:mx-0 sm:px-0 mt-2 overflow-x-auto no-scrollbar">
         <div className="flex items-center gap-2 min-w-max pb-0.5">
           <div
-            className="inline-flex items-center p-0.5 rounded-full"
+            className="inline-flex items-center p-1 rounded-full"
             style={{ background: 'var(--card-bg)', border: '1px solid var(--border)' }}
           >
             {STATUS_FILTERS.map(item => {
@@ -1055,14 +1208,14 @@ export default function AppointmentsPage() {
                   key={item.id}
                   type="button"
                   onClick={() => setFilter(item.id)}
-                  className="h-8 px-3 rounded-full text-[12.5px] font-semibold whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer"
+                  className="h-9 px-4 rounded-full text-[13px] font-semibold whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer"
                   style={active
                     ? { background: 'var(--text-primary)', color: 'var(--invert-text, #fff)' }
                     : { background: 'transparent', color: count ? 'var(--text-primary)' : 'var(--text-muted)' }}
                 >
                   {item.label}
                   <span
-                    className="min-w-[18px] h-[18px] px-1 rounded-full text-[11px] font-bold tabular-nums inline-flex items-center justify-center"
+                    className="min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold tabular-nums inline-flex items-center justify-center"
                     style={active
                       ? { background: 'var(--invert-text, #fff)', color: 'var(--text-primary)' }
                       : { background: count ? 'var(--bg-2)' : 'transparent', color: count ? 'var(--text-primary)' : 'var(--text-muted)' }}
@@ -1156,13 +1309,15 @@ export default function AppointmentsPage() {
           <p className="text-[13px] text-fg-muted mt-1 max-w-sm mx-auto">
             {filter === 'removed'
               ? 'Removed is empty.'
+              : searchQuery
+                ? 'Nothing matches this search. Try another guest name or phone.'
               : dayRows.length === 0 && dayFilter === 'today'
                 ? 'No bookings today.'
                 : dayRows.length === 0 && dayFilter === 'upcoming'
                   ? 'No upcoming bookings.'
                   : dayRows.length === 0 && dayFilter === 'not_closed'
                     ? 'No open bookings.'
-                  : search || filter !== 'all'
+                  : filter !== 'all'
                     ? (filter === 'new' ? 'No new bookings in this search.' : 'Nothing matches this filter. Try another status or clear search.')
                     : 'Book the first visit to see it here.'}
           </p>
@@ -1189,7 +1344,7 @@ export default function AppointmentsPage() {
         <div className="space-y-4">
           {dayGroups.map(group => (
             <section key={group.key} className="space-y-2">
-              {dayFilter !== 'today' && (
+              {(dayFilter !== 'today' || searchQuery) && (
                 <p className="text-[12px] font-semibold text-fg-muted px-1">{dayTitle(group.key)} · {group.rows.length}</p>
               )}
               <DataTable
@@ -1305,6 +1460,7 @@ export default function AppointmentsPage() {
                           options={[
                             { value: 'any', label: form.place === 'home' ? 'Any stylist free for home' : 'Any available' },
                             ...(form.place === 'home' ? options.staff.filter(person => person.availableForHome) : options.staff)
+                              .filter(person => staffCanDo(person, form.serviceIds))
                               .filter(person => bookKind !== 'walk_in' || freeStaff.some(free => String(free.id) === String(person.userId)))
                               .map(s => {
                                 const live = liveStaff.find(person => String(person.id) === String(s.userId))
@@ -1581,14 +1737,15 @@ export default function AppointmentsPage() {
                     <div className="flex flex-wrap gap-1.5 mt-1.5">
                       {[
                         { userId: 'any', fullName: form.place === 'home' ? 'Any stylist free for home' : 'Any available' },
-                        ...(form.place === 'home' ? options.staff.filter(person => person.availableForHome) : options.staff),
+                        ...(form.place === 'home' ? options.staff.filter(person => person.availableForHome) : options.staff)
+                          .filter(person => staffCanDo(person, form.serviceIds)),
                       ].map(person => {
                         const on = String(form.staffUserId || 'any') === String(person.userId)
                         return (
                           <button
                             type="button"
                             key={String(person.userId)}
-                            onClick={() => { setForm(f => ({ ...f, staffUserId: person.userId })); setChosen(null) }}
+                            onClick={() => { setForm(f => ({ ...f, staffUserId: person.userId })); setChosen(null); setSlots([]) }}
                             className="px-3 h-8 rounded-full text-[12px] font-semibold whitespace-nowrap"
                             style={on
                               ? { background: 'var(--text-primary)', color: 'var(--invert-text, #fff)' }
@@ -1606,13 +1763,13 @@ export default function AppointmentsPage() {
                       <SearchSelect
                         className="mt-1.5"
                         value={slotDay}
-                        onChange={day => { skipFullDay.current = false; setSlotDay(day); setChosen(null) }}
+                        onChange={day => { skipFullDay.current = false; setSlotDay(day); setChosen(null); setSlots([]) }}
                         options={dayOptions().map(day => ({ value: day.key, label: day.label }))}
                         placeholder="Date"
                       />
                     </label>
                     <div className="flex sm:justify-end items-center gap-2 text-[12.5px] text-fg-muted pb-1 sm:pb-2.5">
-                      <span>{slots.filter(slot => slot.bookable !== false).length} open slot{slots.filter(slot => slot.bookable !== false).length === 1 ? '' : 's'}</span>
+                      <span>{slots.filter(slot => !slotIsClosed(slot)).length} open slot{slots.filter(slot => !slotIsClosed(slot)).length === 1 ? '' : 's'}</span>
                       {chosen && <span className="text-fg font-medium">· Selected {chosen.label} · {chosen.staffName}</span>}
                     </div>
                   </div>
@@ -1635,8 +1792,8 @@ export default function AppointmentsPage() {
                   ) : (
                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5">
                       {slots.map(slot => {
-                        const closed = slot.bookable === false
-                        const key = `${slot.startsAt}-${slot.staffUserId}-${slot.closedReason || 'open'}`
+                        const closed = slotIsClosed(slot)
+                        const key = `${slot.startsAt}-${slot.staffUserId}-${slotClosedReason(slot) || 'open'}`
                         if (closed) {
                           return (
                             <div
@@ -1656,7 +1813,7 @@ export default function AppointmentsPage() {
                             >
                               <span className="block text-[13px] font-semibold">{slot.label}</span>
                               <span className="block text-[11px] mt-0.5 truncate">
-                                {slotClosedLabel(slot.closedReason)}
+                                {slotClosedLabel(slotClosedReason(slot))}
                                 {slot.staffName ? ` · ${slot.staffName}` : ''}
                               </span>
                             </div>
@@ -1687,7 +1844,7 @@ export default function AppointmentsPage() {
                   <button
                     type="button"
                     className="btn-primary px-6 py-2.5 rounded-xl text-sm"
-                    onClick={() => { if (!chosen || chosen.bookable === false) { setFormError('Pick an open time'); return } setFormError(''); setStep(3) }}
+                    onClick={() => { if (!chosen || slotIsClosed(chosen)) { setFormError('Pick an open time'); return } setFormError(''); setStep(3) }}
                   >
                     Review booking
                   </button>

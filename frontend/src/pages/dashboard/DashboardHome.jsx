@@ -9,7 +9,9 @@ import DataTable from '../../components/ui/DataTable'
 import { TodayAppointmentsCard } from '../../components/dashboard/DeskSamples'
 import LiveDesk from '../../components/dashboard/LiveDesk'
 import MobileToday from './MobileToday'
+import { useNavigate } from 'react-router-dom'
 import { get, patch, post } from '../../lib/api'
+import useDeskPath from '../../hooks/useDeskPath'
 import { useAuth } from '../../store/auth'
 import SubscriptionBanner from '../../components/dashboard/SubscriptionBanner'
 
@@ -69,6 +71,8 @@ function Skeleton() {
 export default function DashboardHome() {
   const user = useAuth(s => s.user)
   const salonId = useAuth(s => s.salonId)
+  const navigate = useNavigate()
+  const deskTo = useDeskPath()
   const [data, setData] = useState(null)
   const [bills, setBills] = useState([])
   const [error, setError] = useState('')
@@ -214,6 +218,7 @@ export default function DashboardHome() {
             setFinishingId(row.id)
             try {
               await patch(`/appointments/${row.id}`, { status: 'completed' })
+              navigate(`${deskTo('/billing')}?appointmentId=${row.id}`)
               setReload(n => n + 1)
             } catch (err) {
               setError(err.message)

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { SOURCE_FILTERS, guestLabel, sourceCountLabel, sourceMatches, walkInNumberMap } from '../../lib/sources'
+import { SOURCE_FILTERS, displayName, guestLabel, sourceCountLabel, sourceMatches, walkInNumberMap } from '../../lib/sources'
 
 const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 })
 
@@ -88,7 +88,7 @@ export function StylistNow({ stylists = [] }) {
             style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}
           >
             <div className="flex items-center justify-between gap-2">
-              <p className="text-[13px] font-semibold text-fg truncate">{person.name}</p>
+              <p className="text-[13px] font-semibold text-fg truncate">{displayName(person.name)}</p>
               <span
                 className="text-[11px] font-semibold px-2 py-0.5 rounded-full flex-shrink-0"
                 style={{

@@ -802,7 +802,7 @@ async def _free_staff(db: AsyncSession, salon: Salon, service: Service, starts: 
     ).all()
     for person in people:
         skills = set((await db.scalars(select(StaffService.service_id).where(StaffService.user_id == person.id))).all())
-        if skills and service.id not in skills:
+        if service.id not in skills:
             continue
         clash = await db.scalar(
             select(Appointment.id).where(

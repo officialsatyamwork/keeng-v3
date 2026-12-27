@@ -2,7 +2,7 @@
 
 import pytest
 
-from tests.conftest import API, invite_and_accept, register_owner
+from tests.conftest import API, grant_skills, invite_and_accept, register_owner
 from tests.test_appointment_confirm_gate import _slot
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -21,6 +21,9 @@ async def _desk(client):
         json={"salonId": salon["id"], "name": "Cut", "durationMinutes": 30, "price": 400},
     )
     assert service.status_code == 201, service.text
+    await grant_skills(
+        client, {"Authorization": f"Bearer {token}"}, salon["id"], staff["user"]["id"], [service.json()["id"]]
+    )
     booked = await client.post(
         f"{API}/appointments",
         headers={"Authorization": f"Bearer {token}"},

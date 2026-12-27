@@ -6,7 +6,7 @@ import { get, patch, post } from '../../lib/api'
 import { useAuth } from '../../store/auth'
 import DataTable from '../../components/ui/DataTable'
 import { SalonPicker, inr, useDeskSalon } from './useDeskSalon.jsx'
-import { sourceLabel } from '../../lib/sources'
+import { displayName, sourceLabel } from '../../lib/sources'
 
 const empty = { fullName: '', phone: '', email: '', notes: '', dateOfBirth: '', anniversaryOn: '', specialOn: '', specialLabel: '', allergies: '', preferences: '' }
 const when = value => {
@@ -281,7 +281,7 @@ export default function CustomersPage() {
             label: 'Name',
             render: row => (
               <div>
-                <p className="text-fg font-semibold">{row.fullName}</p>
+                <p className="text-fg font-semibold">{displayName(row.fullName) || row.fullName}</p>
                 {row.isDemo && <p className="text-[11px] font-semibold" style={{ color: '#B45309' }}>Demo customer</p>}
                 {row.email && <p className="text-[12px] text-fg-muted">{row.email}</p>}
               </div>
@@ -437,7 +437,7 @@ export default function CustomersPage() {
           <form onSubmit={saveFile} onClick={e => e.stopPropagation()} className="glass-card rounded-2xl p-5 w-full max-w-3xl space-y-3 max-h-[85vh] overflow-auto">
             <div className="flex justify-between gap-3">
               <div>
-                <p className="font-semibold text-fg">{file.fullName}</p>
+                <p className="font-semibold text-fg">{displayName(file.fullName) || file.fullName}</p>
                 <p className="text-[12.5px] text-fg-muted">{file.phone}{file.email ? ` · ${file.email}` : ''}</p>
               </div>
               <button type="button" aria-label="Close" className="btn-icon-close" onClick={closeFile}><X size={17} strokeWidth={2.25} /></button>

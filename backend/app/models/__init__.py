@@ -376,6 +376,8 @@ class StaffProfile(UUIDPk, Timestamps, Base):
     incentive: Mapped[float] = mapped_column(Numeric(12, 2), default=0, server_default="0")
     advance: Mapped[float] = mapped_column(Numeric(12, 2), default=0, server_default="0")
     available_for_home: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    # Extra labels from the staff skills dropdown, such as expert or other.
+    skill_tags: Mapped[list] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
 
 
 class Shift(UUIDPk, Base):
@@ -392,7 +394,7 @@ class Shift(UUIDPk, Base):
 
 
 class StaffService(UUIDPk, Base):
-    """A service this person is allowed to perform. No rows means every service."""
+    """A service this person is allowed to perform. No rows means they cannot be booked."""
 
     __tablename__ = "staff_services"
     __table_args__ = (Index("uq_staff_services_user_service", "user_id", "service_id", unique=True),)
@@ -483,6 +485,21 @@ class Appointment(UUIDPk, Timestamps, Base):
     # Sample booking from onboarding. No invoice, payment, or customer notification.
     is_demo: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    closed_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AppointmentStatusEvent(UUIDPk, Base):
+    """One status change on one appointment row."""
+
+    __tablename__ = "appointment_status_events"
+    __table_args__ = (Index("ix_appointment_status_events_appt", "appointment_id", "created_at"),)
+
+    appointment_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("appointments.id", ondelete="CASCADE"))
+    from_status: Mapped[str] = mapped_column(String(20))
+    to_status: Mapped[str] = mapped_column(String(20))
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class Notice(UUIDPk, Timestamps, Base):
@@ -511,6 +528,16 @@ class Package(UUIDPk, Timestamps, Base):
     validity_days: Mapped[int] = mapped_column(Integer, default=180)
     service_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("services.id", ondelete="SET NULL"))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class PackageService(UUIDPk, Base):
+    """A service this package can cover. A package with no rows covers nothing."""
+
+    __tablename__ = "package_services"
+    __table_args__ = (Index("uq_package_services_pkg_svc", "package_id", "service_id", unique=True),)
+
+    package_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("packages.id", ondelete="CASCADE"))
+    service_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("services.id", ondelete="CASCADE"))
 
 
 class CustomerPackage(UUIDPk, Timestamps, Base):

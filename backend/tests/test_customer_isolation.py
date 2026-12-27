@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from tests.conftest import API, auth, invite_and_accept, register_owner
+from tests.conftest import API, auth, grant_skills, invite_and_accept, register_owner
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -22,6 +22,7 @@ async def _desk_with_service(client, *, owner_email: str, desk_email: str, busin
         json={"salonId": salon_id, "name": "Haircut", "durationMinutes": 30, "price": 500},
     )
     assert service.status_code == 201, service.text
+    await grant_skills(client, auth(desk["token"]), salon_id, desk["user"]["id"], [service.json()["id"]])
     return salon_id, desk, service.json()["id"]
 
 

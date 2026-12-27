@@ -288,10 +288,10 @@ class UserCreateIn(Camel):
     send_invite: bool = True
 
     @model_validator(mode="after")
-    def _email_or_onboarding_phone(self):
+    def _email_or_staff_phone(self):
         if self.email:
             return self
-        if self.onboarding and self.phone:
+        if self.phone and (self.onboarding or self.role in {"staff", "employee"}):
             return self
         raise ValueError("Email is required")
 
@@ -464,6 +464,7 @@ class PublicStaffOut(Camel):
     status: str = "free"
     ends_at: datetime | None = None
     next_starts_at: datetime | None = None
+    service_ids: list[uuid.UUID] = []
 
 
 class PublicBookingIn(Camel):
@@ -889,9 +890,13 @@ class StaffOut(Camel):
     full_name: str
     job_title: str | None
     salon_id: uuid.UUID
+    phone: str | None = None
+    email: str | None = None
+    role: Role | None = None
     commission_percent: float | None = None
     product_commission_percent: float | None = None
     service_ids: list[uuid.UUID] = []
+    skill_tags: list[str] = []
     shifts: list[ShiftOut] = []
     breaks: list[ShiftOut] = []
     leave: list["LeaveOut"] = []
@@ -928,6 +933,7 @@ class StaffPatch(Camel):
 class SkillsPut(Camel):
     salon_id: uuid.UUID
     service_ids: list[uuid.UUID] = Field(max_length=40)
+    skill_tags: list[str] | None = Field(default=None, max_length=4)
 
 
 class BreaksPut(Camel):
@@ -1013,6 +1019,7 @@ class AppointmentOut(Camel):
     notes: str | None
     is_demo: bool = False
     removed_at: datetime | None = None
+    created_at: datetime | None = None
 
 
 class SlotOut(Camel):
@@ -1050,6 +1057,7 @@ class PackageIn(Camel):
     price: Annotated[float, Field(ge=0, le=10_000_000)]
     validity_days: Annotated[int, Field(ge=1, le=730)] = 180
     service_id: uuid.UUID | None = None
+    service_ids: list[uuid.UUID] = Field(default_factory=list, max_length=40)
 
 
 class PackageOut(Camel):
@@ -1060,6 +1068,7 @@ class PackageOut(Camel):
     price: float
     validity_days: int
     service_id: uuid.UUID | None = None
+    service_ids: list[uuid.UUID] = []
     is_active: bool
 
 
@@ -1085,6 +1094,7 @@ class CustomerPackageOut(Camel):
     sessions_used: int
     expires_at: datetime
     status: str
+    service_ids: list[uuid.UUID] = []
 
 
 # ---------- Billing, stock, campaigns (V3) ----------
@@ -1149,6 +1159,7 @@ class InvoiceIn(Camel):
     customer_email: OptEmail = None
     appointment_id: uuid.UUID | None = None
     discount_percent: Annotated[float, Field(ge=0, le=100)] = 0
+    discount_amount: Annotated[float | None, Field(ge=0, le=10_000_000)] = None
     pay_now: bool = True
     pay_method: Literal["cash", "upi", "card", "wallet", "package"] | None = None
     redeem_points: Annotated[int, Field(ge=0, le=100000)] = 0
@@ -1178,6 +1189,11 @@ class PaymentMethodIn(Camel):
     pay_method: Literal["cash", "upi", "card"]
 
 
+class InvoiceDiscountIn(Camel):
+    discount_percent: Annotated[float | None, Field(ge=0, le=100)] = None
+    discount_amount: Annotated[float | None, Field(ge=0, le=10_000_000)] = None
+
+
 class InvoiceLineOut(Camel):
     kind: str
     name: str
@@ -1186,6 +1202,7 @@ class InvoiceLineOut(Camel):
     gst_rate: float
     line_total: float
     staff_name: str | None = None
+    service_id: uuid.UUID | None = None
 
 
 class InvoiceOut(Camel):

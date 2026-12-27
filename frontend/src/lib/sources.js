@@ -66,11 +66,17 @@ export function walkInNo(row, numbers) {
   return sourceNo(row, numbers)
 }
 
+export function displayName(name) {
+  const text = String(name || '').trim()
+  if (!text) return ''
+  return text.replace(/\S+/g, word => word.charAt(0).toUpperCase() + word.slice(1))
+}
+
 export function guestLabel(row, numbers) {
   const n = walkInNo(row, numbers)
   const name = row?.customerName || row?.customer
   if (n && isGenericWalkIn(name)) return 'Guest'
-  return name || 'Guest'
+  return displayName(name) || 'Guest'
 }
 
 export function sourceCountLabel(row, numbers) {

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ChevronLeft, Plus, X } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
 import { get, patch } from '../../lib/api'
 import LiveDesk from '../../components/dashboard/LiveDesk'
 import useDeskPath from '../../hooks/useDeskPath'
@@ -47,6 +48,7 @@ export default function MobileToday() {
   const user = useAuth(s => s.user)
   const desk = useDeskSalon()
   const deskTo = useDeskPath()
+  const navigate = useNavigate()
   const salonName = desk.salons.find(s => s.id === desk.salonId)?.name || desk.salons[0]?.name || 'Salon'
   const [rows, setRows] = useState([])
   const [live, setLive] = useState({ stylists: [], activeServices: [] })
@@ -166,6 +168,7 @@ export default function MobileToday() {
               setFinishingId(row.id)
               try {
                 await patch(`/appointments/${row.id}`, { status: 'completed' })
+                navigate(`${deskTo('/billing')}?appointmentId=${row.id}`)
                 setReload(n => n + 1)
                 const liveParams = desk.salonId ? `?salonId=${desk.salonId}` : ''
                 get(`/appointments/availability${liveParams}`).then(setLive).catch(() => {})
@@ -213,6 +216,7 @@ export default function MobileToday() {
             setFinishingId(row.id)
             try {
               await patch(`/appointments/${row.id}`, { status: 'completed' })
+              navigate(`${deskTo('/billing')}?appointmentId=${row.id}`)
               setReload(n => n + 1)
               const liveParams = desk.salonId ? `?salonId=${desk.salonId}` : ''
               get(`/appointments/availability${liveParams}`).then(setLive).catch(() => {})

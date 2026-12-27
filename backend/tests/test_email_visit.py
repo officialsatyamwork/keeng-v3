@@ -10,7 +10,7 @@ from app.db.session import get_sessionmaker
 from app.services import email as mailer
 from app.services.email import public_frontend_url
 from app.services.email_templates import appointment_notice_email, payment_received_email, sender_contact_email, visit_completed_email
-from tests.conftest import API, auth, invite_and_accept, register_owner
+from tests.conftest import API, auth, grant_skills, invite_and_accept, register_owner
 
 
 def test_visit_completed_template_is_premium_and_dynamic():
@@ -89,6 +89,7 @@ async def test_billed_visit_sends_premium_completion_email(client):
         json={"salonId": salon_id, "name": "Haircut", "durationMinutes": 30, "price": 500},
     )
     assert service.status_code == 201, service.text
+    await grant_skills(client, auth(desk["token"]), salon_id, desk["user"]["id"], [service.json()["id"]])
     booked = await client.post(
         f"{API}/appointments",
         headers=auth(desk["token"]),

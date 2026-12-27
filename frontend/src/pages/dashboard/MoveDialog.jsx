@@ -28,6 +28,7 @@ export default function MoveDialog({ row, onClose, onSaved }) {
       await patch(`/appointments/${row.id}`, {
         startsAt: new Date(when).toISOString(),
         staffUserId,
+        ...(row.status === 'no_show' ? { status: 'confirmed' } : {}),
       })
       onSaved()
     } catch (err) {
@@ -55,7 +56,7 @@ export default function MoveDialog({ row, onClose, onSaved }) {
             value={staffUserId}
             placeholder="Choose a stylist"
             onChange={setStaffUserId}
-            options={staff.filter(person => !person.serviceIds?.length || person.serviceIds.includes(row.serviceId)).map(person => ({
+            options={staff.filter(person => (person.serviceIds || []).some(id => String(id) === String(row.serviceId))).map(person => ({
               value: person.userId,
               label: `${person.fullName}${person.jobTitle ? ` · ${person.jobTitle}` : ''}`,
             }))}

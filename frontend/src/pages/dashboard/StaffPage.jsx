@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
-import { Loader2, Lock, Plus, X } from 'lucide-react'
+import { Check, ChevronDown, Loader2, Lock, Plus, X } from 'lucide-react'
 import { del, download, get, patch, post, put } from '../../lib/api'
 import DataTable from '../../components/ui/DataTable'
 import SearchSelect from '../../components/ui/SearchSelect'
+import useDismiss from '../../hooks/useDismiss'
 import { ROLE_LABELS, useAuth } from '../../store/auth'
 import { SalonPicker, inr, useDeskSalon } from './useDeskSalon.jsx'
 
@@ -34,7 +36,123 @@ function ProLock({ message }) {
 }
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-const emptyInvite = { fullName: '', email: '', phone: '', jobTitle: '', role: 'staff' }
+const SKILL_EXTRAS = [
+  { value: 'expert', label: 'Expert' },
+  { value: 'other', label: 'Other' },
+]
+const emptyInvite = { fullName: '', email: '', phone: '', jobTitle: '', role: 'staff', skills: [], giveLogin: false }
+const localStaffEmail = email => String(email || '').toLowerCase().endsWith('@staff.keeng.local')
+
+function staffSkillLabels(row, services) {
+  const names = (services || [])
+    .filter(service => (row.serviceIds || []).map(String).includes(String(service.id)))
+    .map(service => service.name)
+  const extras = SKILL_EXTRAS
+    .filter(option => (row.skillTags || []).includes(option.value))
+    .map(option => option.label)
+  return [...names, ...extras]
+}
+
+function SkillMultiSelect({ services, value, onChange }) {
+  const [open, setOpen] = useState(false)
+  const [menuStyle, setMenuStyle] = useState(null)
+  const rootRef = useRef(null)
+  const menuRef = useRef(null)
+  useDismiss(rootRef, open, () => setOpen(false), menuRef)
+  const selected = new Set((value || []).map(String))
+  const options = [
+    ...(services || []).filter(row => row.isActive !== false).map(row => ({ value: String(row.id), label: row.name })),
+    ...SKILL_EXTRAS,
+  ]
+  const labels = options.filter(option => selected.has(String(option.value))).map(option => option.label)
+
+  const placeMenu = () => {
+    const el = rootRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    const gap = 4
+    const spaceBelow = window.innerHeight - rect.bottom - gap
+    const spaceAbove = rect.top - gap
+    const openUp = spaceBelow < 220 && spaceAbove > spaceBelow
+    const maxHeight = Math.max(160, openUp ? spaceAbove : spaceBelow)
+    setMenuStyle({
+      position: 'fixed',
+      left: rect.left,
+      width: rect.width,
+      zIndex: 80,
+      ...(openUp
+        ? { bottom: window.innerHeight - rect.top + gap, maxHeight }
+        : { top: rect.bottom + gap, maxHeight }),
+    })
+  }
+
+  useLayoutEffect(() => {
+    if (!open) return
+    placeMenu()
+    const id = requestAnimationFrame(() => placeMenu())
+    return () => cancelAnimationFrame(id)
+  }, [open, options.length])
+
+  useEffect(() => {
+    if (!open) return
+    const onReposition = () => placeMenu()
+    window.addEventListener('resize', onReposition)
+    window.addEventListener('scroll', onReposition, true)
+    return () => {
+      window.removeEventListener('resize', onReposition)
+      window.removeEventListener('scroll', onReposition, true)
+    }
+  }, [open])
+
+  const toggle = id => {
+    const key = String(id)
+    onChange(selected.has(key) ? value.filter(item => String(item) !== key) : [...(value || []), key])
+  }
+
+  return (
+    <div ref={rootRef} className="relative mt-1.5">
+      <button
+        type="button"
+        onClick={() => setOpen(current => !current)}
+        className="input-field w-full text-left flex items-center justify-between text-sm gap-2"
+      >
+        <span className={`truncate ${labels.length ? 'text-fg' : 'text-fg-muted'}`}>
+          {labels.length ? labels.join(', ') : 'Select services'}
+        </span>
+        <ChevronDown size={14} className={`text-fg-muted flex-shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && menuStyle && createPortal(
+        <div
+          ref={menuRef}
+          className="rounded-xl p-2 space-y-0.5 overflow-y-auto"
+          style={{
+            ...menuStyle,
+            background: 'var(--panel)',
+            border: '1px solid var(--border)',
+            boxShadow: '0 12px 32px rgba(0,0,0,.18)',
+          }}
+        >
+          {options.map(option => {
+            const on = selected.has(String(option.value))
+            return (
+              <button
+                type="button"
+                key={option.value}
+                onClick={() => toggle(option.value)}
+                className={`w-full text-left px-2.5 py-2 rounded-lg text-sm flex items-center justify-between gap-2 ${on ? 'font-semibold' : 'text-fg'}`}
+                style={on ? { background: 'var(--brand)', color: 'var(--invert-text, #fff)' } : undefined}
+              >
+                <span className="truncate">{option.label}</span>
+                {on && <Check size={14} className="flex-shrink-0" />}
+              </button>
+            )
+          })}
+        </div>,
+        document.body,
+      )}
+    </div>
+  )
+}
 
 // Roles a given actor can assign when inviting from the Staff page.
 function staffRoleChoices(actorRole) {
@@ -79,6 +197,8 @@ export default function StaffPage() {
   const [salaryFor, setSalaryFor] = useState(null)
   const [salaryValue, setSalaryValue] = useState('')
   const [salarySaving, setSalarySaving] = useState(false)
+  const [loginEmail, setLoginEmail] = useState('')
+  const [loginSaving, setLoginSaving] = useState(false)
 
   const load = useCallback(() => {
     if (!desk.salonId) return
@@ -120,9 +240,9 @@ export default function StaffPage() {
     }
   }
 
-  const saveSkills = async (person, serviceIds) => {
+  const saveSkills = async (person, serviceIds, skillTags = person.skillTags || []) => {
     try {
-      await put(`/staff/${person.userId}/skills`, { salonId: desk.salonId, serviceIds })
+      await put(`/staff/${person.userId}/skills`, { salonId: desk.salonId, serviceIds, skillTags })
       load()
     } catch (err) {
       setError(err.message)
@@ -179,30 +299,40 @@ export default function StaffPage() {
     e.preventDefault()
     const errs = {}
     if (!form.fullName.trim()) errs.fullName = 'Required'
-    if (!/\S+@\S+\.\S+/.test(form.email)) errs.email = 'Enter a valid email'
-    if (form.phone && !/^\d{10}$/.test(form.phone)) errs.phone = 'Enter a 10-digit number'
+    if (!/^\d{10}$/.test(form.phone)) errs.phone = 'Enter a 10-digit number'
+    if (!(form.skills || []).length) errs.skills = 'Pick at least one service'
+    const wantsLogin = Boolean(form.giveLogin) || form.role === 'manager'
+    if (wantsLogin && !/\S+@\S+\.\S+/.test(form.email)) errs.email = 'Enter a valid email'
+    if (!wantsLogin && form.email.trim() && !/\S+@\S+\.\S+/.test(form.email)) errs.email = 'Enter a valid email'
     if (!desk.salonId) errs.salon = 'Pick a salon first'
     setFieldErrors(errs)
     if (Object.keys(errs).length) return
     setSaving(true)
     setError('')
     try {
+      const wantsLogin = Boolean(form.giveLogin) || form.role === 'manager'
       const created = await post('/users', {
         fullName: form.fullName.trim(),
-        email: form.email.trim(),
-        phone: form.phone || null,
+        email: wantsLogin ? form.email.trim() : null,
+        phone: form.phone,
         role: form.role,
         jobTitle: form.jobTitle.trim() || null,
         salonIds: [desk.salonId],
+        sendInvite: wantsLogin,
       })
+      const serviceIds = (form.skills || []).filter(id => !SKILL_EXTRAS.some(option => option.value === id))
+      const skillTags = SKILL_EXTRAS.filter(option => (form.skills || []).includes(option.value)).map(option => option.value)
+      if (serviceIds.length || skillTags.length) {
+        await put(`/staff/${created.id}/skills`, { salonId: desk.salonId, serviceIds, skillTags })
+      }
       setOpen(false)
       setForm(emptyInvite)
       setFieldErrors({})
-      setNotice(`Invite sent to ${created.email}`)
+      setNotice(wantsLogin ? `Invite sent to ${created.email}` : `${created.fullName} added`)
       setTimeout(() => setNotice(''), 3500)
       load()
     } catch (err) {
-      if (err.code === 'email_taken') {
+      if (err.code === 'email_taken' && form.email.trim()) {
         // Look up the existing user and offer to assign them to this salon.
         try {
           const list = await get('/users?pageSize=100')
@@ -266,7 +396,7 @@ export default function StaffPage() {
             type="button"
             disabled={!desk.salonId}
             onClick={() => {
-              setForm({ ...emptyInvite, role: roleChoices[0] || 'staff' })
+              setForm({ ...emptyInvite, role: roleChoices.includes('staff') ? 'staff' : (roleChoices[0] || 'staff'), skills: [] })
               setFieldErrors({})
               setError('')
               setOpen(true)
@@ -292,11 +422,19 @@ export default function StaffPage() {
             render: row => (
               <div>
                 <p className="text-fg font-semibold">{row.fullName}</p>
-                <p className="text-[12px] text-fg-muted">{row.jobTitle || 'Team'}</p>
+                <p className="text-[12px] text-fg-muted">{row.phone || row.jobTitle || staffSkillLabels(row, services).join(', ') || 'Team'}</p>
               </div>
             ),
           },
           { key: 'role', label: 'Role', render: row => ROLE_LABELS[row.role] || row.jobTitle || 'Team' },
+          {
+            key: 'skills',
+            label: 'Skills',
+            render: row => {
+              const labels = staffSkillLabels(row, services)
+              return labels.length ? labels.join(', ') : '—'
+            },
+          },
           {
             key: 'monthPay',
             label: <span className="inline-flex items-center gap-0.5">Month pay{payrollLocked && <ProLock message={lockMsg} />}</span>,
@@ -414,12 +552,57 @@ export default function StaffPage() {
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="text-fg font-semibold">{person.fullName}</p>
-                <p className="text-[12.5px] text-fg-muted">{person.jobTitle || 'Team'}</p>
+                <p className="text-[12.5px] text-fg-muted">{person.phone || person.jobTitle || staffSkillLabels(person, services).join(', ') || 'Team'}</p>
               </div>
               <button type="button" aria-label="Close" className="btn-icon-close" onClick={() => setSelectedId(null)}>
                 <X size={17} strokeWidth={2.25} />
               </button>
             </div>
+            {canManage && (
+              <section className="space-y-2">
+                <p className="text-[12px] font-semibold uppercase tracking-wide text-fg-muted">App login</p>
+                {person.email && !localStaffEmail(person.email) ? (
+                  <p className="text-[13px] text-fg">{person.email}</p>
+                ) : (
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="email"
+                      value={loginEmail}
+                      onChange={e => setLoginEmail(e.target.value)}
+                      className="input-field text-sm"
+                      placeholder="Email for login"
+                    />
+                    <button
+                      type="button"
+                      disabled={loginSaving}
+                      className="btn-ghost px-3 py-2 rounded-xl text-sm whitespace-nowrap"
+                      onClick={async () => {
+                        if (!/\S+@\S+\.\S+/.test(loginEmail)) {
+                          setError('Enter a valid email')
+                          return
+                        }
+                        setLoginSaving(true)
+                        setError('')
+                        try {
+                          await patch(`/users/${person.userId}`, { email: loginEmail.trim() })
+                          setLoginEmail('')
+                          setNotice(`Invite sent to ${loginEmail.trim()}`)
+                          setTimeout(() => setNotice(''), 3500)
+                          load()
+                        } catch (err) {
+                          setError(err.message)
+                        } finally {
+                          setLoginSaving(false)
+                        }
+                      }}
+                    >
+                      {loginSaving ? 'Sending…' : 'Send invite'}
+                    </button>
+                  </div>
+                )}
+                {!person.email && <p className="text-[12px] text-fg-muted">Optional. Add this later if they need to use the app.</p>}
+              </section>
+            )}
             {person.monthPay != null && (
               <div className="rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3" style={{ background: 'var(--bg-2)' }}>
                 <div>
@@ -515,6 +698,7 @@ export default function StaffPage() {
             {canEdit && (
               <section className="space-y-3 pt-1" style={{ borderTop: '1px solid var(--border)' }}>
                 <p className="text-[12px] font-semibold uppercase tracking-wide text-fg-muted pt-4">Services</p>
+                <p className="text-[12px] text-fg-muted">Tick the services this person can perform. With none ticked they cannot be booked.</p>
                 <div className="flex flex-wrap gap-2">
                   {services.filter(row => row.isActive).map(service => {
                     const on = (person.serviceIds || []).includes(service.id)
@@ -527,6 +711,26 @@ export default function StaffPage() {
                           : { background: 'var(--surface)', color: 'var(--text-secondary)', border: '1px solid var(--border)' }}
                       >
                         {service.name}
+                      </button>
+                    )
+                  })}
+                  {SKILL_EXTRAS.map(option => {
+                    const on = (person.skillTags || []).includes(option.value)
+                    return (
+                      <button key={option.value} type="button"
+                        onClick={() => saveSkills(
+                          person,
+                          person.serviceIds || [],
+                          on
+                            ? (person.skillTags || []).filter(tag => tag !== option.value)
+                            : [...(person.skillTags || []), option.value],
+                        )}
+                        className="px-2.5 py-1.5 rounded-lg text-[12px] font-medium"
+                        style={on
+                          ? { background: 'var(--brand)', color: 'var(--invert-text, #fff)' }
+                          : { background: 'var(--surface)', color: 'var(--text-secondary)', border: '1px solid var(--border)' }}
+                      >
+                        {option.label}
                       </button>
                     )
                   })}
@@ -712,7 +916,7 @@ export default function StaffPage() {
             <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-3" style={{ borderBottom: '1px solid var(--border)' }}>
               <div>
                 <p className="text-[16px] font-semibold text-fg leading-tight">Add staff</p>
-                <p className="text-[12px] text-fg-muted mt-1">Invite them to this salon. They set a password from the email link.</p>
+                <p className="text-[12px] text-fg-muted mt-1">Name, phone, role, and the services they can do. Email and login are optional. Shift, salary, and commission can be added later.</p>
               </div>
               <button
                 type="button"
@@ -736,18 +940,6 @@ export default function StaffPage() {
                   placeholder="Name"
                 />
                 {fieldErrors.fullName && <p className="text-[11px] mt-1" style={{ color: 'var(--danger)' }}>{fieldErrors.fullName}</p>}
-              </label>
-              <label className="block">
-                <span className="text-[12px] font-medium text-fg">Email</span>
-                <input
-                  type="email"
-                  autoComplete="email"
-                  value={form.email}
-                  onChange={e => setForm(f => ({ ...f, email: e.target.value }))}
-                  className={`input-field text-sm mt-1.5 ${fieldErrors.email ? 'input-error' : ''}`}
-                  placeholder="name@email.com"
-                />
-                {fieldErrors.email && <p className="text-[11px] mt-1" style={{ color: 'var(--danger)' }}>{fieldErrors.email}</p>}
               </label>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="block">
@@ -784,6 +976,43 @@ export default function StaffPage() {
                   placeholder="Role"
                 />
               </label>
+              <label className="block">
+                <span className="text-[12px] font-medium text-fg">Services they can do</span>
+                <SkillMultiSelect
+                  services={services}
+                  value={form.skills || []}
+                  onChange={skills => setForm(f => ({ ...f, skills }))}
+                />
+                {fieldErrors.skills && <p className="text-[11px] mt-1" style={{ color: 'var(--danger)' }}>{fieldErrors.skills}</p>}
+              </label>
+              {form.role !== 'manager' && (
+                <label className="flex items-start gap-2.5 text-[12.5px] text-fg">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={Boolean(form.giveLogin)}
+                    onChange={e => setForm(f => ({ ...f, giveLogin: e.target.checked, email: e.target.checked ? f.email : '' }))}
+                  />
+                  <span>
+                    Give app login
+                    <span className="block text-[11px] text-fg-muted mt-0.5">Optional. Many stylists never use the app themselves.</span>
+                  </span>
+                </label>
+              )}
+              {(form.giveLogin || form.role === 'manager') && (
+                <label className="block">
+                  <span className="text-[12px] font-medium text-fg">Email</span>
+                  <input
+                    type="email"
+                    autoComplete="email"
+                    value={form.email}
+                    onChange={e => setForm(f => ({ ...f, email: e.target.value }))}
+                    className={`input-field text-sm mt-1.5 ${fieldErrors.email ? 'input-error' : ''}`}
+                    placeholder="name@email.com"
+                  />
+                  {fieldErrors.email && <p className="text-[11px] mt-1" style={{ color: 'var(--danger)' }}>{fieldErrors.email}</p>}
+                </label>
+              )}
             </div>
 
             <div className="flex justify-end gap-2 px-5 py-4" style={{ borderTop: '1px solid var(--border)' }}>
@@ -800,7 +1029,7 @@ export default function StaffPage() {
                 className="btn-primary px-3.5 py-2 rounded-xl text-sm inline-flex items-center gap-1.5"
               >
                 {saving && <Loader2 size={14} className="animate-spin" />}
-                Send invite
+                Add staff
               </button>
             </div>
           </form>

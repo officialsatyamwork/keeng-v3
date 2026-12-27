@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from tests.conftest import API, auth, invite_and_accept, register_owner
+from tests.conftest import API, add_skill_to_salon_staff, auth, grant_skills, invite_and_accept, register_owner
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 KOLKATA = ZoneInfo("Asia/Kolkata")
@@ -27,6 +27,7 @@ async def _desk(client, email: str, business: str):
 
 async def _staff(client, owner_token: str, salon_id: str, email: str) -> dict:
     invited = await invite_and_accept(client, owner_token, email=email, role="staff", salon_ids=[salon_id])
+    await grant_skills(client, auth(owner_token), salon_id, invited["user"]["id"])
     return invited["user"]
 
 
@@ -42,6 +43,7 @@ async def _service(client, headers, salon_id: str, name: str, minutes: int, pric
         json={"salonId": salon_id, "name": name, "durationMinutes": minutes, "price": price},
     )
     assert created.status_code == 201, created.text
+    await add_skill_to_salon_staff(client, headers, salon_id, created.json()["id"])
     return created.json()
 
 

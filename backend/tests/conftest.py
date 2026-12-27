@@ -150,6 +150,31 @@ async def invite_and_accept(client: AsyncClient, owner_token: str, *, email: str
     return {"user": r.json(), "token": r2.json()["accessToken"]}
 
 
+async def grant_skills(client: AsyncClient, headers: dict, salon_id: str, user_id: str, service_ids: list[str] | None = None) -> None:
+    """Give this person the listed services, or every current salon service."""
+    if service_ids is None:
+        listed = await client.get(f"{API}/services", headers=headers, params={"salonId": salon_id})
+        assert listed.status_code == 200, listed.text
+        service_ids = [row["id"] for row in listed.json()]
+    put = await client.put(
+        f"{API}/staff/{user_id}/skills",
+        headers=headers,
+        json={"salonId": salon_id, "serviceIds": service_ids},
+    )
+    assert put.status_code == 200, put.text
+
+
+async def add_skill_to_salon_staff(client: AsyncClient, headers: dict, salon_id: str, service_id: str) -> None:
+    """Keep existing booking tests working after a new service is created."""
+    staff = await client.get(f"{API}/staff", headers=headers, params={"salonId": salon_id})
+    assert staff.status_code == 200, staff.text
+    for person in staff.json():
+        ids = [str(item) for item in (person.get("serviceIds") or [])]
+        if str(service_id) not in ids:
+            ids.append(str(service_id))
+            await grant_skills(client, headers, salon_id, person["userId"], ids)
+
+
 @pytest.fixture
 def api():
     return API

@@ -6,12 +6,33 @@ import useDeskPath from '../../hooks/useDeskPath'
 import { useAuth } from '../../store/auth'
 import MoveDialog from './MoveDialog.jsx'
 import { SalonPicker, inr, useDeskSalon, visitAmount } from './useDeskSalon.jsx'
-import { sourceLabel } from '../../lib/sources'
+import { displayName, sourceLabel } from '../../lib/sources'
 
-const DAY_START_H = 9
-const DAY_END_H = 20
 const PX_PER_MIN = 1.4
-const HOURS = Array.from({ length: DAY_END_H - DAY_START_H }, (_, i) => DAY_START_H + i)
+
+function clockHour(value, fallback) {
+  const [h, m] = String(value || '').split(':').map(Number)
+  if (!Number.isFinite(h)) return fallback
+  return { h, m: Number.isFinite(m) ? m : 0 }
+}
+
+function dayHours(opensAt, closesAt, rows) {
+  const open = clockHour(opensAt, { h: 9, m: 0 })
+  const close = clockHour(closesAt, { h: 20, m: 0 })
+  let start = open.h
+  let end = close.m > 0 ? close.h + 1 : close.h
+  if (end <= start) end = 24
+  for (const row of rows || []) {
+    const s = new Date(row.startsAt)
+    const e = visitEnd(row)
+    start = Math.min(start, s.getHours())
+    const endHour = e.getMinutes() || e.getSeconds() ? e.getHours() + 1 : e.getHours()
+    end = Math.max(end, endHour === 0 ? 24 : endHour)
+  }
+  start = Math.max(0, Math.min(start, 23))
+  end = Math.max(start + 1, Math.min(24, end))
+  return { start, end, hours: Array.from({ length: end - start }, (_, i) => start + i) }
+}
 
 function startOfDay(date = new Date()) {
   const x = new Date(date)
@@ -29,8 +50,8 @@ function isSameDay(a, b) {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
 }
 
-function minutesFromDayStart(date) {
-  return (date.getHours() - DAY_START_H) * 60 + date.getMinutes()
+function minutesFromDayStart(date, startH) {
+  return (date.getHours() - startH) * 60 + date.getMinutes()
 }
 
 function statusLabel(status) {
@@ -122,27 +143,52 @@ function isPastSlot(row, { atToday, dayIsPast, now = new Date() }) {
   return visitEnd(row).getTime() <= now.getTime()
 }
 
-const MIN_CARD_H = 54
-const DAY_MINS = (DAY_END_H - DAY_START_H) * 60
+const MIN_CARD_H = 72
 
-function cardBox(row) {
+function cardBox(row, startH, endH) {
   const start = new Date(row.startsAt)
-  const mins = minutesFromDayStart(start)
+  const mins = minutesFromDayStart(start, startH)
   const dur = Math.max((visitEnd(row).getTime() - start.getTime()) / 60000, 1)
-  if (mins + dur <= 0 || mins >= DAY_MINS) return null
+  const dayMins = (endH - startH) * 60
+  if (mins + dur <= 0 || mins >= dayMins) return null
   const top = Math.max(mins, 0) * PX_PER_MIN + 2
   const height = Math.max(dur * PX_PER_MIN - 4, MIN_CARD_H)
-  return { row, top, height, visualEnd: top + height }
+  return { row, top, height, visualEnd: top + height, startMs: start.getTime(), endMs: visitEnd(row).getTime(), col: 0, cols: 1 }
 }
 
-/** Full-width cards. If a short visit needs more height than the gap, the next card moves down. */
-function packCards(rows) {
-  const items = rows.map(cardBox).filter(Boolean).sort((a, b) => a.top - b.top || b.height - a.height)
+function timesOverlap(a, b) {
+  return a.startMs < b.endMs && b.startMs < a.endMs
+}
+
+/** Overlapping visits sit side by side. Sequential short cards still stack full width. */
+function packCards(rows, startH, endH) {
+  const items = rows.map(row => cardBox(row, startH, endH)).filter(Boolean).sort((a, b) => a.startMs - b.startMs || b.endMs - a.endMs)
+  const groups = []
+  for (const item of items) {
+    const group = groups.find(list => list.some(other => timesOverlap(item, other)))
+    if (group) group.push(item)
+    else groups.push([item])
+  }
+  for (const group of groups) {
+    const columns = []
+    for (const item of group) {
+      let col = columns.findIndex(end => end <= item.startMs)
+      if (col < 0) {
+        col = columns.length
+        columns.push(item.endMs)
+      } else {
+        columns[col] = item.endMs
+      }
+      item.col = col
+    }
+    const cols = Math.max(1, columns.length)
+    for (const item of group) item.cols = cols
+  }
   let floor = -Infinity
   for (const item of items) {
-    if (item.top < floor) item.top = floor
+    if (item.cols === 1 && item.top < floor) item.top = floor
     item.visualEnd = item.top + item.height
-    floor = item.visualEnd + 4
+    if (item.cols === 1) floor = item.visualEnd + 4
   }
   return items
 }
@@ -299,7 +345,7 @@ function MobileAgenda({ dayRows, staffCols, staffFilter, setStaffFilter, canMove
                 />
                 <div className="min-w-0 flex-1">
                   <p className="text-[14px] font-semibold text-fg truncate leading-tight">
-                    {row.customerName || 'Guest'}
+                    {displayName(row.customerName) || 'Guest'}
                   </p>
                   <p className="text-[12.5px] text-fg-2 mt-0.5 truncate">
                     {row.serviceName || 'Service'}
@@ -320,7 +366,7 @@ function MobileAgenda({ dayRows, staffCols, staffFilter, setStaffFilter, canMove
   )
 }
 
-function DesktopBoard({ staffCols, dayRows, canMove, setMoving, onOpen, gridHeight, atToday, dayIsPast }) {
+function DesktopBoard({ staffCols, dayRows, canMove, setMoving, onOpen, gridHeight, atToday, dayIsPast, startH, endH, hours }) {
   const now = useMemo(() => new Date(), [dayRows, atToday, dayIsPast])
   return (
     <div
@@ -363,9 +409,9 @@ function DesktopBoard({ staffCols, dayRows, canMove, setMoving, onOpen, gridHeig
                   background: 'var(--card-bg)',
                 }}
               >
-              {HOURS.map(hour => {
-                const top = (hour - DAY_START_H) * 60 * PX_PER_MIN
-                const isFirst = hour === DAY_START_H
+              {hours.map(hour => {
+                const top = (hour - startH) * 60 * PX_PER_MIN
+                const isFirst = hour === startH
                 return (
                   <div
                     key={hour}
@@ -383,7 +429,7 @@ function DesktopBoard({ staffCols, dayRows, canMove, setMoving, onOpen, gridHeig
                 className="absolute left-0 right-0 pr-2 text-right text-[11px] font-medium text-fg-muted leading-none whitespace-nowrap"
                 style={{ bottom: 4 }}
               >
-                {hourLabel(DAY_END_H)}
+                {hourLabel(endH)}
               </div>
             </div>
 
@@ -399,13 +445,13 @@ function DesktopBoard({ staffCols, dayRows, canMove, setMoving, onOpen, gridHeig
                   className="relative"
                   style={{ borderLeft: '1px solid var(--border)' }}
                 >
-                  {HOURS.map(hour => (
+                  {hours.map(hour => (
                     <div
                       key={hour}
                       className="absolute left-0 right-0 pointer-events-none"
                       style={{
-                        top: (hour - DAY_START_H) * 60 * PX_PER_MIN,
-                        borderTop: hour === DAY_START_H ? 'none' : '1px solid var(--border)',
+                        top: (hour - startH) * 60 * PX_PER_MIN,
+                        borderTop: hour === startH ? 'none' : '1px solid var(--border)',
                         opacity: 0.65,
                       }}
                     />
@@ -414,7 +460,7 @@ function DesktopBoard({ staffCols, dayRows, canMove, setMoving, onOpen, gridHeig
                     className="absolute left-0 right-0 pointer-events-none"
                     style={{ bottom: 0, borderBottom: '1px solid var(--border)', opacity: 0.65 }}
                   />
-                    {packCards(colRows).map(({ row, top, height }) => {
+                    {packCards(colRows, startH, endH).map(({ row, top, height, col, cols }) => {
                       const past = isPastSlot(row, { atToday, dayIsPast, now })
                       const movable = !past && canMove && !['completed', 'billed', 'cancelled', 'no_show'].includes(row.status)
                       return (
@@ -422,27 +468,41 @@ function DesktopBoard({ staffCols, dayRows, canMove, setMoving, onOpen, gridHeig
                           type="button"
                           key={row.id}
                           onClick={() => onOpen(row)}
-                          className={`absolute left-1.5 right-1.5 rounded-xl px-2.5 py-1.5 text-left overflow-hidden z-[1] ${movable ? 'transition-shadow hover:shadow-md' : ''}`}
+                          className={`absolute rounded-xl px-2.5 py-1.5 text-left overflow-hidden z-[1] ${movable ? 'transition-shadow hover:shadow-md' : ''}`}
                           style={{
                             top,
                             height,
+                            left: `calc(${(col / cols) * 100}% + 4px)`,
+                            width: `calc(${100 / cols}% - 8px)`,
                             background: row.place === 'home' ? '#ffedd5' : '#dbeafe',
                             border: `1px solid ${row.place === 'home' ? '#f97316' : '#2563eb'}`,
                           }}
                           title={`${row.customerName} — ${row.serviceName}${past ? ' (past)' : ''}`}
                         >
-                        <div className="flex items-start gap-1.5 min-w-0">
+                        <div className="flex items-start gap-1.5 min-w-0 h-full">
                           <span
                             className="w-1.5 h-1.5 rounded-full mt-1.5 flex-shrink-0"
                             style={{ background: statusDot(row.status) }}
                           />
-                          <div className="min-w-0">
+                          <div className="min-w-0 flex-1">
                             <p className="text-[12.5px] font-semibold text-fg truncate leading-tight">
-                              {(row.customerName || 'Guest').split(' ')[0]} — {row.serviceName}
+                              {displayName((row.customerName || 'Guest').split(' ')[0]) || 'Guest'}
                             </p>
-                            <p className="text-[12px] font-medium text-fg mt-0.5 capitalize truncate leading-tight">
-                              {statusLabel(row.status)}
+                            <p className="text-[11.5px] text-fg mt-0.5 leading-tight break-words">
+                              {row.serviceName}
                             </p>
+                            {row.status === 'billed' ? (
+                              <span
+                                className="inline-flex items-center mt-1 px-1.5 py-0.5 rounded-full text-[10.5px] font-semibold capitalize leading-none"
+                                style={{ background: 'var(--success-soft)', color: 'var(--success)' }}
+                              >
+                                Billed
+                              </span>
+                            ) : (
+                              <p className="text-[11.5px] font-medium text-fg mt-0.5 capitalize truncate leading-tight">
+                                {statusLabel(row.status)}
+                              </p>
+                            )}
                           </div>
                         </div>
                       </button>
@@ -476,6 +536,7 @@ export default function CalendarPage() {
   const [moving, setMoving] = useState(null)
   const [reload, setReload] = useState(0)
   const [staffFilter, setStaffFilter] = useState('all')
+  const [hoursSalon, setHoursSalon] = useState(null)
 
   const atToday = isSameDay(day, today)
   const dayIsPast = day.getTime() < today.getTime()
@@ -500,6 +561,9 @@ export default function CalendarPage() {
       get(`/staff?salonId=${desk.salonId}`, { signal: ac.signal })
         .then(setTeam)
         .catch(e => { if (e.name !== 'AbortError') setTeam([]) })
+      get(`/salons/${desk.salonId}`, { signal: ac.signal })
+        .then(setHoursSalon)
+        .catch(e => { if (e.name !== 'AbortError') setHoursSalon(null) })
     }
     return () => ac.abort()
   }, [startIso, endIso, desk.salonId, isOwner, isCustomer, reload])
@@ -516,7 +580,7 @@ export default function CalendarPage() {
   const staffCols = useMemo(() => {
     const fromTeam = (team || []).map(p => ({
       id: p.userId || p.id,
-      name: (p.fullName || 'Staff').split(' ')[0],
+      name: displayName((p.fullName || 'Staff').split(' ')[0]) || 'Staff',
       fullName: p.fullName || 'Staff',
     }))
     const ids = new Set(fromTeam.map(s => String(s.id)))
@@ -527,7 +591,7 @@ export default function CalendarPage() {
         ids.add(String(sid))
         extras.push({
           id: sid,
-          name: (row.staffName || 'Staff').split(' ')[0],
+          name: displayName((row.staffName || 'Staff').split(' ')[0]) || 'Staff',
           fullName: row.staffName || 'Staff',
         })
       }
@@ -548,7 +612,8 @@ export default function CalendarPage() {
     return { booked, checked: checked.length, noShows: noShows.length }
   }, [dayRows])
 
-  const gridHeight = (DAY_END_H - DAY_START_H) * 60 * PX_PER_MIN
+  const hours = useMemo(() => dayHours(hoursSalon?.opensAt, hoursSalon?.closesAt, dayRows), [hoursSalon, dayRows])
+  const gridHeight = (hours.end - hours.start) * 60 * PX_PER_MIN
   const week = useMemo(() => weekAround(day), [day])
 
   const title = atToday
@@ -664,6 +729,9 @@ export default function CalendarPage() {
         gridHeight={gridHeight}
         atToday={atToday}
         dayIsPast={dayIsPast}
+        startH={hours.start}
+        endH={hours.end}
+        hours={hours.hours}
       />
 
       {!atToday && (

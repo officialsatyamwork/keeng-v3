@@ -17,7 +17,7 @@ from sqlalchemy.orm import aliased
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.api.deps import DB, CurrentUser
-from app.core.errors import Conflict, NotFound
+from app.core.errors import Conflict, Forbidden, NotFound
 from app.models import (
     REVENUE_ROLES,
     Appointment,
@@ -28,6 +28,8 @@ from app.models import (
     Invoice,
     InvoiceLine,
     InvoiceStatus,
+    Package,
+    PackageService,
     PackageStatus,
     Product,
     Role,
@@ -38,6 +40,7 @@ from app.models import (
 from app.schemas import (
     CampaignIn,
     CampaignOut,
+    InvoiceDiscountIn,
     InvoiceIn,
     InvoiceLineOut,
     InvoiceLinesIn,
@@ -167,6 +170,7 @@ async def _invoice_out(db: DB, invoice: Invoice) -> InvoiceOut:
                 gst_rate=_money(line.gst_rate),
                 line_total=_money(line.line_total),
                 staff_name=staff_name,
+                service_id=line.service_id,
             )
             for line, staff_name in rows
         ],
@@ -183,9 +187,28 @@ def _net_unit(price: float, rate: float, included: bool) -> float:
     return gst_net_unit(price, rate, included)
 
 
-def _price_lines(raw: list[tuple], discount_percent: float) -> tuple[float, float, float, list[float]]:
+def _price_lines(
+    raw: list[tuple], discount_percent: float, discount_amount: float | None = None
+) -> tuple[float, float, float, list[float]]:
     """Return subtotal, discount, gst, and each line total including its GST."""
-    return gst_price_lines(raw, discount_percent)
+    return gst_price_lines(raw, discount_percent, discount_amount)
+
+
+DISCOUNT_ROLES = {Role.super_admin, Role.admin, Role.manager, Role.employee}
+
+
+def _assert_discount_allowed(user: User, percent: float = 0, amount: float | None = None) -> None:
+    if float(percent or 0) <= 0 and not amount:
+        return
+    if user.role not in DISCOUNT_ROLES:
+        raise Forbidden("You cannot apply a discount")
+
+
+async def _eligible_service_ids(db: DB, package: Package) -> set:
+    ids = set(await db.scalars(select(PackageService.service_id).where(PackageService.package_id == package.id)))
+    if package.service_id:
+        ids.add(package.service_id)
+    return ids
 
 
 def _service_price(service: Service, qty: int = 1) -> tuple:
@@ -233,8 +256,7 @@ async def _reprice_invoice(db: DB, invoice: Invoice) -> None:
     ).all()
     keep_listed = float(invoice.discount or 0) == 0
     raw = [_line_price(line, keep_listed) for line in lines]
-    discount_percent = 0 if not invoice.subtotal else round(float(invoice.discount or 0) / float(invoice.subtotal) * 100, 2)
-    subtotal, discount, gst, totals = _price_lines(raw, discount_percent)
+    subtotal, discount, gst, totals = _price_lines(raw, 0, float(invoice.discount or 0))
     for line, total in zip(lines, totals, strict=False):
         line.line_total = total
     invoice.subtotal = subtotal
@@ -485,7 +507,6 @@ async def _cover_package(db: DB, customer: Customer, lines: list[InvoiceLine], s
     want = int(sessions or 0)
     if want <= 0:
         return 0.0
-    from app.models import Package
 
     held = list(
         (
@@ -512,6 +533,7 @@ async def _cover_package(db: DB, customer: Customer, lines: list[InvoiceLine], s
     units.sort(key=lambda item: item[0], reverse=True)
     if want and not units:
         raise Conflict("This bill has no services to cover with a package", code="no_services")
+    eligible = {package.id: await _eligible_service_ids(db, package) for _row, package in held}
     covered = 0.0
     used = 0
     for value, service_id in units:
@@ -522,7 +544,8 @@ async def _cover_package(db: DB, customer: Customer, lines: list[InvoiceLine], s
                 row
                 for row, package in held
                 if row.sessions_used < row.sessions_total
-                and (package.service_id is None or package.service_id == service_id)
+                and service_id is not None
+                and service_id in eligible.get(package.id, set())
             ),
             None,
         )
@@ -691,6 +714,7 @@ async def list_invoices(user: CurrentUser, db: DB, salon_id: uuid.UUID = Query(a
 @router.post("/invoices", response_model=InvoiceOut, status_code=201)
 async def create_invoice(body: InvoiceIn, user: CurrentUser, db: DB) -> InvoiceOut:
     require_role(user, *BILLING)
+    _assert_discount_allowed(user, body.discount_percent, body.discount_amount)
     if body.pay_now and body.pay_method is None:
         raise Conflict("Choose how this bill is paid", code="pay_method_required")
     salon = await ensure_salon_access(db, user, body.salon_id)
@@ -799,7 +823,7 @@ async def create_invoice(body: InvoiceIn, user: CurrentUser, db: DB) -> InvoiceO
             )
         )
 
-    subtotal, discount, gst, totals = _price_lines(priced, body.discount_percent)
+    subtotal, discount, gst, totals = _price_lines(priced, body.discount_percent, body.discount_amount)
     for line, total in zip(built, totals, strict=True):
         line.line_total = total
     invoice = Invoice(
@@ -865,13 +889,43 @@ async def pay_my_bill(invoice_id: uuid.UUID, body: PayInvoiceIn, user: CurrentUs
 @router.post("/invoices/{invoice_id}/pay", response_model=InvoiceOut)
 async def pay_invoice(invoice_id: uuid.UUID, body: PayInvoiceIn, user: CurrentUser, db: DB) -> InvoiceOut:
     require_role(user, *BILLING)
-    invoice = await db.get(Invoice, invoice_id)
+    invoice = await db.scalar(select(Invoice).where(Invoice.id == invoice_id).with_for_update())
     if invoice is None:
         raise NotFound("Invoice not found")
     await ensure_salon_access(db, user, invoice.salon_id)
+    if invoice.status == InvoiceStatus.paid:
+        raise Conflict("This bill is already paid", code="already_paid")
     await _mark_paid(
         db, invoice, body.pay_method, body.redeem_points, body.wallet_amount, body.package_sessions, body.bonus_amount
     )
+    return await _invoice_out(db, invoice)
+
+
+@router.patch("/invoices/{invoice_id}/discount", response_model=InvoiceOut)
+async def update_invoice_discount(invoice_id: uuid.UUID, body: InvoiceDiscountIn, user: CurrentUser, db: DB) -> InvoiceOut:
+    require_role(user, *BILLING)
+    _assert_discount_allowed(user, body.discount_percent or 0, body.discount_amount)
+    invoice = await db.scalar(select(Invoice).where(Invoice.id == invoice_id).with_for_update())
+    if invoice is None:
+        raise NotFound("Invoice not found")
+    await ensure_salon_access(db, user, invoice.salon_id)
+    if invoice.status == InvoiceStatus.paid:
+        raise Conflict("A paid bill cannot take a new discount", code="already_paid")
+    if body.discount_amount is None and body.discount_percent is None:
+        raise Conflict("Enter a discount", code="discount_required")
+    lines = list(await db.scalars(select(InvoiceLine).where(InvoiceLine.invoice_id == invoice.id)))
+    raw = [_line_price(line, True) for line in lines]
+    if body.discount_amount is not None:
+        subtotal, discount, gst, totals = _price_lines(raw, 0, body.discount_amount)
+    else:
+        subtotal, discount, gst, totals = _price_lines(raw, body.discount_percent or 0)
+    for line, total in zip(lines, totals, strict=False):
+        line.line_total = total
+    invoice.subtotal = subtotal
+    invoice.discount = discount
+    invoice.gst = gst
+    invoice.total = round(subtotal - discount + gst, 2)
+    await db.flush()
     return await _invoice_out(db, invoice)
 
 
@@ -951,8 +1005,7 @@ async def add_invoice_lines(invoice_id: uuid.UUID, body: InvoiceLinesIn, user: C
             priced.append((float(product.price), item.qty, float(product.gst_rate), False, None))
         db.add(line)
         existing.append(line)
-    discount_percent = 0 if invoice.subtotal == 0 else round(float(invoice.discount) / float(invoice.subtotal) * 100, 2)
-    subtotal, discount, gst, totals = _price_lines(priced, discount_percent)
+    subtotal, discount, gst, totals = _price_lines(priced, 0, float(invoice.discount or 0))
     invoice.subtotal = subtotal
     invoice.discount = discount
     invoice.gst = gst
