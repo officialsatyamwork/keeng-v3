@@ -9,7 +9,13 @@ import { SalonPicker, inr, useDeskSalon } from './useDeskSalon.jsx'
 import { sourceLabel } from '../../lib/sources'
 
 const empty = { fullName: '', phone: '', email: '', notes: '', dateOfBirth: '', anniversaryOn: '', specialOn: '', specialLabel: '', allergies: '', preferences: '' }
-const when = value => value ? new Date(value).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'
+const when = value => {
+  if (!value) return '—'
+  const at = new Date(value)
+  const date = at.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
+  const time = at.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
+  return `${date}, ${time}`
+}
 const day = value => value ? new Date(value).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'
 const monthDay = value => {
   if (!value) return ''
@@ -18,6 +24,50 @@ const monthDay = value => {
   return String(value)
 }
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+const VISIT_NOTE = /^__visit:([0-9a-f-]{36})__(?:\n)?/i
+const visitKey = notes => String(notes || '').match(VISIT_NOTE)?.[1] || null
+
+/** One table row per visit. Services from the same trip stay together. */
+function groupCustomerVisits(list) {
+  const sorted = [...(list || [])].sort((a, b) => new Date(a.startsAt) - new Date(b.startsAt))
+  const used = new Set()
+  const out = []
+  for (const row of sorted) {
+    if (used.has(String(row.id))) continue
+    const key = visitKey(row.notes)
+    const parts = [row]
+    used.add(String(row.id))
+    if (key) {
+      for (const other of sorted) {
+        if (used.has(String(other.id))) continue
+        if (visitKey(other.notes) === key) {
+          parts.push(other)
+          used.add(String(other.id))
+        }
+      }
+    }
+    parts.sort((a, b) => new Date(a.startsAt) - new Date(b.startsAt))
+    const first = parts[0]
+    const statuses = parts.map(p => p.status)
+    const status = statuses.every(s => s === statuses[0])
+      ? statuses[0]
+      : (statuses.find(s => s === 'billed' || s === 'completed')
+        || statuses.find(s => s === 'in_service')
+        || statuses.find(s => s === 'checked_in')
+        || statuses.find(s => s === 'confirmed')
+        || statuses[0])
+    const staff = [...new Set(parts.map(p => p.staffName).filter(Boolean))]
+    out.push({
+      ...first,
+      serviceName: parts.map(p => p.serviceName).filter(Boolean).join(', '),
+      staffName: staff.join(', ') || null,
+      price: parts.reduce((sum, p) => sum + (Number(p.price) || 0), 0),
+      startsAt: first.startsAt,
+      status,
+    })
+  }
+  return out
+}
 const daysInMonth = month => [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][Number(month) - 1] || 31
 const splitMonthDay = value => {
   const text = String(value || '')
@@ -384,7 +434,7 @@ export default function CustomersPage() {
 
       {file && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={closeFile}>
-          <form onSubmit={saveFile} onClick={e => e.stopPropagation()} className="glass-card rounded-2xl p-5 w-full max-w-lg space-y-3 max-h-[85vh] overflow-auto">
+          <form onSubmit={saveFile} onClick={e => e.stopPropagation()} className="glass-card rounded-2xl p-5 w-full max-w-3xl space-y-3 max-h-[85vh] overflow-auto">
             <div className="flex justify-between gap-3">
               <div>
                 <p className="font-semibold text-fg">{file.fullName}</p>
@@ -443,7 +493,7 @@ export default function CustomersPage() {
             <button disabled={saving} className="btn-primary px-3 py-2 rounded-xl text-sm">Save file</button>
             <p className="text-[13px] font-semibold text-fg pt-2">Every visit, from the first</p>
             <DataTable
-              rows={visits || []}
+              rows={groupCustomerVisits(visits)}
               keyField="id"
               empty="No visits yet."
               loading={visits === null}
@@ -452,7 +502,7 @@ export default function CustomersPage() {
                 {
                   key: 'when',
                   label: 'When',
-                  render: visit => when(visit.startsAt),
+                  render: visit => <span className="whitespace-nowrap">{when(visit.startsAt)}</span>,
                 },
                 { key: 'staffName', label: 'Staff', render: visit => visit.staffName || 'Unassigned' },
                 { key: 'source', label: 'Source', render: visit => sourceLabel(visit.source) },

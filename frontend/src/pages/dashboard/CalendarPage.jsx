@@ -544,10 +544,8 @@ export default function CalendarPage() {
     const active = dayRows.filter(r => r.status !== 'no_show')
     const booked = active.length
     const checked = dayRows.filter(r => r.status === 'checked_in' || r.status === 'in_service')
-    const waiting = dayRows.filter(r => r.status === 'checked_in').length
-    const expected = active.reduce((s, r) => s + (visitAmount(r) || 0), 0)
     const noShows = dayRows.filter(r => r.status === 'no_show')
-    return { booked, checked: checked.length, waiting, expected, noShows: noShows.length }
+    return { booked, checked: checked.length, noShows: noShows.length }
   }, [dayRows])
 
   const gridHeight = (DAY_END_H - DAY_START_H) * 60 * PX_PER_MIN
@@ -556,10 +554,6 @@ export default function CalendarPage() {
   const title = atToday
     ? null
     : day.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })
-  const subtitle = [
-    `${stats.booked} booking${stats.booked === 1 ? '' : 's'}`,
-    `${inr.format(stats.expected)} expected`,
-  ].join(' · ')
 
   if (isOwner) {
     return (
@@ -592,8 +586,6 @@ export default function CalendarPage() {
               </>
             ) : title}
           </h1>
-          <p className="text-[11px] text-fg-muted mt-px">{subtitle}</p>
-          <p className="text-[12px] text-fg-muted mt-1 max-w-xl">The day board shows who is booked and when. Home visits are marked separately from salon visits. Move a visit by dragging it when you are allowed to.</p>
         </div>
         <div className="flex items-center gap-2 flex-shrink-0">
           <div className="hidden sm:block">

@@ -219,6 +219,12 @@ function displaySalonName(name) {
   return String(name || '').replace(/\S+/g, word => word.charAt(0).toUpperCase() + word.slice(1))
 }
 
+function cataloguePageTitle(salon) {
+  const name = displaySalonName(salon?.name)
+  const place = [salon?.address, salon?.city].filter(Boolean).join(', ')
+  return [name, place, salon?.phone].filter(Boolean).join(' · ')
+}
+
 function clockLabel(value) {
   const raw = String(value || '').slice(0, 5)
   if (!/^\d{2}:\d{2}$/.test(raw)) return ''
@@ -669,9 +675,11 @@ export default function CustomerCataloguePage() {
     setCart([])
     setCartOpen(false)
     setBooking(false)
-    document.title = salon.name
+    const previous = document.title
+    document.title = cataloguePageTitle(salon) || salon.name
     trackCatalogue(catalogueId, salon.id, 'scan')
-  }, [salon?.id, salon?.name, catalogueId])
+    return () => { document.title = previous }
+  }, [salon?.id, salon?.name, salon?.address, salon?.city, salon?.phone, catalogueId])
 
   useEffect(() => {
     const scroller = document.scrollingElement || document.documentElement
@@ -813,7 +821,7 @@ export default function CustomerCataloguePage() {
     const url = window.location.href
     try {
       if (navigator.share) {
-        await navigator.share({ title: salon.name, text: salon.name, url })
+        await navigator.share({ title: cataloguePageTitle(salon) || salon.name, text: cataloguePageTitle(salon) || salon.name, url })
         return
       }
     } catch (err) {
