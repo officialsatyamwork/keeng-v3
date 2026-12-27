@@ -22,14 +22,26 @@ import packageImg from '../assets/catalogue/package.jpg'
 
 const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 })
 const clock = iso => (iso ? new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : '')
+const nextSoon = iso => {
+  if (!iso) return false
+  const at = new Date(iso).getTime()
+  const now = Date.now()
+  return at > now && at - now <= 60 * 60 * 1000
+}
 const staffNote = person => (
   person.status === 'busy'
     ? `Available after ${clock(person.endsAt) || '—'}`
-    : person.nextStartsAt
+    : nextSoon(person.nextStartsAt)
       ? `Available now · next at ${clock(person.nextStartsAt)}`
       : 'Available now'
 )
 const staffTone = person => (person?.status === 'busy' ? '#B42318' : '#067647')
+const staffNoteTone = person => (
+  person?.status === 'busy' ? '#B42318' : nextSoon(person?.nextStartsAt) ? '#B45309' : '#067647'
+)
+const staffNoteBg = person => (
+  person?.status === 'busy' ? 'rgba(180,35,24,0.08)' : nextSoon(person?.nextStartsAt) ? 'rgba(180,83,9,0.10)' : 'rgba(6,118,71,0.08)'
+)
 const staffLabel = person => (person?.status === 'busy' ? 'In service' : 'Available')
 
 function CatalogueStaffSelect({ value, onChange, people, anyLabel }) {
@@ -129,7 +141,7 @@ function CatalogueStaffSelect({ value, onChange, people, anyLabel }) {
                   className="inline-flex mt-1.5 text-[11px] font-medium px-2 py-0.5 rounded-md"
                   style={on
                     ? { background: 'rgba(255,255,255,0.12)', color: 'rgba(255,255,255,0.86)' }
-                    : { background: busy ? 'rgba(180,35,24,0.08)' : 'rgba(6,118,71,0.08)', color: busy ? '#B42318' : '#067647' }}
+                    : { background: staffNoteBg(person), color: staffNoteTone(person) }}
                 >
                   {staffNote(person)}
                 </span>

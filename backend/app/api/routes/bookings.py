@@ -2090,13 +2090,7 @@ async def create_appointment(body: AppointmentIn, user: CurrentUser, db: DB) -> 
         if body.customer_id:
             customer = await _customer_for_desk(db, salon, body.customer_id)
         elif walk_in and not body.customer_name and not body.customer_phone:
-            customer = Customer(
-                tenant_id=salon.tenant_id,
-                salon_id=salon.id,
-                full_name="Walk-in",
-            )
-            db.add(customer)
-            await db.flush()
+            customer = await reuse_or_create(db, salon, name="Walk-in")
         elif body.customer_name or (walk_in and body.customer_phone):
             customer = await reuse_or_create(
                 db,

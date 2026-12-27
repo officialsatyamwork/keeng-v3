@@ -1,11 +1,18 @@
 import { useMemo, useState } from 'react'
-import { SOURCE_FILTERS, sourceLabel, sourceMatches } from '../../lib/sources'
+import { SOURCE_FILTERS, guestLabel, sourceCountLabel, sourceMatches, walkInNumberMap } from '../../lib/sources'
 
 const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 })
 
 function clock(iso) {
   if (!iso) return '—'
   return new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
+}
+
+const NEXT_SOON_MS = 60 * 60 * 1000
+export function nextSoon(iso, now = Date.now()) {
+  if (!iso) return false
+  const at = new Date(iso).getTime()
+  return at > now && at - now <= NEXT_SOON_MS
 }
 
 const CHAIR_FREE = new Set(['completed', 'billed', 'cancelled', 'no_show'])
@@ -40,6 +47,7 @@ export function stylistNowFromRows(stylists, rows, now = Date.now()) {
   const list = stylists || []
   if (!rows) return list
   const open = rows.filter(row => !row.removedAt && !CHAIR_FREE.has(row.status))
+  const numbers = walkInNumberMap(rows)
   return list.map(person => {
     const visits = collapseVisits(open.filter(row => String(row.staffUserId || '') === String(person.id)))
     const serving = visits.find(row => SERVING.has(row.status))
@@ -52,7 +60,7 @@ export function stylistNowFromRows(stylists, rows, now = Date.now()) {
     return {
       ...person,
       status: current ? 'busy' : 'free',
-      customer: current ? (current.customerName || 'Guest') : null,
+      customer: current ? guestLabel(current, numbers) : null,
       endsAt: current ? current.endsAt : null,
       nextStartsAt: upcoming ? upcoming.startsAt : null,
     }
@@ -72,6 +80,7 @@ export function StylistNow({ stylists = [] }) {
     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2">
       {list.map(person => {
         const busy = person.status === 'busy'
+        const soon = !busy && nextSoon(person.nextStartsAt)
         return (
           <div
             key={person.id}
@@ -91,16 +100,16 @@ export function StylistNow({ stylists = [] }) {
               </span>
             </div>
             <p
-              className="inline-flex max-w-full mt-1.5 text-[11px] font-medium px-2 py-0.5 rounded-md truncate"
+              className="inline-flex max-w-full mt-1.5 text-[10px] font-medium px-2.5 py-0.5 rounded-md truncate"
               style={{
-                background: busy ? 'rgba(180,35,24,0.08)' : 'rgba(6,118,71,0.08)',
-                color: busy ? 'var(--danger)' : 'var(--success)',
+                background: busy ? 'rgba(180,35,24,0.08)' : soon ? 'rgba(234,88,12,0.12)' : 'rgba(6,118,71,0.08)',
+                color: busy ? 'var(--danger)' : soon ? '#C2410C' : 'var(--success)',
               }}
             >
               {busy
-                ? `${person.customer || 'Guest'} · available after ${clock(person.endsAt)}`
-                : person.nextStartsAt
-                  ? `Available now · next at ${clock(person.nextStartsAt)}`
+                ? `${person.customer || 'Guest'} · after ${clock(person.endsAt)}`
+                : soon
+                  ? `Available · next ${clock(person.nextStartsAt)}`
                   : 'Available now'}
             </p>
           </div>
@@ -112,6 +121,7 @@ export function StylistNow({ stylists = [] }) {
 
 export default function LiveDesk({ stylists = [], activeServices = [], onFinish, finishingId }) {
   const [source, setSource] = useState('all')
+  const walkInNos = useMemo(() => walkInNumberMap(activeServices), [activeServices])
   const rows = useMemo(
     () => (activeServices || []).filter(row => sourceMatches(row.source, source)),
     [activeServices, source],
@@ -154,8 +164,8 @@ export default function LiveDesk({ stylists = [], activeServices = [], onFinish,
                 {rows.map(row => (
                   <tr key={row.id} style={{ borderTop: '1px solid var(--border)' }}>
                     <td className="px-3 py-2.5">
-                      <p className="text-[13px] font-semibold text-fg">{row.customer}</p>
-                      <p className="text-[11px] text-fg-muted">{sourceLabel(row.source)}</p>
+                      <p className="text-[13px] font-semibold text-fg">{guestLabel(row, walkInNos)}</p>
+                      <p className="text-[11px] text-fg-muted">{sourceCountLabel(row, walkInNos)}</p>
                     </td>
                     <td className="px-3 py-2.5 text-[12.5px] text-fg">
                       {row.service}

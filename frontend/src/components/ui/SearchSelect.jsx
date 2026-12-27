@@ -154,14 +154,21 @@ export default function SearchSelect({
                     <span className="min-w-0">
                       <span className="block truncate">{option.label}</span>
                       {option.detail && (
-                        <span className={`block text-[11.5px] mt-0.5 truncate ${on ? 'opacity-80' : 'text-fg-muted'}`}>
+                        <span
+                          className={`block text-[11.5px] mt-0.5 truncate ${on ? 'opacity-80' : option.tone === 'soon' || option.tone === 'busy' ? 'font-medium' : 'text-fg-muted'}`}
+                          style={!on && option.tone === 'soon'
+                            ? { color: '#C2410C' }
+                            : !on && option.tone === 'busy'
+                              ? { color: 'var(--danger)' }
+                              : undefined}
+                        >
                           {option.detail}
                         </span>
                       )}
                     </span>
                     <span
                       className="text-[12px] font-semibold flex-shrink-0"
-                      style={{ color: on ? 'inherit' : option.tone === 'busy' ? 'var(--danger)' : 'var(--success)' }}
+                      style={{ color: on ? 'inherit' : option.tone === 'busy' ? 'var(--danger)' : option.tone === 'soon' ? '#C2410C' : 'var(--success)' }}
                     >
                       {option.hint}
                     </span>

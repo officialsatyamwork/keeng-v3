@@ -76,6 +76,31 @@ async def test_walk_in_without_customer_starts_in_service_and_marks_busy(client)
     assert any(row["id"] == body["id"] for row in live.json()["activeServices"])
 
 
+async def test_unnamed_walk_ins_reuse_one_customer(client):
+    owner, salon, headers = await _desk(client, "walkin-reuse@glow.in", "Walkin Reuse")
+    first_staff = await _staff(client, owner["accessToken"], salon["id"], "walkin-reuse-a@glow.in")
+    second_staff = await _staff(client, owner["accessToken"], salon["id"], "walkin-reuse-b@glow.in")
+    service = await _service(client, headers, salon["id"], "Cut", 30)
+    first = await client.post(
+        f"{API}/appointments",
+        headers=headers,
+        json={"salonId": salon["id"], "serviceId": service["id"], "staffUserId": first_staff["id"], "source": "walk_in"},
+    )
+    second = await client.post(
+        f"{API}/appointments",
+        headers=headers,
+        json={"salonId": salon["id"], "serviceId": service["id"], "staffUserId": second_staff["id"], "source": "walk_in"},
+    )
+    assert first.status_code == 201, first.text
+    assert second.status_code == 201, second.text
+    assert first.json()["customerId"] == second.json()["customerId"]
+    listed = await client.get(f"{API}/customers", headers=headers, params={"salonId": salon["id"]})
+    assert listed.status_code == 200, listed.text
+    walk_ins = [row for row in listed.json() if row["fullName"] == "Walk-in"]
+    assert len(walk_ins) == 1
+    assert walk_ins[0]["phone"] is None
+
+
 async def test_walk_in_with_customer_details(client):
     owner, salon, headers = await _desk(client, "walkin-named@glow.in", "Walkin Named")
     stylist = await _staff(client, owner["accessToken"], salon["id"], "walkin-named-staff@glow.in")

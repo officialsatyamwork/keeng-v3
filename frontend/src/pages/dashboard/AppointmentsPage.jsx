@@ -12,10 +12,10 @@ import { useAuth } from '../../store/auth'
 import MoveDialog from './MoveDialog.jsx'
 import ModifyDialog from './ModifyDialog.jsx'
 import DemoDataBanner from '../../components/dashboard/DemoDataBanner'
-import { StylistNow, stylistNowFromRows } from '../../components/dashboard/LiveDesk'
+import { StylistNow, nextSoon, stylistNowFromRows } from '../../components/dashboard/LiveDesk'
 import { SalonPicker, inr, linePayable, useDeskSalon, visitAmount } from './useDeskSalon.jsx'
 import { hasOpenSlot, nextDayWithHours, slotClosedLabel } from '../../lib/slots'
-import { SOURCE_FILTERS, sourceLabel, sourceMatches } from '../../lib/sources'
+import { SOURCE_FILTERS, guestLabel, isGenericWalkIn, sourceCountLabel, sourceMatches, walkInNumberMap } from '../../lib/sources'
 
 const STATUS_FILTERS = [
   { id: 'all', label: 'All' },
@@ -697,18 +697,30 @@ export default function AppointmentsPage() {
   const isFreshRow = row => (row.ids || [row.id]).some(id => fresh.some(item => String(item.id) === String(id)))
   const freshCount = groupVisitRows(fresh).length
 
+  const walkInNos = walkInNumberMap(rows)
   const searched = groupVisitRows(
-    (rows || []).filter(row => `${row.customerName} ${row.serviceName} ${row.staffName || ''} ${row.customerPhone || ''}`.toLowerCase().includes(search.toLowerCase())),
+    (rows || []).filter(row => `${guestLabel(row, walkInNos)} ${sourceCountLabel(row, walkInNos)} ${row.customerName} ${row.serviceName} ${row.staffName || ''} ${row.customerPhone || ''}`.toLowerCase().includes(search.toLowerCase())),
   )
   const liveRows = searched.filter(row => !row.removedAt)
   const removedRows = searched.filter(row => row.removedAt)
   const scopedRows = liveRows.filter(row => sourceMatches(row.source, sourceFilter))
   const dayRows = scopedRows.filter(row => matchesDayFilter(row, dayFilter))
   const dayCount = id => scopedRows.filter(row => matchesDayFilter(row, id)).length
+  const sourceBase = liveRows.filter(row => matchesDayFilter(row, dayFilter))
+  const sourceCount = id => sourceBase.filter(row => sourceMatches(row.source, id)).length
   const liveStaff = stylistNowFromRows(stylists, rows, nowTick)
+  const paidBilled = row => {
+    const bill = billFor(row)
+    return row.status === 'billed' && bill && bill.status !== 'unpaid'
+  }
   const filtered = (filter === 'removed' ? removedRows : dayRows.filter(row => (filter === 'new' ? isFreshRow(row) : matchesStatus(row.status, filter))))
     .slice()
-    .sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime())
+    .sort((a, b) => {
+      const aLast = paidBilled(a)
+      const bLast = paidBilled(b)
+      if (aLast !== bLast) return aLast ? 1 : -1
+      return new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime()
+    })
   const dayGroups = filtered.reduce((groups, row) => {
     const key = dayKey(row.startsAt)
     const last = groups[groups.length - 1]
@@ -790,7 +802,7 @@ export default function AppointmentsPage() {
           </button>
         )}
         {menuItems.length > 0 && (
-          <RowMenu items={menuItems} label={`Actions for ${row.customerName || 'appointment'}`} />
+          <RowMenu items={menuItems} label={`Actions for ${guestLabel(row, walkInNos) || 'appointment'}`} />
         )}
       </div>
     )
@@ -808,7 +820,7 @@ export default function AppointmentsPage() {
               onClick={() => row.customerId && navigate(`${deskTo('/customers')}?customerId=${row.customerId}`)}
               className="text-[14px] font-semibold text-fg truncate text-left max-w-full cursor-pointer"
             >
-              {row.customerName}
+              {guestLabel(row, walkInNos)}
             </button>
             {isFreshRow(row) && (
               <span
@@ -819,7 +831,7 @@ export default function AppointmentsPage() {
               </span>
             )}
           </div>
-          <p className="text-[12px] text-fg-muted truncate">{sourceLabel(row.source)}</p>
+          <p className="text-[12px] text-fg-muted truncate">{sourceCountLabel(row, walkInNos)}</p>
           {guestNote(row.notes) && (
             <p
               className="inline-block mt-1 max-w-full text-[12px] font-medium px-2 py-0.5 rounded-md"
@@ -1012,7 +1024,7 @@ export default function AppointmentsPage() {
             aria-label="Booking source"
           >
             {SOURCE_FILTERS.map(item => (
-              <option key={item.id} value={item.id}>{item.label}</option>
+              <option key={item.id} value={item.id}>{item.label} ({sourceCount(item.id)})</option>
             ))}
           </select>
           <div className="relative w-full sm:w-[220px]">
@@ -1203,7 +1215,7 @@ export default function AppointmentsPage() {
         >
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 px-4 sm:px-5 py-2.5" style={{ borderBottom: '1px solid var(--border)' }}>
             <div className="min-w-0 flex-shrink-0">
-              <h2 className="text-[14px] font-semibold text-fg tracking-tight">{bookKind === 'walk_in' ? 'Walk-in' : 'Book appointment'}</h2>
+              <h2 className="text-[14px] font-semibold text-fg tracking-tight">{bookKind === 'walk_in' ? 'Walk-in' : 'Desk Booking'}</h2>
               <p className="text-[11px] text-fg-muted">
                 {step === 1 ? 'Service and guest details' : step === 2 ? 'Pick an available time' : 'Review and confirm'}
               </p>
@@ -1297,6 +1309,7 @@ export default function AppointmentsPage() {
                               .map(s => {
                                 const live = liveStaff.find(person => String(person.id) === String(s.userId))
                                 const busy = live?.status === 'busy'
+                                const soon = !busy && nextSoon(live?.nextStartsAt, nowTick)
                                 return {
                                   value: s.userId,
                                   label: `${s.fullName}${s.jobTitle ? ` · ${s.jobTitle}` : ''}`,
@@ -1304,11 +1317,11 @@ export default function AppointmentsPage() {
                                   detail: live
                                     ? (busy
                                       ? `${live.customer || 'Guest'} · available after ${live.endsAt ? timeLabel(live.endsAt) : '—'}`
-                                      : live.nextStartsAt
+                                      : soon
                                         ? `Available now · next at ${timeLabel(live.nextStartsAt)}`
                                         : 'Available now')
                                     : undefined,
-                                  tone: live?.status,
+                                  tone: busy ? 'busy' : soon ? 'soon' : live?.status,
                                 }
                               }),
                           ]}
@@ -1322,7 +1335,7 @@ export default function AppointmentsPage() {
                         <div className="min-w-0">
                           <span className="text-[12px] font-medium text-fg-2">Type</span>
                           <div className="grid grid-cols-2 gap-2 mt-1.5">
-                            {[['appointment', 'Appointment'], ['walk_in', 'Walk-in']].map(([key, label]) => (
+                            {[['appointment', 'Desk Booking'], ['walk_in', 'Walk-in']].map(([key, label]) => (
                               <button
                                 key={key}
                                 type="button"
@@ -1485,7 +1498,9 @@ export default function AppointmentsPage() {
                               value={form.customerId}
                               placeholder="Search customer"
                               onChange={customerId => setForm(f => ({ ...f, customerId, customerName: '', customerPhone: '', customerEmail: '' }))}
-                              options={options.customers.map(c => ({ value: c.id, label: `${c.fullName}${c.phone ? ` · ${c.phone}` : ''}${c.email ? ` · ${c.email}` : ''}` }))}
+                              options={options.customers
+                                .filter(c => c.phone || c.email || !isGenericWalkIn(c.fullName))
+                                .map(c => ({ value: c.id, label: `${c.fullName} · ${c.phone || 'No phone'}${c.email ? ` · ${c.email}` : ''}` }))}
                             />
                           </label>
                         )}

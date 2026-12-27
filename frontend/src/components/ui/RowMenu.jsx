@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { MoreVertical } from 'lucide-react'
 
-// Kebab menu rendered with fixed positioning so it isn't clipped by
-// scrollable table containers.
+// Kebab menu is portaled to the page so sticky table cells cannot cover it.
 export default function RowMenu({ items, label = 'Actions' }) {
   const [pos, setPos] = useState(null)
   const btn = useRef(null)
@@ -22,6 +22,18 @@ export default function RowMenu({ items, label = 'Actions' }) {
       events.forEach(ev => window.removeEventListener(ev, close))
       window.removeEventListener('scroll', close, true)
     }
+  }, [pos])
+
+  useLayoutEffect(() => {
+    if (!pos || !btn.current || !menu.current) return
+    const r = btn.current.getBoundingClientRect()
+    const height = menu.current.offsetHeight
+    const openUp = r.bottom + height + 8 > window.innerHeight
+    const next = {
+      right: Math.max(8, window.innerWidth - r.right),
+      ...(openUp ? { bottom: window.innerHeight - r.top + 4 } : { top: r.bottom + 4 }),
+    }
+    if (pos.right !== next.right || pos.top !== next.top || pos.bottom !== next.bottom) setPos(next)
   }, [pos])
 
   const toggle = () => {
@@ -44,8 +56,8 @@ export default function RowMenu({ items, label = 'Actions' }) {
       >
         <MoreVertical size={16} />
       </button>
-      {pos && (
-        <div ref={menu} role="menu" className="fixed z-50 min-w-[180px] p-1.5 rounded-xl border border-line"
+      {pos && createPortal(
+        <div ref={menu} role="menu" className="fixed z-[80] min-w-[180px] p-1.5 rounded-xl border border-line"
           style={{ ...pos, background: 'var(--panel)', boxShadow: '0 16px 48px var(--shadow)' }}>
           {items.map(item => {
             const Icon = item.icon
@@ -70,7 +82,8 @@ export default function RowMenu({ items, label = 'Actions' }) {
               </button>
             )
           })}
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   )
