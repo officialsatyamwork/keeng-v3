@@ -196,6 +196,12 @@ def _with_visit_note(notes: str | None, count: int) -> str | None:
     return f"__visit:{visit_id}__\n{body}" if body else f"__visit:{visit_id}__"
 
 
+def _keep_customer_note(customer: Customer, notes: str | None) -> None:
+    text = (notes or "").strip()
+    if text and not (customer.notes or "").strip():
+        customer.notes = text
+
+
 def _plain_notes(notes: str | None) -> str | None:
     text = notes or ""
     match = _VISIT_NOTE.match(text)
@@ -2103,6 +2109,7 @@ async def create_appointment(body: AppointmentIn, user: CurrentUser, db: DB) -> 
             raise Conflict("Choose a customer or enter a name", code="customer_required")
         await claim_account(db, customer)
 
+    _keep_customer_note(customer, body.notes)
     notes = _with_visit_note(body.notes, len(services))
     if body.is_demo:
         notes = notes or "Demo appointment — sample booking, not a real customer visit."

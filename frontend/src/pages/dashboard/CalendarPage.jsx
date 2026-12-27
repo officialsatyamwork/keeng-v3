@@ -10,7 +10,7 @@ import { sourceLabel } from '../../lib/sources'
 
 const DAY_START_H = 9
 const DAY_END_H = 20
-const PX_PER_MIN = 1.15
+const PX_PER_MIN = 1.4
 const HOURS = Array.from({ length: DAY_END_H - DAY_START_H }, (_, i) => DAY_START_H + i)
 
 function startOfDay(date = new Date()) {
@@ -59,21 +59,92 @@ function weekAround(day) {
   return Array.from({ length: 7 }, (_, i) => addDays(start, i))
 }
 
-/** Booking is in the past when its start is before now (or whole day is before today). */
-function isPastSlot(startsAt, { atToday, dayIsPast, now = new Date() }) {
-  if (dayIsPast) return true
-  if (!atToday) return false
-  return new Date(startsAt).getTime() < now.getTime()
+const VISIT_NOTE = /^__visit:([0-9a-f-]{36})__(?:\n)?/i
+const visitKey = notes => String(notes || '').match(VISIT_NOTE)?.[1] || null
+const LIVE = new Set(['checked_in', 'in_service'])
+
+/** Added services stay one visit, so the board uses the last service end. */
+function groupVisitRows(list) {
+  const sorted = [...list].sort((a, b) => new Date(a.startsAt) - new Date(b.startsAt))
+  const used = new Set()
+  const out = []
+  for (const row of sorted) {
+    if (used.has(String(row.id))) continue
+    const key = visitKey(row.notes)
+    const parts = [row]
+    used.add(String(row.id))
+    if (key) {
+      for (const other of sorted) {
+        if (used.has(String(other.id))) continue
+        if (visitKey(other.notes) === key && String(other.customerId) === String(row.customerId)) {
+          parts.push(other)
+          used.add(String(other.id))
+        }
+      }
+    }
+    parts.sort((a, b) => new Date(a.startsAt) - new Date(b.startsAt))
+    const first = parts[0]
+    const last = parts[parts.length - 1]
+    const statuses = parts.map(p => p.status)
+    const status = statuses.every(s => s === statuses[0])
+      ? statuses[0]
+      : (statuses.find(s => s === 'in_service')
+        || statuses.find(s => s === 'checked_in')
+        || statuses.find(s => s === 'confirmed')
+        || statuses.find(s => s === 'billed' || s === 'completed')
+        || statuses[0])
+    out.push({
+      ...first,
+      ids: parts.map(p => p.id),
+      serviceName: parts.map(p => p.serviceName).filter(Boolean).join(', '),
+      durationMinutes: parts.reduce((sum, p) => sum + (Number(p.durationMinutes) || 0), 0),
+      price: parts.reduce((sum, p) => sum + (Number(p.price) || 0), 0),
+      payable: parts.reduce((sum, p) => sum + (Number(p.payable ?? p.price) || 0), 0),
+      startsAt: first.startsAt,
+      endsAt: last.endsAt,
+      status,
+    })
+  }
+  return out
 }
 
-const pastGlass = {
-  opacity: 0.55,
-  filter: 'blur(0.6px)',
-  backdropFilter: 'blur(8px)',
-  WebkitBackdropFilter: 'blur(8px)',
-  background: 'color-mix(in srgb, var(--card-bg) 72%, transparent)',
-  pointerEvents: 'none',
-  cursor: 'default',
+function visitEnd(row) {
+  if (row.endsAt) return new Date(row.endsAt)
+  const start = new Date(row.startsAt)
+  return new Date(start.getTime() + (row.durationMinutes || 30) * 60000)
+}
+
+/** Past only after the visit end. An extended or still-running visit stays active. */
+function isPastSlot(row, { atToday, dayIsPast, now = new Date() }) {
+  if (dayIsPast) return true
+  if (!atToday) return false
+  if (LIVE.has(row.status)) return false
+  return visitEnd(row).getTime() <= now.getTime()
+}
+
+const MIN_CARD_H = 54
+const DAY_MINS = (DAY_END_H - DAY_START_H) * 60
+
+function cardBox(row) {
+  const start = new Date(row.startsAt)
+  const mins = minutesFromDayStart(start)
+  const dur = Math.max((visitEnd(row).getTime() - start.getTime()) / 60000, 1)
+  if (mins + dur <= 0 || mins >= DAY_MINS) return null
+  const top = Math.max(mins, 0) * PX_PER_MIN + 2
+  const height = Math.max(dur * PX_PER_MIN - 4, MIN_CARD_H)
+  return { row, top, height, visualEnd: top + height }
+}
+
+/** Full-width cards. If a short visit needs more height than the gap, the next card moves down. */
+function packCards(rows) {
+  const items = rows.map(cardBox).filter(Boolean).sort((a, b) => a.top - b.top || b.height - a.height)
+  let floor = -Infinity
+  for (const item of items) {
+    if (item.top < floor) item.top = floor
+    item.visualEnd = item.top + item.height
+    floor = item.visualEnd + 4
+  }
+  return items
 }
 
 function DayNav({ day, today, setDay }) {
@@ -135,8 +206,7 @@ function StatsRow({ stats }) {
   )
 }
 
-function MobileAgenda({ dayRows, staffCols, staffFilter, setStaffFilter, canMove, setMoving, onOpen, atToday, dayIsPast }) {
-  const now = useMemo(() => new Date(), [dayRows, atToday, dayIsPast])
+function MobileAgenda({ dayRows, staffCols, staffFilter, setStaffFilter, canMove, setMoving, onOpen }) {
   const filtered = useMemo(() => {
     if (staffFilter === 'all') return dayRows
     if (staffFilter === '__unassigned') return dayRows.filter(r => !r.staffUserId)
@@ -201,11 +271,8 @@ function MobileAgenda({ dayRows, staffCols, staffFilter, setStaffFilter, canMove
       ) : (
         <div className="space-y-2.5">
           {sorted.map(row => {
-            const past = isPastSlot(row.startsAt, { atToday, dayIsPast, now })
             const start = new Date(row.startsAt)
-            const end = row.endsAt
-              ? new Date(row.endsAt)
-              : new Date(start.getTime() + (row.durationMinutes || 30) * 60000)
+            const end = visitEnd(row)
             return (
               <button
                 key={row.id}
@@ -215,9 +282,7 @@ function MobileAgenda({ dayRows, staffCols, staffFilter, setStaffFilter, canMove
                 style={{
                   background: 'var(--card-bg)',
                   border: '1px solid var(--card-border)',
-                  ...(past
-                    ? pastGlass
-                    : { opacity: row.status === 'no_show' ? 0.72 : 1 }),
+                  opacity: row.status === 'no_show' ? 0.72 : 1,
                 }}
               >
                 <div className="w-14 flex-shrink-0 pt-0.5">
@@ -242,7 +307,6 @@ function MobileAgenda({ dayRows, staffCols, staffFilter, setStaffFilter, canMove
                     {row.source ? ` · ${sourceLabel(row.source)}` : ''}
                   </p>
                   <p className="text-[11.5px] text-fg-muted mt-1 capitalize">
-                    {past ? 'Past · ' : ''}
                     {statusLabel(row.status)}
                     {visitAmount(row) != null ? ` · ${inr.format(visitAmount(row))}` : row.place === 'home' ? ' · Charge pending' : ''}
                   </p>
@@ -258,12 +322,6 @@ function MobileAgenda({ dayRows, staffCols, staffFilter, setStaffFilter, canMove
 
 function DesktopBoard({ staffCols, dayRows, canMove, setMoving, onOpen, gridHeight, atToday, dayIsPast }) {
   const now = useMemo(() => new Date(), [dayRows, atToday, dayIsPast])
-  const pastCutoffMins = useMemo(() => {
-    if (dayIsPast) return (DAY_END_H - DAY_START_H) * 60
-    if (!atToday) return 0
-    return Math.max(0, Math.min((DAY_END_H - DAY_START_H) * 60, minutesFromDayStart(now)))
-  }, [atToday, dayIsPast, now])
-  const pastBandHeight = pastCutoffMins * PX_PER_MIN
   return (
     <div
       className="hidden lg:block rounded-2xl overflow-hidden"
@@ -298,20 +356,6 @@ function DesktopBoard({ staffCols, dayRows, canMove, setMoving, onOpen, gridHeig
                 height: gridHeight,
               }}
             >
-              {pastBandHeight > 0 && (
-                <div
-                  className="absolute left-0 right-0 z-[2] pointer-events-none"
-                  style={{
-                    top: 0,
-                    height: pastBandHeight,
-                    background: 'color-mix(in srgb, var(--card-bg) 55%, transparent)',
-                    backdropFilter: 'blur(5px)',
-                    WebkitBackdropFilter: 'blur(5px)',
-                    borderBottom: '1px dashed var(--border)',
-                  }}
-                  aria-hidden
-                />
-              )}
               <div
                 className="relative sticky left-0 z-10"
                 style={{
@@ -370,27 +414,20 @@ function DesktopBoard({ staffCols, dayRows, canMove, setMoving, onOpen, gridHeig
                     className="absolute left-0 right-0 pointer-events-none"
                     style={{ bottom: 0, borderBottom: '1px solid var(--border)', opacity: 0.65 }}
                   />
-                    {colRows.map(row => {
-                      const start = new Date(row.startsAt)
-                      const mins = minutesFromDayStart(start)
-                      const dur = Math.max(row.durationMinutes || 30, 20)
-                      if (mins + dur <= 0 || mins >= (DAY_END_H - DAY_START_H) * 60) return null
-                      const top = Math.max(mins, 0) * PX_PER_MIN + 2
-                      const height = Math.max(dur * PX_PER_MIN - 4, 36)
-                      const past = isPastSlot(row.startsAt, { atToday, dayIsPast, now })
+                    {packCards(colRows).map(({ row, top, height }) => {
+                      const past = isPastSlot(row, { atToday, dayIsPast, now })
                       const movable = !past && canMove && !['completed', 'billed', 'cancelled', 'no_show'].includes(row.status)
                       return (
                         <button
                           type="button"
                           key={row.id}
                           onClick={() => onOpen(row)}
-                          className={`absolute left-1.5 right-1.5 rounded-xl px-2.5 py-2 text-left overflow-hidden z-[1] ${movable ? 'transition-shadow hover:shadow-md' : ''}`}
+                          className={`absolute left-1.5 right-1.5 rounded-xl px-2.5 py-1.5 text-left overflow-hidden z-[1] ${movable ? 'transition-shadow hover:shadow-md' : ''}`}
                           style={{
                             top,
                             height,
                             background: row.place === 'home' ? '#ffedd5' : '#dbeafe',
                             border: `1px solid ${row.place === 'home' ? '#f97316' : '#2563eb'}`,
-                            ...(past ? pastGlass : {}),
                           }}
                           title={`${row.customerName} — ${row.serviceName}${past ? ' (past)' : ''}`}
                         >
@@ -403,7 +440,7 @@ function DesktopBoard({ staffCols, dayRows, canMove, setMoving, onOpen, gridHeig
                             <p className="text-[12.5px] font-semibold text-fg truncate leading-tight">
                               {(row.customerName || 'Guest').split(' ')[0]} — {row.serviceName}
                             </p>
-                            <p className="text-[11px] text-fg-muted mt-0.5 capitalize truncate">
+                            <p className="text-[12px] font-medium text-fg mt-0.5 capitalize truncate leading-tight">
                               {statusLabel(row.status)}
                             </p>
                           </div>
@@ -472,7 +509,7 @@ export default function CalendarPage() {
   }, [startIso, desk.salonId])
 
   const dayRows = useMemo(
-    () => (rows || []).filter(r => r.status !== 'cancelled'),
+    () => groupVisitRows((rows || []).filter(r => r.status !== 'cancelled')),
     [rows],
   )
 
@@ -624,8 +661,6 @@ export default function CalendarPage() {
         canMove={canMove}
         setMoving={setMoving}
         onOpen={openBilling}
-        atToday={atToday}
-        dayIsPast={dayIsPast}
       />
 
       <DesktopBoard

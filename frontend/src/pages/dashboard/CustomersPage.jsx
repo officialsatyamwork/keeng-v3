@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useSearchParams } from 'react-router-dom'
 import { Plus, X } from 'lucide-react'
 import { get, patch, post } from '../../lib/api'
@@ -16,9 +17,21 @@ const monthDay = value => {
   if (iso) return `${iso[2]}/${iso[3]}`
   return String(value)
 }
-const typeMonthDay = value => {
-  const digits = String(value).replace(/\D/g, '').slice(0, 4)
-  return digits.length > 2 ? `${digits.slice(0, 2)}/${digits.slice(2)}` : digits
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+const daysInMonth = month => [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][Number(month) - 1] || 31
+const splitMonthDay = value => {
+  const text = String(value || '')
+  const full = text.match(/^(\d{1,2})\/(\d{1,2})$/)
+  if (full) return [full[1].padStart(2, '0'), full[2].padStart(2, '0')]
+  const monthOnly = text.match(/^(\d{1,2})\/$/)
+  if (monthOnly) return [monthOnly[1].padStart(2, '0'), '']
+  const dayOnly = text.match(/^\/(\d{1,2})$/)
+  if (dayOnly) return ['', dayOnly[1].padStart(2, '0')]
+  return ['', '']
+}
+const completeMonthDay = value => {
+  const [month, day] = splitMonthDay(value)
+  return month && day ? `${month}/${day}` : null
 }
 
 function Field({ label, hint, children }) {
@@ -34,15 +47,33 @@ function Field({ label, hint, children }) {
 }
 
 function MonthDayInput({ value, onChange, className = 'input-field text-sm' }) {
+  const [month, day] = splitMonthDay(value)
+  const pick = (nextMonth, nextDay) => {
+    if (!nextMonth && !nextDay) {
+      onChange('')
+      return
+    }
+    const max = daysInMonth(nextMonth)
+    const safeDay = nextDay && Number(nextDay) > max ? String(max).padStart(2, '0') : nextDay
+    onChange(nextMonth && safeDay ? `${nextMonth}/${safeDay}` : nextMonth ? `${nextMonth}/` : `/${safeDay}`)
+  }
   return (
-    <input
-      className={className}
-      inputMode="numeric"
-      placeholder="MM/DD"
-      maxLength={5}
-      value={value}
-      onChange={e => onChange(typeMonthDay(e.target.value))}
-    />
+    <div className="grid grid-cols-2 gap-2">
+      <select className={className} value={month} onChange={e => pick(e.target.value, day)} aria-label="Month">
+        <option value="">Month</option>
+        {MONTHS.map((label, index) => {
+          const id = String(index + 1).padStart(2, '0')
+          return <option key={id} value={id}>{label}</option>
+        })}
+      </select>
+      <select className={className} value={day} onChange={e => pick(month, e.target.value)} aria-label="Day">
+        <option value="">Day</option>
+        {Array.from({ length: daysInMonth(month) }, (_, index) => {
+          const id = String(index + 1).padStart(2, '0')
+          return <option key={id} value={id}>{index + 1}</option>
+        })}
+      </select>
+    </div>
   )
 }
 
@@ -60,6 +91,7 @@ export default function CustomersPage() {
   const [filter, setFilter] = useState('all')
   const [file, setFile] = useState(null)
   const [visits, setVisits] = useState(null)
+  const [savePop, setSavePop] = useState(null)
 
   const load = useCallback(() => {
     if (!desk.salonId) return
@@ -93,9 +125,9 @@ export default function CustomersPage() {
         phone: form.phone || null,
         email: form.email || null,
         notes: form.notes || null,
-        dateOfBirth: form.dateOfBirth || null,
-        anniversaryOn: form.anniversaryOn || null,
-        specialOn: form.specialOn || null,
+        dateOfBirth: completeMonthDay(form.dateOfBirth),
+        anniversaryOn: completeMonthDay(form.anniversaryOn),
+        specialOn: completeMonthDay(form.specialOn),
         specialLabel: form.specialLabel.trim() || null,
         allergies: form.allergies.trim() || null,
         preferences: form.preferences.trim() || null,
@@ -149,24 +181,19 @@ export default function CustomersPage() {
       const saved = await patch(`/customers/${file.id}`, {
         notes: file.notes || null,
         ...(canShare ? { shareAcrossBranches: file.shareAcrossBranches !== false } : {}),
-        dateOfBirth: file.dateOfBirth || null,
-        anniversaryOn: file.anniversaryOn || null,
-        specialOn: file.specialOn || null,
+        dateOfBirth: completeMonthDay(file.dateOfBirth),
+        anniversaryOn: completeMonthDay(file.anniversaryOn),
+        specialOn: completeMonthDay(file.specialOn),
         specialLabel: file.specialLabel || null,
         allergies: file.allergies || null,
         preferences: file.preferences || null,
       })
-      setFile(current => ({
-        ...current,
-        ...saved,
-        dateOfBirth: monthDay(saved.dateOfBirth),
-        anniversaryOn: monthDay(saved.anniversaryOn),
-        specialOn: monthDay(saved.specialOn),
-        specialLabel: saved.specialLabel || '',
-      }))
+      closeFile()
       load()
+      setSavePop({ ok: true, title: 'Customer saved', text: 'This customer file is updated.' })
     } catch (err) {
-      setError(err.message)
+      const offline = !err?.status || /cannot reach the server/i.test(err?.message || '')
+      setSavePop({ ok: false, title: 'Customer not saved', text: offline ? 'Check internet and try again.' : (err.message || 'Try again.') })
     } finally {
       setSaving(false)
     }
@@ -291,10 +318,9 @@ export default function CustomersPage() {
                     />
                   </Field>
                 </div>
-                <Field label="Date of birth" hint="MM/DD, optional">
+                <Field label="Date of birth" hint="optional">
                   <MonthDayInput value={form.dateOfBirth} onChange={dateOfBirth => setForm(f => ({ ...f, dateOfBirth }))} />
                 </Field>
-                <p className="text-[12px] text-fg-muted">If they are comfortable sharing more dates</p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <Field label="Anniversary" hint="optional">
                     <MonthDayInput value={form.anniversaryOn} onChange={anniversaryOn => setForm(f => ({ ...f, anniversaryOn }))} />
@@ -379,16 +405,21 @@ export default function CustomersPage() {
                 Share this customer with other branches
               </label>
             )}
-            <label className="block text-[12px] text-fg-muted">Date of birth · MM/DD
-              <MonthDayInput className="input-field text-sm mt-1" value={file.dateOfBirth || ''} onChange={dateOfBirth => setFile(f => ({ ...f, dateOfBirth }))} />
+            <label className="block text-[12px] text-fg-muted">Date of birth
+              <div className="mt-1">
+                <MonthDayInput className="input-field text-sm" value={file.dateOfBirth || ''} onChange={dateOfBirth => setFile(f => ({ ...f, dateOfBirth }))} />
+              </div>
             </label>
-            <p className="text-[12px] text-fg-muted">If they are comfortable sharing more dates</p>
             <div className="grid grid-cols-2 gap-3">
               <label className="block text-[12px] text-fg-muted">Anniversary
-                <MonthDayInput className="input-field text-sm mt-1" value={file.anniversaryOn || ''} onChange={anniversaryOn => setFile(f => ({ ...f, anniversaryOn }))} />
+                <div className="mt-1">
+                  <MonthDayInput className="input-field text-sm" value={file.anniversaryOn || ''} onChange={anniversaryOn => setFile(f => ({ ...f, anniversaryOn }))} />
+                </div>
               </label>
               <label className="block text-[12px] text-fg-muted">Special date
-                <MonthDayInput className="input-field text-sm mt-1" value={file.specialOn || ''} onChange={specialOn => setFile(f => ({ ...f, specialOn }))} />
+                <div className="mt-1">
+                  <MonthDayInput className="input-field text-sm" value={file.specialOn || ''} onChange={specialOn => setFile(f => ({ ...f, specialOn }))} />
+                </div>
               </label>
             </div>
             <label className="block text-[12px] text-fg-muted">What is special
@@ -431,6 +462,45 @@ export default function CustomersPage() {
             />
           </form>
         </div>
+      )}
+      {savePop && createPortal(
+        <div
+          className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4"
+          onClick={() => setSavePop(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="customer-save-title"
+            onClick={e => e.stopPropagation()}
+            className="w-full max-w-sm rounded-xl p-5 space-y-4"
+            style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}
+          >
+            <div
+              className="w-10 h-10 rounded-full flex items-center justify-center text-[13px] font-semibold"
+              style={{
+                background: savePop.ok ? 'var(--success-soft)' : 'var(--danger-soft)',
+                color: savePop.ok ? 'var(--success)' : 'var(--danger)',
+              }}
+            >
+              {savePop.ok ? '✓' : '!'}
+            </div>
+            <div>
+              <h3 id="customer-save-title" className="text-[15px] font-semibold text-fg">{savePop.title}</h3>
+              <p className="text-[13px] text-fg-2 mt-1.5">{savePop.text}</p>
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                className="btn-primary px-4 py-2 rounded-lg text-[13px] font-medium"
+                onClick={() => setSavePop(null)}
+              >
+                OK
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body,
       )}
     </div>
   )
