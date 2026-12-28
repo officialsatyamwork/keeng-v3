@@ -11,12 +11,13 @@ from sqlalchemy import func, select
 
 from app.api.deps import DB, CurrentUser, client_ip
 from app.core.errors import AppError, Forbidden, NotFound
-from app.models import Appointment, Customer, Membership, Notice, Role, Salon, Service, Tenant, User
+from app.models import Appointment, Customer, Membership, Notice, Role, Salon, Service, ServiceCategory, StaffService, Tenant, User
 from app.schemas import Camel
 from app.services.access import accessible_salon_ids, require_role
 from app.services.audit import audit
 from app.services.entitlements import ensure_subscription, refresh_status
 from app.services.salon_reset import reset_salon_setup, salon_has_setup_before
+from app.services.staff_skills import grant_setup_skills
 from app.services.subscriptions import activate_trial_for_tenant
 
 router = APIRouter(prefix="/onboarding", tags=["onboarding"])
@@ -77,12 +78,24 @@ async def _staff_rows(db: DB, salon: Salon) -> list[dict]:
             .order_by(User.full_name)
         )
     ).all()
+    ids = [person.id for person in people]
+    skill_rows = (
+        await db.execute(
+            select(StaffService.user_id, StaffService.service_id)
+            .join(Service, Service.id == StaffService.service_id)
+            .where(StaffService.user_id.in_(ids or []), Service.salon_id == salon.id)
+        )
+    ).all() if ids else []
+    skill_map: dict = {person.id: [] for person in people}
+    for user_id, service_id in skill_rows:
+        skill_map[user_id].append(str(service_id))
     return [
         {
             "id": str(person.id),
             "fullName": person.full_name,
             "phone": person.phone,
             "role": person.role.value,
+            "serviceIds": skill_map.get(person.id, []),
         }
         for person in people
     ]
@@ -105,6 +118,24 @@ async def _customer_rows(db: DB, salon: Salon) -> list[dict]:
     ]
 
 
+async def _category_rows(db: DB, salon: Salon) -> list[dict]:
+    rows = (
+        await db.scalars(
+            select(ServiceCategory)
+            .where(ServiceCategory.salon_id == salon.id, ServiceCategory.is_active.is_(True))
+            .order_by(ServiceCategory.sort_order, ServiceCategory.name)
+        )
+    ).all()
+    return [
+        {
+            "id": str(row.id),
+            "name": row.name,
+            "sortOrder": row.sort_order,
+        }
+        for row in rows
+    ]
+
+
 async def _service_rows(db: DB, salon: Salon) -> list[dict]:
     rows = (
         await db.scalars(
@@ -121,6 +152,7 @@ async def _service_rows(db: DB, salon: Salon) -> list[dict]:
             "price": float(row.price),
             "category": row.category,
             "categoryId": str(row.category_id) if row.category_id else None,
+            "forWhom": row.for_whom or "all",
         }
         for row in rows
     ]
@@ -169,6 +201,7 @@ async def _has_demo_data(db: DB, salon: Salon) -> bool:
 
 async def _payload(db: DB, user: User) -> dict:
     salon = await _salon_for(db, user)
+    await grant_setup_skills(db, salon)
     tenant = await db.get(Tenant, user.tenant_id)
     sub = await ensure_subscription(db, tenant) if tenant else None
     status = refresh_status(sub) if sub else None
@@ -181,6 +214,7 @@ async def _payload(db: DB, user: User) -> dict:
         "staff": await _staff_rows(db, salon),
         "customers": await _customer_rows(db, salon),
         "services": await _service_rows(db, salon),
+        "categories": await _category_rows(db, salon),
         "demoAppointment": await _demo_appointment(db, salon),
         "hasDemoData": await _has_demo_data(db, salon),
         "termsAccepted": user.terms_accepted_at is not None,

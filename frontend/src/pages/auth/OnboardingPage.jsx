@@ -5,11 +5,12 @@ import logoBlack from '../../assets/logo-blacks.png'
 import CatalogueSetup from '../../components/catalogue/CatalogueSetup'
 import SearchSelect from '../../components/ui/SearchSelect'
 import ServicePicker from '../../components/ui/ServicePicker'
-import { get, patch, post } from '../../lib/api'
+import { get, patch, post, put } from '../../lib/api'
 import { needsSalonOnboarding, ONBOARDING_STEPS } from '../../lib/onboarding'
 import { deskPath } from '../../lib/paths'
 import { slotClosedLabel } from '../../lib/slots'
 import { useAuth } from '../../store/auth'
+import { categoryShortName } from '../../data/serviceCatalogue'
 import { inr, linePayable } from '../dashboard/useDeskSalon.jsx'
 
 const field = {
@@ -69,6 +70,63 @@ const withVisitNote = (visitId, notes) => {
   return body ? `__visit:${visitId}__\n${body}` : `__visit:${visitId}__`
 }
 
+const emptyStaff = () => ({ fullName: '', phone: '', role: 'staff', expertise: 'all', serviceIds: [], categoryIds: [] })
+
+function selectedCategories(categories, services) {
+  const rows = [...(categories || [])]
+  const seen = new Set(rows.map(cat => String(cat.id)))
+  for (const service of services || []) {
+    const id = String(service.categoryId || '')
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    rows.push({ id: service.categoryId, name: service.category || 'Other' })
+  }
+  return rows
+}
+
+function categoryIdsFromServices(serviceIds, services) {
+  const wanted = new Set((serviceIds || []).map(String))
+  const ids = []
+  for (const service of services || []) {
+    if (!wanted.has(String(service.id)) || !service.categoryId) continue
+    const id = String(service.categoryId)
+    if (!ids.includes(id)) ids.push(id)
+  }
+  return ids
+}
+
+function expertiseServiceIds(form, services) {
+  const rows = services || []
+  if (form.expertise === 'women') return rows.filter(row => row.forWhom !== 'men').map(row => row.id)
+  if (form.expertise === 'men') return rows.filter(row => row.forWhom !== 'women').map(row => row.id)
+  if (form.expertise === 'custom') {
+    const categoryIds = (form.categoryIds || []).map(String)
+    if (categoryIds.length) {
+      return rows.filter(row => categoryIds.includes(String(row.categoryId))).map(row => row.id)
+    }
+    return (form.serviceIds || []).filter(id => rows.some(row => String(row.id) === String(id)))
+  }
+  return rows.map(row => row.id)
+}
+
+function expertiseLabel(person, services, categories) {
+  const ids = (person.serviceIds || []).map(String)
+  const rows = services || []
+  if (!ids.length || ids.length === rows.length) return 'All services'
+  const picked = rows.filter(row => ids.includes(String(row.id)))
+  const cats = selectedCategories(categories, rows)
+  const covered = cats.filter(cat => {
+    const inCat = rows.filter(row => String(row.categoryId) === String(cat.id) || (!row.categoryId && row.category === cat.name))
+    return inCat.length > 0 && inCat.every(row => ids.includes(String(row.id)))
+  })
+  const coveredIds = new Set(covered.flatMap(cat => rows.filter(row => String(row.categoryId) === String(cat.id) || (!row.categoryId && row.category === cat.name)).map(row => String(row.id))))
+  if (covered.length && picked.every(row => coveredIds.has(String(row.id)))) {
+    return covered.map(cat => categoryShortName(cat.name)).join(', ')
+  }
+  const names = picked.map(row => row.name)
+  return names.length ? names.join(', ') : 'All services'
+}
+
 const emptyBook = () => ({
   customerId: '',
   serviceId: '',
@@ -110,7 +168,7 @@ export default function OnboardingPage() {
   const [customers, setCustomers] = useState([])
   const [services, setServices] = useState([])
   const [demoAppointment, setDemoAppointment] = useState(null)
-  const [staffForm, setStaffForm] = useState({ fullName: '', phone: '', role: 'staff' })
+  const [staffForm, setStaffForm] = useState(emptyStaff)
   const [customerForm, setCustomerForm] = useState({ fullName: '', phone: '' })
   const [book, setBook] = useState(emptyBook)
   const [bookStep, setBookStep] = useState(1)
@@ -139,12 +197,15 @@ export default function OnboardingPage() {
     setStaff(data.staff || [])
     setCustomers(data.customers || [])
     setServices(data.services || [])
+    setCategories(data.categories || [])
     setDemoAppointment(data.demoAppointment || null)
     if (!restore) return
     const draft = data.draft || {}
     if (draft.staffForm) {
       const role = draft.staffForm.role === 'employee' ? 'staff' : (draft.staffForm.role || 'staff')
-      setStaffForm(f => ({ ...f, ...draft.staffForm, role }))
+      const serviceIds = draft.staffForm.serviceIds || []
+      const categoryIds = draft.staffForm.categoryIds || categoryIdsFromServices(serviceIds, data.services || [])
+      setStaffForm(f => ({ ...f, ...draft.staffForm, role, expertise: draft.staffForm.expertise || 'all', serviceIds, categoryIds }))
     }
     if (draft.customerForm) setCustomerForm(f => ({ ...f, ...draft.customerForm }))
     if (draft.book) {
@@ -172,6 +233,15 @@ export default function OnboardingPage() {
     if (!ready) return
     queueSave(step, { staffForm, customerForm, book, accepted })
   }, [ready, step, staffForm, customerForm, book, accepted, queueSave])
+
+  useEffect(() => {
+    if (!ready || (step !== 4 && step !== 6) || !salon?.id) return undefined
+    let cancelled = false
+    get('/onboarding')
+      .then(data => { if (!cancelled) applyState(data) })
+      .catch(err => { if (!cancelled) setError(err.message) })
+    return () => { cancelled = true }
+  }, [ready, step, salon?.id, applyState])
 
   useEffect(() => {
     if (step !== 6 || !salon?.id) return
@@ -253,37 +323,73 @@ export default function OnboardingPage() {
     setError('')
     setStep(next)
     await persist(next, { staffForm, customerForm, book, accepted })
+    if (next === 4 || next === 6) {
+      try {
+        applyState(await get('/onboarding'))
+      } catch (err) {
+        setError(err.message)
+      }
+    }
   }
 
-  const saveStaff = async () => {
+  const saveStaff = async ({ stay = false } = {}) => {
     const name = staffForm.fullName.trim()
     const phone = staffForm.phone.replace(/\D/g, '')
-    if (!name) { setError('Enter the staff name'); return }
-    if (!/^\d{10}$/.test(phone)) { setError('Enter a 10-digit phone number'); return }
+    if (!name) { setError('Enter the staff name'); return false }
+    if (!/^\d{10}$/.test(phone)) { setError('Enter a 10-digit phone number'); return false }
+    const role = staffForm.role === 'employee' ? 'staff' : staffForm.role
+    const serviceIds = expertiseServiceIds(staffForm, services)
+    if (role !== 'manager' && staffForm.expertise === 'custom' && !(staffForm.categoryIds || []).length) {
+      setError('Pick the categories this person can do, or choose All services')
+      return false
+    }
+    if (role !== 'manager' && staffForm.expertise === 'custom' && !serviceIds.length) {
+      setError('Those categories have no services yet. Add services, or choose All services')
+      return false
+    }
     setBusy(true)
     setError('')
     try {
       const existing = staff.find(row => row.phone === phone)
+      let staffId = existing?.id
       if (existing) {
-        await patch(`/users/${existing.id}`, { fullName: name, phone, role: staffForm.role === 'employee' ? 'staff' : staffForm.role })
+        await patch(`/users/${existing.id}`, { fullName: name, phone, role })
       } else {
-        await post('/users', {
+        const created = await post('/users', {
           fullName: name,
           phone,
-          role: staffForm.role === 'employee' ? 'staff' : staffForm.role,
+          role,
           salonIds: [salon.id],
           onboarding: true,
           sendInvite: false,
         })
+        staffId = created.id
+      }
+      if (role !== 'manager' && staffId) {
+        await put(`/staff/${staffId}/skills`, { salonId: salon.id, serviceIds })
       }
       const data = await get('/onboarding')
       applyState(data)
+      setStaffForm(emptyStaff())
+      if (stay) return true
       await go(5)
+      return true
     } catch (err) {
       setError(err.message)
+      return false
     } finally {
       setBusy(false)
     }
+  }
+
+  const continueFromStaff = async () => {
+    const name = staffForm.fullName.trim()
+    const phone = staffForm.phone.replace(/\D/g, '')
+    if (name || phone) {
+      await saveStaff({ stay: false })
+      return
+    }
+    await go(5)
   }
 
   const addCustomer = async () => {
@@ -497,17 +603,17 @@ export default function OnboardingPage() {
           ) : step === 4 ? (
             <>
               <h1 className="type-h1 mb-1" style={{ color: '#0A0A0A' }}>Add Staff</h1>
-              <p className="type-body mb-1 sm:mb-2" style={{ color: '#5C5C5A' }}>Add 1 staff member now. You can add more later.</p>
+              <p className="type-body mb-1 sm:mb-2" style={{ color: '#5C5C5A' }}>Add staff now. You can add more here, or later.</p>
               <p className="text-[12px] mb-3 sm:mb-5" style={{ color: '#5C5C5A' }}>Estimated time: 1 minute</p>
               {staff.length > 0 && (
                 <div className="rounded-2xl p-4 mb-4" style={{ background: '#FAFAF9', border: '1px solid rgba(10,10,10,0.08)' }}>
                   <p className="text-[12px] font-medium mb-2" style={{ color: '#5C5C5A' }}>Already added</p>
                   {staff.map(row => (
-                    <p key={row.id} className="text-[14px]" style={{ color: '#0A0A0A' }}>{row.fullName} · {row.phone} · {row.role}</p>
+                    <p key={row.id} className="text-[14px]" style={{ color: '#0A0A0A' }}>{row.fullName} · {row.phone} · {row.role} · {expertiseLabel(row, services, categories)}</p>
                   ))}
                 </div>
               )}
-              <div className="grid gap-3 sm:grid-cols-3 mb-4">
+              <div className="grid gap-3 sm:grid-cols-3 mb-3">
                 <label className="block">
                   <span className="text-[12px] font-medium" style={{ color: '#0A0A0A' }}>Staff Name</span>
                   <input style={field} className="mt-1.5" value={staffForm.fullName} onChange={e => setStaffForm(f => ({ ...f, fullName: e.target.value }))} />
@@ -523,13 +629,66 @@ export default function OnboardingPage() {
                   </select>
                 </label>
               </div>
+              {staffForm.role !== 'manager' && (
+                <div className="mb-4">
+                  <span className="text-[12px] font-medium" style={{ color: '#0A0A0A' }}>Expertise</span>
+                  <p className="text-[11px] mt-0.5 mb-1.5" style={{ color: '#5C5C5A' }}>Optional. Pick the categories this person does. All services is used if you leave this as All.</p>
+                  <div className="flex flex-wrap gap-2 mb-2">
+                    {[
+                      ['all', 'All services'],
+                      ['women', 'Women only'],
+                      ['men', 'Men only'],
+                      ['custom', 'Pick categories'],
+                    ].map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setStaffForm(f => ({ ...f, expertise: id, serviceIds: id === 'custom' ? f.serviceIds : [] }))}
+                        className="px-3 py-1.5 rounded-full text-[12px] font-medium"
+                        style={staffForm.expertise === id
+                          ? { background: '#1A1A1A', color: '#fff' }
+                          : { background: '#F5F5F4', color: '#0A0A0A', border: '1px solid rgba(10,10,10,0.12)' }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  {staffForm.expertise === 'custom' && (
+                    <div className="rounded-2xl p-3 max-h-48 overflow-y-auto" style={{ background: '#FAFAF9', border: '1px solid rgba(10,10,10,0.08)' }}>
+                      {selectedCategories(categories, services).length === 0 && <p className="text-[12px]" style={{ color: '#5C5C5A' }}>Select catalogue categories first.</p>}
+                      {selectedCategories(categories, services).map(category => {
+                        const on = (staffForm.categoryIds || []).some(id => String(id) === String(category.id))
+                        const count = services.filter(row => String(row.categoryId) === String(category.id) || (!row.categoryId && row.category === category.name)).length
+                        return (
+                          <label key={category.id} className="flex items-center gap-2 py-1 text-[13px]" style={{ color: '#0A0A0A' }}>
+                            <input
+                              type="checkbox"
+                              checked={on}
+                              onChange={() => setStaffForm(f => {
+                                const ids = f.categoryIds || []
+                                const next = on ? ids.filter(id => String(id) !== String(category.id)) : [...ids, category.id]
+                                return { ...f, categoryIds: next }
+                              })}
+                            />
+                            <span>{categoryShortName(category.name)}</span>
+                            <span className="text-[11px]" style={{ color: '#5C5C5A' }}>{count} {count === 1 ? 'service' : 'services'}</span>
+                          </label>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
               {error && <p className="text-[13px] rounded-xl px-3 py-2.5 mb-3" style={{ color: '#B42318', background: 'rgba(180,35,24,0.08)' }}>{error}</p>}
               <div className="flex flex-col sm:flex-row gap-2">
                 <button type="button" onClick={() => go(3)} className="type-label flex-1" style={ghostBtn}>Back</button>
                 <button type="button" onClick={() => go(5)} className="type-label flex-1" style={ghostBtn}>Skip for now</button>
-                <button type="button" onClick={saveStaff} disabled={busy} className="type-label flex-[1.4] flex items-center justify-center gap-2" style={{ ...primaryBtn, opacity: busy ? 0.7 : 1 }}>
+                <button type="button" onClick={() => saveStaff({ stay: true })} disabled={busy} className="type-label flex-1" style={ghostBtn}>
+                  Save and add another
+                </button>
+                <button type="button" onClick={continueFromStaff} disabled={busy} className="type-label flex-[1.4] flex items-center justify-center gap-2" style={{ ...primaryBtn, opacity: busy ? 0.7 : 1 }}>
                   {busy && <Loader2 size={15} className="animate-spin" />}
-                  Save and continue
+                  {staff.length > 0 && !staffForm.fullName.trim() && !staffForm.phone ? 'Continue' : 'Save and continue'}
                 </button>
               </div>
             </>

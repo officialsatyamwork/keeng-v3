@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from tests.conftest import API, auth, grant_skills, last_token_from_email
+from tests.conftest import API, auth, last_token_from_email
 from tests.test_plans import _master
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -116,7 +116,6 @@ async def test_new_platform_salon_waits_for_trial_and_onboarding_writes(client):
         },
     )
     assert service.status_code == 201, service.text
-    await grant_skills(client, headers, owner["salonId"], staff.json()["id"], [service.json()["id"]])
 
     starts = (datetime.now(UTC) + timedelta(days=1)).replace(hour=6, minute=30, second=0, microsecond=0)
     booked = await client.post(
@@ -159,7 +158,6 @@ async def test_new_platform_salon_waits_for_trial_and_onboarding_writes(client):
         },
     )
     assert second.status_code == 201, second.text
-    await grant_skills(client, headers, owner["salonId"], staff.json()["id"], [service.json()["id"], second.json()["id"]])
     booked_second = await client.post(
         f"{API}/appointments",
         headers=headers,

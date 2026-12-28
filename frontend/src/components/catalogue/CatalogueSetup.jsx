@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, FolderPlus, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { del, get, patch, post } from '../../lib/api'
 import { categoryIcon, categoryShortName, inferForWhom } from '../../data/serviceCatalogue'
@@ -54,6 +54,7 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
   const [editing, setEditing] = useState(null)
   const [form, setForm] = useState(emptyService)
   const [categoryName, setCategoryName] = useState('')
+  const priceRef = useRef(null)
 
   const load = useCallback(async () => {
     if (!salonId) return
@@ -74,6 +75,15 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
   }, [salonId])
 
   useEffect(() => { load() }, [load])
+
+  useEffect(() => {
+    if (!serviceOpen) return undefined
+    const id = requestAnimationFrame(() => {
+      priceRef.current?.focus()
+      priceRef.current?.select()
+    })
+    return () => cancelAnimationFrame(id)
+  }, [serviceOpen])
 
   const salonNames = useMemo(
     () => new Set((services || []).map(row => String(row.name || '').trim().toLowerCase())),
@@ -525,12 +535,14 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
             <div className="grid grid-cols-2 gap-2 sm:gap-3">
               <Field label="Price" hint={form.gstIncluded ? '₹ including GST' : '₹ excluding GST'}>
                 <input
+                  ref={priceRef}
                   className={`input-field w-full${priceError ? ' input-error' : ''}`}
                   type="number"
                   min="0"
                   value={form.price}
                   placeholder="Enter price"
                   aria-invalid={priceError}
+                  autoFocus
                   onChange={e => {
                     setForm({ ...form, price: e.target.value })
                     if (priceError) setPriceError(false)

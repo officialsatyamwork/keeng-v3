@@ -111,6 +111,7 @@ from app.services.customers import (
 )
 from app.services.hours import salon_closed, salon_hours, salon_zone, visit_within_hours
 from app.services.notices import announce_visit, visit_event
+from app.services.staff_skills import grant_new_service_to_all_rounders, grant_setup_skills
 
 router = APIRouter(tags=["bookings"])
 public_router = APIRouter(prefix="/public", tags=["public"])
@@ -967,6 +968,8 @@ async def create_service(body: ServiceIn, user: CurrentUser, db: DB) -> ServiceO
     )
     db.add(row)
     await db.flush()
+    await grant_setup_skills(db, salon)
+    await grant_new_service_to_all_rounders(db, salon, row.id)
     return await _service_out(row)
 
 
@@ -1023,6 +1026,7 @@ async def install_sample_catalogue(
     salon = await ensure_salon_access(db, user, salon_id)
     categories_created = 0
     services_created = 0
+    created_services: list[Service] = []
     for pack in SAMPLE_CATALOGUE:
         cat = await db.scalar(
             select(ServiceCategory).where(
@@ -1065,23 +1069,26 @@ async def install_sample_catalogue(
             key = name.lower()
             if key in existing_names or key in salon_names:
                 continue
-            db.add(
-                Service(
-                    tenant_id=salon.tenant_id,
-                    salon_id=salon.id,
-                    category_id=cat.id,
-                    name=name,
-                    category=cat.name,
-                    duration_minutes=duration,
-                    price=price,
-                    gst_rate=SERVICE_GST_RATE,
-                    for_whom=infer_for_whom(name, cat.name),
-                    is_active=True,
-                )
+            row = Service(
+                tenant_id=salon.tenant_id,
+                salon_id=salon.id,
+                category_id=cat.id,
+                name=name,
+                category=cat.name,
+                duration_minutes=duration,
+                price=price,
+                gst_rate=SERVICE_GST_RATE,
+                for_whom=infer_for_whom(name, cat.name),
+                is_active=True,
             )
+            db.add(row)
+            created_services.append(row)
             services_created += 1
             salon_names.add(key)
     await db.flush()
+    await grant_setup_skills(db, salon)
+    for row in created_services:
+        await grant_new_service_to_all_rounders(db, salon, row.id)
     return CatalogueInstallOut(categories_created=categories_created, services_created=services_created)
 
 
@@ -2044,6 +2051,7 @@ async def _open_slots(
         visit_services.append(extra)
     if place == "home":
         _assert_home_services(visit_services)
+    await grant_setup_skills(db, salon)
     if staff_user_id:
         people = [await _assert_staff(db, salon, staff_user_id)]
     else:
@@ -2170,6 +2178,7 @@ async def create_appointment(body: AppointmentIn, user: CurrentUser, db: DB) -> 
     staff_id = body.staff_user_id
     if staff_id is None:
         raise Conflict("Choose who will do this service", code="staff_required")
+    await grant_setup_skills(db, salon)
     await _assert_staff(db, salon, staff_id)
     for row in services:
         await _assert_can_do(db, staff_id, row.id)
@@ -3159,6 +3168,7 @@ async def public_catalogue_book(group_hex: str, body: PublicBookingIn, db: DB) -
     starts = _aware(body.starts_at)
     if starts <= datetime.now(UTC):
         raise Conflict("That time has already passed", code="time_passed")
+    await grant_setup_skills(db, salon)
     staff = await _assert_staff(db, salon, body.staff_user_id)
     for service in services:
         await _assert_can_do(db, staff.id, service.id)

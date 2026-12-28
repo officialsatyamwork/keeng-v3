@@ -24,6 +24,7 @@ from app.services.audit import audit
 from app.services.ids import allocate_user_hex, ensure_full_user_hex, normalize_hex_query, role_kind
 from app.services.phones import apply_owner_phone_to_salons
 from app.services.salon_reset import reset_salon_setup, salon_has_super_admin
+from app.services.staff_skills import grant_setup_skills_for_salon_id
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -373,6 +374,8 @@ async def create_user(body: UserCreateIn, actor: CurrentUser, request: Request, 
                 existing_phone.role = role
                 existing_phone.job_title = body.job_title or role.value.replace("_", " ").title()
                 await db.flush()
+                if salon_ids:
+                    await grant_setup_skills_for_salon_id(db, salon_ids[0])
                 return await _to_out(db, existing_phone)
     existing = await db.scalar(select(User).where(func.lower(User.email) == email))
     if role == Role.super_admin:
@@ -440,6 +443,9 @@ async def create_user(body: UserCreateIn, actor: CurrentUser, request: Request, 
         action = "user.create"
 
     db.add_all([Membership(user_id=user.id, salon_id=sid, granted_by_id=actor.id) for sid in salon_ids])
+    if onboarding and salon_ids:
+        await db.flush()
+        await grant_setup_skills_for_salon_id(db, salon_ids[0])
     if role == Role.super_admin:
         await apply_owner_phone_to_salons(db, salon_ids, user.phone)
     raw = await tokens.issue_one_time_token(db, user, TokenPurpose.invite) if send_invite else None
