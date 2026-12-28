@@ -8,7 +8,7 @@ import DataTable from '../../components/ui/DataTable'
 import { SalonPicker, inr, useDeskSalon } from './useDeskSalon.jsx'
 import { displayName, sourceLabel } from '../../lib/sources'
 
-const empty = { fullName: '', phone: '', email: '', notes: '', dateOfBirth: '', anniversaryOn: '', specialOn: '', specialLabel: '', allergies: '', preferences: '' }
+const empty = { fullName: '', phone: '', email: '', gender: '', notes: '', dateOfBirth: '', anniversaryOn: '', specialOn: '', specialLabel: '', allergies: '', preferences: '' }
 const when = value => {
   if (!value) return '—'
   const at = new Date(value)
@@ -174,6 +174,7 @@ export default function CustomersPage() {
         fullName: form.fullName.trim(),
         phone: form.phone || null,
         email: form.email || null,
+        gender: form.gender || null,
         notes: form.notes || null,
         dateOfBirth: completeMonthDay(form.dateOfBirth),
         anniversaryOn: completeMonthDay(form.anniversaryOn),
@@ -230,6 +231,7 @@ export default function CustomersPage() {
     try {
       const saved = await patch(`/customers/${file.id}`, {
         notes: file.notes || null,
+        gender: file.gender || null,
         ...(canShare ? { shareAcrossBranches: file.shareAcrossBranches !== false } : {}),
         dateOfBirth: completeMonthDay(file.dateOfBirth),
         anniversaryOn: completeMonthDay(file.anniversaryOn),
@@ -256,7 +258,8 @@ export default function CustomersPage() {
         <SalonPicker {...desk} />
         {['all', 'recent', 'due', 'birthday'].map(key => (
           <button key={key} onClick={() => setFilter(key)}
-            className={`px-3 py-1.5 rounded-lg text-sm capitalize ${filter === key ? 'bg-violet-600 text-white' : 'glass text-fg-2'}`}>
+            className={`px-3 py-1.5 rounded-lg text-sm capitalize ${filter === key ? '' : 'glass text-fg-2'}`}
+            style={filter === key ? { background: 'var(--text-primary)', color: 'var(--invert-text, #fff)' } : undefined}>
             {key === 'due' ? 'Due back' : key === 'recent' ? 'Seen this week' : key === 'birthday' ? 'Birthday soon' : 'All'}
           </button>
         ))}
@@ -368,6 +371,23 @@ export default function CustomersPage() {
                     />
                   </Field>
                 </div>
+                <Field label="Client" hint="optional">
+                  <div className="flex flex-wrap gap-2">
+                    {[['women', 'Women'], ['men', 'Men']].map(([id, label]) => (
+                      <button
+                        type="button"
+                        key={id}
+                        onClick={() => setForm(f => ({ ...f, gender: f.gender === id ? '' : id }))}
+                        className="px-3 h-8 rounded-full text-[12px] font-semibold"
+                        style={form.gender === id
+                          ? { background: 'var(--text-primary)', color: 'var(--invert-text, #fff)' }
+                          : { background: 'var(--card-bg)', border: '1px solid var(--border)', color: 'var(--text-primary)' }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </Field>
                 <Field label="Date of birth" hint="optional">
                   <MonthDayInput value={form.dateOfBirth} onChange={dateOfBirth => setForm(f => ({ ...f, dateOfBirth }))} />
                 </Field>
@@ -455,6 +475,24 @@ export default function CustomersPage() {
                 Share this customer with other branches
               </label>
             )}
+            <div>
+              <p className="text-[12px] text-fg-muted">Client</p>
+              <div className="flex flex-wrap gap-2 mt-1">
+                {[['women', 'Women'], ['men', 'Men']].map(([id, label]) => (
+                  <button
+                    type="button"
+                    key={id}
+                    onClick={() => setFile(f => ({ ...f, gender: f.gender === id ? '' : id }))}
+                    className="px-3 h-8 rounded-full text-[12px] font-semibold"
+                    style={file.gender === id
+                      ? { background: 'var(--text-primary)', color: 'var(--invert-text, #fff)' }
+                      : { background: 'var(--card-bg)', border: '1px solid var(--border)', color: 'var(--text-primary)' }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <label className="block text-[12px] text-fg-muted">Date of birth
               <div className="mt-1">
                 <MonthDayInput className="input-field text-sm" value={file.dateOfBirth || ''} onChange={dateOfBirth => setFile(f => ({ ...f, dateOfBirth }))} />

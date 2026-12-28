@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
-import { Check, ChevronDown, Loader2, Lock, Plus, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, Loader2, Lock, Plus, X } from 'lucide-react'
 import { del, download, get, patch, post, put } from '../../lib/api'
 import DataTable from '../../components/ui/DataTable'
 import SearchSelect from '../../components/ui/SearchSelect'
 import useDismiss from '../../hooks/useDismiss'
 import { ROLE_LABELS, useAuth } from '../../store/auth'
+import { categoryShortName } from '../../data/serviceCatalogue'
 import { SalonPicker, inr, useDeskSalon } from './useDeskSalon.jsx'
 
 function ProLock({ message }) {
@@ -40,31 +41,114 @@ const SKILL_EXTRAS = [
   { value: 'expert', label: 'Expert' },
   { value: 'other', label: 'Other' },
 ]
-const emptyInvite = { fullName: '', email: '', phone: '', jobTitle: '', role: 'staff', skills: [], giveLogin: false }
+const emptyInvite = { fullName: '', email: '', phone: '', jobTitle: '', role: 'staff', skills: [], audience: 'all', giveLogin: false }
+const CLIENT_CHOICES = [
+  { value: 'women', label: 'Women' },
+  { value: 'men', label: 'Men' },
+  { value: 'all', label: 'Both' },
+]
 const localStaffEmail = email => String(email || '').toLowerCase().endsWith('@staff.keeng.local')
 
+function activeServices(services) {
+  return (services || []).filter(service => service.isActive !== false)
+}
+
+function staffSkillGroups(row, services) {
+  const ids = new Set((row.serviceIds || []).map(String))
+  const rows = activeServices(services)
+  if (!ids.size) return []
+  if (rows.length && rows.every(service => ids.has(String(service.id)))) {
+    return [{
+      id: 'all',
+      name: 'All services',
+      assigned: rows,
+      total: rows.length,
+      services: rows,
+    }]
+  }
+  const groups = []
+  const seen = new Set()
+  for (const service of rows) {
+    const id = categoryKey(service)
+    if (seen.has(id)) continue
+    seen.add(id)
+    const inCategory = rows.filter(item => categoryKey(item) === id)
+    const assigned = inCategory.filter(item => ids.has(String(item.id)))
+    if (!assigned.length) continue
+    groups.push({
+      id,
+      name: categoryShortName(service.category || 'Other'),
+      assigned,
+      total: inCategory.length,
+      services: inCategory,
+    })
+  }
+  return groups
+}
+
+function skillGroupLabel(group) {
+  const count = group.assigned.length
+  if (count === group.total) return `${group.name} · ${count}`
+  return `${group.name} · ${count} of ${group.total}`
+}
+
 function staffSkillLabels(row, services) {
-  const names = (services || [])
-    .filter(service => (row.serviceIds || []).map(String).includes(String(service.id)))
-    .map(service => service.name)
   const extras = SKILL_EXTRAS
     .filter(option => (row.skillTags || []).includes(option.value))
     .map(option => option.label)
-  return [...names, ...extras]
+  const labels = staffSkillGroups(row, services).map(skillGroupLabel)
+  return [...labels, ...extras]
 }
 
-function SkillMultiSelect({ services, value, onChange }) {
+function staffClientLabel(row) {
+  if (row?.clientAudience === 'women') return 'Women'
+  if (row?.clientAudience === 'men') return 'Men'
+  return 'Both'
+}
+
+function salonCategories(services) {
+  const rows = []
+  const seen = new Set()
+  for (const service of services || []) {
+    if (service.isActive === false) continue
+    const id = String(service.categoryId || service.category || 'other')
+    if (seen.has(id)) continue
+    seen.add(id)
+    rows.push({ id, name: service.category || 'Other' })
+  }
+  return rows
+}
+
+function categoryKey(service) {
+  return String(service.categoryId || service.category || 'other')
+}
+
+function serviceIdsForCategories(categoryIds, services) {
+  const wanted = new Set((categoryIds || []).map(String))
+  return (services || [])
+    .filter(row => row.isActive !== false && wanted.has(categoryKey(row)))
+    .map(row => row.id)
+}
+
+function audienceForSave(audience, serviceIds, services) {
+  if (audience === 'women' || audience === 'men') return audience
+  const activeIds = (services || []).filter(row => row.isActive !== false).map(row => String(row.id))
+  const chosen = new Set((serviceIds || []).map(String))
+  if (activeIds.length && activeIds.every(id => chosen.has(id))) return 'all'
+  return 'custom'
+}
+
+function SkillMultiSelect({ services, value, audience = 'all', onChange, onAudienceChange }) {
   const [open, setOpen] = useState(false)
   const [menuStyle, setMenuStyle] = useState(null)
   const rootRef = useRef(null)
   const menuRef = useRef(null)
   useDismiss(rootRef, open, () => setOpen(false), menuRef)
   const selected = new Set((value || []).map(String))
-  const options = [
-    ...(services || []).filter(row => row.isActive !== false).map(row => ({ value: String(row.id), label: row.name })),
-    ...SKILL_EXTRAS,
-  ]
-  const labels = options.filter(option => selected.has(String(option.value))).map(option => option.label)
+  const categories = salonCategories(services)
+  const options = categories.map(category => ({ value: category.id, label: categoryShortName(category.name) }))
+  const audienceLabel = CLIENT_CHOICES.find(option => option.value === (audience === 'women' || audience === 'men' ? audience : 'all'))?.label || 'Both'
+  const labels = [...options.filter(option => selected.has(String(option.value))).map(option => option.label), audienceLabel]
 
   const placeMenu = () => {
     const el = rootRef.current
@@ -116,35 +200,237 @@ function SkillMultiSelect({ services, value, onChange }) {
         onClick={() => setOpen(current => !current)}
         className="input-field w-full text-left flex items-center justify-between text-sm gap-2"
       >
-        <span className={`truncate ${labels.length ? 'text-fg' : 'text-fg-muted'}`}>
-          {labels.length ? labels.join(', ') : 'Select services'}
+        <span className={`truncate ${selected.size ? 'text-fg' : 'text-fg-muted'}`}>
+          {selected.size ? labels.join(', ') : 'Select categories'}
         </span>
         <ChevronDown size={14} className={`text-fg-muted flex-shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && menuStyle && createPortal(
         <div
           ref={menuRef}
-          className="rounded-xl p-2 space-y-0.5 overflow-y-auto"
+          className="rounded-2xl p-3 overflow-y-auto"
           style={{
             ...menuStyle,
             background: 'var(--panel)',
             border: '1px solid var(--border)',
-            boxShadow: '0 12px 32px rgba(0,0,0,.18)',
+            boxShadow: '0 10px 28px rgba(0,0,0,.12)',
           }}
         >
-          {options.map(option => {
-            const on = selected.has(String(option.value))
-            return (
-              <button
-                type="button"
-                key={option.value}
-                onClick={() => toggle(option.value)}
-                className={`w-full text-left px-2.5 py-2 rounded-lg text-sm flex items-center justify-between gap-2 ${on ? 'font-semibold' : 'text-fg'}`}
-                style={on ? { background: 'var(--brand)', color: 'var(--invert-text, #fff)' } : undefined}
+          <p className="px-0.5 mb-2 text-[11px] font-semibold uppercase tracking-wide text-fg-muted">Categories</p>
+          <div className="flex flex-wrap gap-1.5">
+            {options.map(option => {
+              const on = selected.has(String(option.value))
+              return (
+                <button
+                  type="button"
+                  key={option.value}
+                  onClick={() => toggle(option.value)}
+                  className="px-2.5 py-1.5 rounded-lg text-[12.5px] font-medium"
+                  style={on
+                    ? { background: 'var(--brand)', color: 'var(--invert-text, #fff)' }
+                    : { background: 'var(--surface)', color: 'var(--text-secondary)', border: '1px solid var(--border)' }}
+                >
+                  {option.label}
+                </button>
+              )
+            })}
+          </div>
+          <p className="px-0.5 mt-3 mb-2 text-[11px] font-semibold uppercase tracking-wide text-fg-muted">Clients</p>
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
+            {CLIENT_CHOICES.map(option => {
+              const on = (audience === 'women' || audience === 'men' ? audience : 'all') === option.value
+              return (
+                <button
+                  type="button"
+                  key={option.value}
+                  onClick={() => onAudienceChange?.(option.value)}
+                  className="px-2 py-1.5 rounded-lg text-[12.5px] font-medium"
+                  style={on
+                    ? { background: 'var(--brand)', color: 'var(--invert-text, #fff)' }
+                    : { color: 'var(--text-secondary)' }}
+                >
+                  {option.label}
+                </button>
+              )
+            })}
+          </div>
+          <button
+            type="button"
+            onClick={() => setOpen(false)}
+            className="mt-3 w-full px-3 py-2 rounded-xl text-[12.5px] font-semibold"
+            style={{ background: 'var(--brand)', color: 'var(--invert-text, #fff)' }}
+          >
+            Done
+          </button>
+        </div>,
+        document.body,
+      )}
+    </div>
+  )
+}
+
+function SkillTagBox({ person, services, canEdit, onSave }) {
+  const rootRef = useRef(null)
+  const menuRef = useRef(null)
+  const [open, setOpen] = useState(false)
+  const [openCategory, setOpenCategory] = useState(null)
+  const [menuStyle, setMenuStyle] = useState(null)
+  useDismiss(rootRef, open, () => {
+    setOpen(false)
+    setOpenCategory(null)
+  }, menuRef)
+  const assignedIds = new Set((person.serviceIds || []).map(String))
+  const rows = activeServices(services)
+  const assigned = rows.filter(service => assignedIds.has(String(service.id)))
+  const categories = salonCategories(rows).map(category => {
+    const inCategory = rows.filter(service => categoryKey(service) === String(category.id))
+    return {
+      ...category,
+      services: inCategory,
+      available: inCategory.filter(service => !assignedIds.has(String(service.id))),
+    }
+  }).filter(category => category.services.length)
+  const categoryLabel = staffSkillGroups(person, services).map(group => group.name).join(', ') || 'Add skills'
+
+  const placeMenu = () => {
+    const el = rootRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    if (!rect.width || !rect.height) return
+    const gap = 4
+    const spaceBelow = window.innerHeight - rect.bottom - gap
+    const spaceAbove = rect.top - gap
+    const openUp = spaceBelow < 220 && spaceAbove > spaceBelow
+    const maxHeight = Math.max(160, openUp ? spaceAbove : spaceBelow)
+    setMenuStyle({
+      position: 'fixed',
+      left: rect.left,
+      width: Math.max(rect.width, 240),
+      zIndex: 80,
+      ...(openUp
+        ? { bottom: window.innerHeight - rect.top + gap, maxHeight }
+        : { top: rect.bottom + gap, maxHeight }),
+    })
+  }
+
+  useLayoutEffect(() => {
+    if (!open) return
+    placeMenu()
+    const id = requestAnimationFrame(() => placeMenu())
+    return () => cancelAnimationFrame(id)
+  }, [open, assigned.length, openCategory, categories.length])
+
+  useEffect(() => {
+    if (!open) return
+    const onReposition = () => placeMenu()
+    window.addEventListener('resize', onReposition)
+    window.addEventListener('scroll', onReposition, true)
+    return () => {
+      window.removeEventListener('resize', onReposition)
+      window.removeEventListener('scroll', onReposition, true)
+    }
+  }, [open])
+
+  const removeService = serviceId => {
+    if (!canEdit) return
+    onSave(assigned.filter(service => String(service.id) !== String(serviceId)).map(service => service.id))
+  }
+
+  const addService = serviceId => {
+    if (!canEdit) return
+    onSave([...assigned.map(service => service.id), serviceId])
+  }
+
+  return (
+    <div ref={rootRef} className="relative min-w-[8rem] max-w-[14rem]">
+      <button
+        type="button"
+        aria-label={open ? 'Close services' : 'Open services'}
+        className="w-full flex items-center justify-between gap-2 text-left"
+        onClick={() => setOpen(current => !current)}
+      >
+        <span className="text-fg text-[13px] leading-snug">{categoryLabel}</span>
+        <ChevronDown size={14} className={`text-fg-muted flex-shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && menuStyle && createPortal(
+        <div
+          ref={menuRef}
+          className="rounded-xl overflow-y-auto p-2"
+          style={{
+            ...menuStyle,
+            background: 'var(--panel)',
+            border: '1px solid var(--border)',
+            boxShadow: '0 10px 28px rgba(0,0,0,.12)',
+          }}
+        >
+          <div
+            className="flex flex-wrap gap-1 rounded-xl px-2 py-1.5 mb-2"
+            style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}
+          >
+            {assigned.length ? assigned.map(service => (
+              <span
+                key={service.id}
+                className="inline-flex items-center gap-1 max-w-full rounded-md px-1.5 py-0.5 text-[11.5px] font-medium"
+                style={{ background: 'var(--card-bg)', color: 'var(--text-primary)', border: '1px solid var(--border)' }}
               >
-                <span className="truncate">{option.label}</span>
-                {on && <Check size={14} className="flex-shrink-0" />}
-              </button>
+                <span className="truncate">{service.name}</span>
+                {canEdit && (
+                  <button
+                    type="button"
+                    aria-label={`Remove ${service.name}`}
+                    className="inline-flex items-center justify-center w-3.5 h-3.5 rounded-sm"
+                    style={{ color: 'var(--text-muted)' }}
+                    onClick={e => {
+                      e.stopPropagation()
+                      removeService(service.id)
+                    }}
+                  >
+                    <X size={11} strokeWidth={2.4} />
+                  </button>
+                )}
+              </span>
+            )) : (
+              <span className="text-[12px] text-fg-muted py-0.5">No services yet</span>
+            )}
+          </div>
+          {categories.map(category => {
+            const expanded = openCategory === String(category.id)
+            return (
+              <div key={category.id}>
+                <button
+                  type="button"
+                  className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-left"
+                  onClick={() => setOpenCategory(current => current === String(category.id) ? null : String(category.id))}
+                >
+                  <span>
+                    <span className="block text-[12.5px] text-fg">{categoryShortName(category.name)}</span>
+                    <span className="block text-[11px] text-fg-muted">
+                      {category.services.length} {category.services.length === 1 ? 'service' : 'services'}
+                    </span>
+                  </span>
+                  <ChevronRight size={14} className={`text-fg-muted transition-transform ${expanded ? 'rotate-90' : ''}`} />
+                </button>
+                {expanded && (
+                  <div className="pl-2 pb-1">
+                    {category.services.map(service => {
+                      const added = assignedIds.has(String(service.id))
+                      return (
+                        <button
+                          key={service.id}
+                          type="button"
+                          disabled={!canEdit || added}
+                          onClick={() => addService(service.id)}
+                          className="w-full text-left px-2 py-1.5 rounded-lg text-[12.5px]"
+                          style={{ color: added ? 'var(--text-muted)' : 'var(--text-primary)' }}
+                        >
+                          {service.name}
+                          {added ? ' · Added' : ''}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
             )
           })}
         </div>,
@@ -181,6 +467,7 @@ export default function StaffPage() {
   const paid = user?.subscription?.status === 'active' || Boolean(user?.subscription?.prepaid)
   const payrollLocked = !user?.isMasterAdmin && !paid
   const lockMsg = 'Payroll and commission are available on the Pro Plan.'
+  const loginLockMsg = 'App login is available on the Pro Plan.'
   const desk = useDeskSalon()
   const [rows, setRows] = useState(null)
   const [services, setServices] = useState([])
@@ -240,9 +527,14 @@ export default function StaffPage() {
     }
   }
 
-  const saveSkills = async (person, serviceIds, skillTags = person.skillTags || []) => {
+  const saveSkills = async (person, serviceIds, skillTags = person.skillTags || [], audience = person.clientAudience || 'all') => {
     try {
-      await put(`/staff/${person.userId}/skills`, { salonId: desk.salonId, serviceIds, skillTags })
+      await put(`/staff/${person.userId}/skills`, {
+        salonId: desk.salonId,
+        serviceIds,
+        skillTags,
+        clientAudience: audienceForSave(audience, serviceIds, services),
+      })
       load()
     } catch (err) {
       setError(err.message)
@@ -300,8 +592,8 @@ export default function StaffPage() {
     const errs = {}
     if (!form.fullName.trim()) errs.fullName = 'Required'
     if (!/^\d{10}$/.test(form.phone)) errs.phone = 'Enter a 10-digit number'
-    if (!(form.skills || []).length) errs.skills = 'Pick at least one service'
-    const wantsLogin = Boolean(form.giveLogin) || form.role === 'manager'
+    if (!(form.skills || []).length) errs.skills = 'Pick at least one category'
+    const wantsLogin = (!payrollLocked && Boolean(form.giveLogin)) || form.role === 'manager'
     if (wantsLogin && !/\S+@\S+\.\S+/.test(form.email)) errs.email = 'Enter a valid email'
     if (!wantsLogin && form.email.trim() && !/\S+@\S+\.\S+/.test(form.email)) errs.email = 'Enter a valid email'
     if (!desk.salonId) errs.salon = 'Pick a salon first'
@@ -310,7 +602,7 @@ export default function StaffPage() {
     setSaving(true)
     setError('')
     try {
-      const wantsLogin = Boolean(form.giveLogin) || form.role === 'manager'
+      const wantsLogin = (!payrollLocked && Boolean(form.giveLogin)) || form.role === 'manager'
       const created = await post('/users', {
         fullName: form.fullName.trim(),
         email: wantsLogin ? form.email.trim() : null,
@@ -320,10 +612,14 @@ export default function StaffPage() {
         salonIds: [desk.salonId],
         sendInvite: wantsLogin,
       })
-      const serviceIds = (form.skills || []).filter(id => !SKILL_EXTRAS.some(option => option.value === id))
-      const skillTags = SKILL_EXTRAS.filter(option => (form.skills || []).includes(option.value)).map(option => option.value)
-      if (serviceIds.length || skillTags.length) {
-        await put(`/staff/${created.id}/skills`, { salonId: desk.salonId, serviceIds, skillTags })
+      const serviceIds = serviceIdsForCategories(form.skills, services)
+      if (serviceIds.length) {
+        await put(`/staff/${created.id}/skills`, {
+          salonId: desk.salonId,
+          serviceIds,
+          skillTags: [],
+          clientAudience: audienceForSave(form.audience, serviceIds, services),
+        })
       }
       setOpen(false)
       setForm(emptyInvite)
@@ -386,7 +682,7 @@ export default function StaffPage() {
     <div className="space-y-5">
       <p className="text-[13px] text-fg-muted">
         {payrollLocked
-          ? 'People who do the work. Month pay, commission, payout status, home availability, and staff editing are on the Pro Plan.'
+          ? 'People who do the work. Open a name to edit skills and shifts. Month pay, commission, payout status, home availability, and app login are on the Pro Plan.'
           : 'People who do the work, and how they are paid. Tick Available for home so they appear on a home booking. Commission is counted from paid service and product lines on bills.'}
       </p>
       <div className="flex flex-wrap items-center gap-3">
@@ -396,7 +692,7 @@ export default function StaffPage() {
             type="button"
             disabled={!desk.salonId}
             onClick={() => {
-              setForm({ ...emptyInvite, role: roleChoices.includes('staff') ? 'staff' : (roleChoices[0] || 'staff'), skills: [] })
+              setForm({ ...emptyInvite, role: roleChoices.includes('staff') ? 'staff' : (roleChoices[0] || 'staff'), skills: [], audience: 'all' })
               setFieldErrors({})
               setError('')
               setOpen(true)
@@ -414,7 +710,7 @@ export default function StaffPage() {
         rows={people}
         keyField="userId"
         empty="No staff assigned to this salon yet."
-        onRowClick={undefined}
+        onRowClick={canEdit ? row => setSelectedId(current => current === row.userId ? null : row.userId) : undefined}
         columns={[
           {
             key: 'fullName',
@@ -430,10 +726,20 @@ export default function StaffPage() {
           {
             key: 'skills',
             label: 'Skills',
-            render: row => {
-              const labels = staffSkillLabels(row, services)
-              return labels.length ? labels.join(', ') : '—'
-            },
+            stopRowClick: true,
+            render: row => (
+              <SkillTagBox
+                person={row}
+                services={services}
+                canEdit={canEdit}
+                onSave={serviceIds => saveSkills(row, serviceIds, row.skillTags || [], row.clientAudience || 'all')}
+              />
+            ),
+          },
+          {
+            key: 'clients',
+            label: 'Clients',
+            render: row => staffClientLabel(row),
           },
           {
             key: 'monthPay',
@@ -503,19 +809,16 @@ export default function StaffPage() {
             render: () => <span className="text-fg-muted text-[11px]">Pro</span>,
           }] : []),
           {
-            key: payrollLocked ? 'edit' : 'actions',
-            label: payrollLocked
-              ? <span className="inline-flex items-center gap-0.5">Edit<ProLock message={lockMsg} /></span>
-              : 'Actions',
-            render: row => payrollLocked
-              ? <span className="text-fg-muted text-[11px]">Pro</span>
-              : (
+            key: 'actions',
+            label: 'Actions',
+            stopRowClick: true,
+            render: row => canEdit ? (
               <div onClick={e => e.stopPropagation()}>
                 <button type="button" className="btn-ghost px-2.5 py-1 rounded-lg text-[12px]" onClick={() => setSelectedId(current => current === row.userId ? null : row.userId)}>
                   {selectedId === row.userId ? 'Close' : 'Edit'}
                 </button>
               </div>
-            ),
+            ) : '—',
           },
         ]}
       />
@@ -547,7 +850,7 @@ export default function StaffPage() {
           </div>
         </div>
       )}
-      {person && !payrollLocked && (
+      {person && (
           <div className="glass rounded-2xl p-5 space-y-5">
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -560,8 +863,13 @@ export default function StaffPage() {
             </div>
             {canManage && (
               <section className="space-y-2">
-                <p className="text-[12px] font-semibold uppercase tracking-wide text-fg-muted">App login</p>
-                {person.email && !localStaffEmail(person.email) ? (
+                <p className="text-[12px] font-semibold uppercase tracking-wide text-fg-muted inline-flex items-center">
+                  App login
+                  {payrollLocked && <ProLock message={loginLockMsg} />}
+                </p>
+                {payrollLocked ? (
+                  <p className="text-[12px] text-fg-muted">Available on the Pro Plan.</p>
+                ) : person.email && !localStaffEmail(person.email) ? (
                   <p className="text-[13px] text-fg">{person.email}</p>
                 ) : (
                   <div className="flex flex-col sm:flex-row gap-2">
@@ -600,7 +908,7 @@ export default function StaffPage() {
                     </button>
                   </div>
                 )}
-                {!person.email && <p className="text-[12px] text-fg-muted">Optional. Add this later if they need to use the app.</p>}
+                {!payrollLocked && !person.email && <p className="text-[12px] text-fg-muted">Optional. Add this later if they need to use the app.</p>}
               </section>
             )}
             {person.monthPay != null && (
@@ -622,7 +930,7 @@ export default function StaffPage() {
                 </div>
               </div>
             )}
-            {homeOn && (
+            {homeOn && !payrollLocked && (
               <label className="text-[12.5px] text-fg-muted flex items-start gap-2.5">
                 <input type="checkbox" className="mt-0.5" checked={Boolean(person.availableForHome)} disabled={!canEdit}
                   onChange={e => savePlan(person, { availableForHome: e.target.checked })} />
@@ -632,7 +940,7 @@ export default function StaffPage() {
                 </span>
               </label>
             )}
-            {person.commissionPercent != null && (
+            {!payrollLocked && person.commissionPercent != null && (
               <section className="space-y-3 pt-1" style={{ borderTop: '1px solid var(--border)' }}>
                 <div className="pt-4">
                   <p className="text-[12px] font-semibold uppercase tracking-wide text-fg-muted">Pay plan</p>
@@ -697,34 +1005,75 @@ export default function StaffPage() {
             )}
             {canEdit && (
               <section className="space-y-3 pt-1" style={{ borderTop: '1px solid var(--border)' }}>
-                <p className="text-[12px] font-semibold uppercase tracking-wide text-fg-muted pt-4">Services</p>
-                <p className="text-[12px] text-fg-muted">Tick the services this person can perform. With none ticked they cannot be booked.</p>
+                <p className="text-[12px] font-semibold uppercase tracking-wide text-fg-muted pt-4">Skills</p>
+                <p className="text-[12px] text-fg-muted">Pick the categories this person can do, then tick the services they actually take. Women, Men, or Both stays separate.</p>
                 <div className="flex flex-wrap gap-2">
-                  {services.filter(row => row.isActive).map(service => {
-                    const on = (person.serviceIds || []).includes(service.id)
+                  {salonCategories(services).map(category => {
+                    const inCategory = activeServices(services).filter(service => categoryKey(service) === String(category.id))
+                    const assigned = new Set((person.serviceIds || []).map(String))
+                    const assignedCount = inCategory.filter(service => assigned.has(String(service.id))).length
+                    const on = inCategory.length > 0 && assignedCount === inCategory.length
                     return (
-                      <button key={service.id} type="button"
-                        onClick={() => saveSkills(person, on ? person.serviceIds.filter(id => id !== service.id) : [...(person.serviceIds || []), service.id])}
+                      <button key={category.id} type="button"
+                        onClick={() => {
+                          const current = (person.serviceIds || []).map(String)
+                          const categoryIds = inCategory.map(service => String(service.id))
+                          const next = on
+                            ? current.filter(id => !categoryIds.includes(id))
+                            : [...new Set([...current, ...categoryIds])]
+                          saveSkills(person, next, person.skillTags || [], person.clientAudience || 'all')
+                        }}
                         className="px-2.5 py-1.5 rounded-lg text-[12px] font-medium"
                         style={on
                           ? { background: 'var(--brand)', color: 'var(--invert-text, #fff)' }
                           : { background: 'var(--surface)', color: 'var(--text-secondary)', border: '1px solid var(--border)' }}
                       >
-                        {service.name}
+                        {categoryShortName(category.name)} · {assignedCount} of {inCategory.length}
                       </button>
                     )
                   })}
-                  {SKILL_EXTRAS.map(option => {
-                    const on = (person.skillTags || []).includes(option.value)
+                </div>
+                <div className="space-y-3">
+                  {salonCategories(services).map(category => {
+                    const inCategory = activeServices(services).filter(service => categoryKey(service) === String(category.id))
+                    const assigned = new Set((person.serviceIds || []).map(String))
+                    if (!inCategory.some(service => assigned.has(String(service.id))) && !inCategory.length) return null
+                    return (
+                      <div key={`${category.id}-services`}>
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-fg-muted mb-1.5">{categoryShortName(category.name)}</p>
+                        <div className="flex flex-wrap gap-2">
+                          {inCategory.map(service => {
+                            const on = assigned.has(String(service.id))
+                            return (
+                              <button
+                                key={service.id}
+                                type="button"
+                                onClick={() => {
+                                  const current = (person.serviceIds || []).map(String)
+                                  const next = on ? current.filter(id => id !== String(service.id)) : [...current, String(service.id)]
+                                  saveSkills(person, next, person.skillTags || [], person.clientAudience || 'all')
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg text-[12px] font-medium"
+                                style={on
+                                  ? { background: 'var(--text-primary)', color: 'var(--invert-text, #fff)' }
+                                  : { background: 'var(--surface)', color: 'var(--text-secondary)', border: '1px solid var(--border)' }}
+                              >
+                                {service.name}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {CLIENT_CHOICES.map(option => {
+                    const current = person.clientAudience === 'women' || person.clientAudience === 'men' ? person.clientAudience : 'all'
+                    const on = current === option.value
                     return (
                       <button key={option.value} type="button"
-                        onClick={() => saveSkills(
-                          person,
-                          person.serviceIds || [],
-                          on
-                            ? (person.skillTags || []).filter(tag => tag !== option.value)
-                            : [...(person.skillTags || []), option.value],
-                        )}
+                        onClick={() => saveSkills(person, person.serviceIds || [], person.skillTags || [], option.value)}
                         className="px-2.5 py-1.5 rounded-lg text-[12px] font-medium"
                         style={on
                           ? { background: 'var(--brand)', color: 'var(--invert-text, #fff)' }
@@ -916,7 +1265,7 @@ export default function StaffPage() {
             <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-3" style={{ borderBottom: '1px solid var(--border)' }}>
               <div>
                 <p className="text-[16px] font-semibold text-fg leading-tight">Add staff</p>
-                <p className="text-[12px] text-fg-muted mt-1">Name, phone, role, and the services they can do. Email and login are optional. Shift, salary, and commission can be added later.</p>
+                <p className="text-[12px] text-fg-muted mt-1">Name, phone, role, categories, and whether they take Women, Men, or Both. Email and login are optional. Shift, salary, and commission can be added later.</p>
               </div>
               <button
                 type="button"
@@ -977,29 +1326,37 @@ export default function StaffPage() {
                 />
               </label>
               <label className="block">
-                <span className="text-[12px] font-medium text-fg">Services they can do</span>
+                <span className="text-[12px] font-medium text-fg">Skills</span>
                 <SkillMultiSelect
                   services={services}
                   value={form.skills || []}
+                  audience={form.audience || 'all'}
                   onChange={skills => setForm(f => ({ ...f, skills }))}
+                  onAudienceChange={audience => setForm(f => ({ ...f, audience }))}
                 />
                 {fieldErrors.skills && <p className="text-[11px] mt-1" style={{ color: 'var(--danger)' }}>{fieldErrors.skills}</p>}
               </label>
               {form.role !== 'manager' && (
-                <label className="flex items-start gap-2.5 text-[12.5px] text-fg">
+                <label className={`flex items-start gap-2.5 text-[12.5px] ${payrollLocked ? 'text-fg-muted' : 'text-fg'}`}>
                   <input
                     type="checkbox"
                     className="mt-0.5"
-                    checked={Boolean(form.giveLogin)}
+                    checked={!payrollLocked && Boolean(form.giveLogin)}
+                    disabled={payrollLocked}
                     onChange={e => setForm(f => ({ ...f, giveLogin: e.target.checked, email: e.target.checked ? f.email : '' }))}
                   />
                   <span>
-                    Give app login
-                    <span className="block text-[11px] text-fg-muted mt-0.5">Optional. Many stylists never use the app themselves.</span>
+                    <span className="inline-flex items-center">
+                      Give app login
+                      {payrollLocked && <ProLock message={loginLockMsg} />}
+                    </span>
+                    <span className="block text-[11px] text-fg-muted mt-0.5">
+                      {payrollLocked ? 'Available on the Pro Plan.' : 'Optional. Many stylists never use the app themselves.'}
+                    </span>
                   </span>
                 </label>
               )}
-              {(form.giveLogin || form.role === 'manager') && (
+              {((!payrollLocked && form.giveLogin) || form.role === 'manager') && (
                 <label className="block">
                   <span className="text-[12px] font-medium text-fg">Email</span>
                   <input

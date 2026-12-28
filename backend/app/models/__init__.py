@@ -346,6 +346,8 @@ class Customer(UUIDPk, Timestamps, Base):
     special_label: Mapped[str | None] = mapped_column(String(80))
     allergies: Mapped[str | None] = mapped_column(Text)
     preferences: Mapped[str | None] = mapped_column(Text)
+    # women or men. Used so Women-only and Men-only staff are offered to the matching client.
+    gender: Mapped[str | None] = mapped_column(String(12))
     loyalty_points: Mapped[int] = mapped_column(Integer, default=0)
     # Cash the customer paid in. Liability until a bill spends it. Not income at top-up.
     real_wallet: Mapped[float] = mapped_column(Numeric(12, 2), default=0, server_default="0")
@@ -378,6 +380,8 @@ class StaffProfile(UUIDPk, Timestamps, Base):
     available_for_home: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     # Extra labels from the staff skills dropdown, such as expert or other.
     skill_tags: Mapped[list] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
+    # all, women, men, or custom. Women-only staff are booked for women clients, and the same for men.
+    client_audience: Mapped[str] = mapped_column(String(12), default="all", server_default="all")
 
 
 class Shift(UUIDPk, Base):

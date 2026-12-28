@@ -465,16 +465,26 @@ class PublicStaffOut(Camel):
     ends_at: datetime | None = None
     next_starts_at: datetime | None = None
     service_ids: list[uuid.UUID] = []
+    client_audience: str = "all"
+
+
+class VisitLineIn(Camel):
+    service_id: uuid.UUID
+    staff_user_id: uuid.UUID | None = None
+    parallel: bool = False
+    guest_name: Annotated[str | None, StringConstraints(strip_whitespace=True, max_length=120)] = None
 
 
 class PublicBookingIn(Camel):
     salon_id: uuid.UUID
     service_ids: list[uuid.UUID] = Field(min_length=1, max_length=8)
     starts_at: datetime
-    staff_user_id: uuid.UUID
+    staff_user_id: uuid.UUID | None = None
+    lines: list[VisitLineIn] | None = Field(default=None, max_length=8)
     customer_name: Name
     customer_phone: Phone
     customer_email: Email | None = None
+    customer_gender: Literal["women", "men"] | None = None
     place: Literal["salon", "home"] = "salon"
     address: Annotated[str | None, StringConstraints(strip_whitespace=True, max_length=500)] = None
     notes: Annotated[str | None, StringConstraints(strip_whitespace=True, max_length=2000)] = None
@@ -806,6 +816,7 @@ class CustomerIn(Camel):
     special_label: Annotated[str | None, StringConstraints(strip_whitespace=True, max_length=80)] = None
     allergies: LongText = None
     preferences: LongText = None
+    gender: Literal["women", "men"] | None = None
     is_demo: bool = False
 
 
@@ -820,6 +831,7 @@ class CustomerPatch(Camel):
     special_label: Annotated[str | None, StringConstraints(strip_whitespace=True, max_length=80)] = None
     allergies: LongText = None
     preferences: LongText = None
+    gender: Literal["women", "men"] | None = None
     share_across_branches: bool | None = None
 
 
@@ -847,6 +859,7 @@ class CustomerOut(Camel):
     special_label: str | None = None
     allergies: str | None
     preferences: str | None
+    gender: str | None = None
     loyalty_points: int
     wallet_balance: float = 0
     real_wallet: float = 0
@@ -897,6 +910,7 @@ class StaffOut(Camel):
     product_commission_percent: float | None = None
     service_ids: list[uuid.UUID] = []
     skill_tags: list[str] = []
+    client_audience: str = "all"
     shifts: list[ShiftOut] = []
     breaks: list[ShiftOut] = []
     leave: list["LeaveOut"] = []
@@ -934,6 +948,7 @@ class SkillsPut(Camel):
     salon_id: uuid.UUID
     service_ids: list[uuid.UUID] = Field(max_length=40)
     skill_tags: list[str] | None = Field(default=None, max_length=4)
+    client_audience: Literal["all", "women", "men", "custom"] | None = None
 
 
 class BreaksPut(Camel):
@@ -968,12 +983,14 @@ class AppointmentIn(Camel):
     service_id: uuid.UUID
     # Extra services on the same visit, booked back-to-back in one transaction.
     service_ids: list[uuid.UUID] | None = Field(default=None, max_length=8)
+    lines: list[VisitLineIn] | None = Field(default=None, max_length=8)
     starts_at: datetime | None = None
     staff_user_id: uuid.UUID | None = None
     customer_id: uuid.UUID | None = None
     customer_name: Name | None = None
     customer_phone: OptPhone = None
     customer_email: Email | None = None
+    customer_gender: Literal["women", "men"] | None = None
     source: Literal["desk", "online", "walk_in", "phone", "whatsapp", "online_platform"] = "desk"
     place: Literal["salon", "home"] = "salon"
     address: Annotated[str | None, StringConstraints(strip_whitespace=True, max_length=500)] = None
@@ -1022,6 +1039,17 @@ class AppointmentOut(Camel):
     created_at: datetime | None = None
 
 
+class SlotLineOut(Camel):
+    service_id: uuid.UUID
+    service_name: str
+    staff_user_id: uuid.UUID
+    staff_name: str
+    starts_at: datetime
+    ends_at: datetime
+    guest_name: str | None = None
+    parallel: bool = False
+
+
 class SlotOut(Camel):
     starts_at: datetime
     label: str
@@ -1029,6 +1057,7 @@ class SlotOut(Camel):
     staff_name: str
     bookable: bool = True
     closed_reason: str | None = None
+    lines: list[SlotLineOut] = []
 
 
 class NoticeOut(Camel):

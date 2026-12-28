@@ -259,7 +259,7 @@ async def test_staff_skills_filter_booking_paths(client):
     multi = await client.put(
         f"{API}/staff/{other['id']}/skills",
         headers=headers,
-        json={"salonId": salon["id"], "serviceIds": [colour["id"], cut["id"]]},
+        json={"salonId": salon["id"], "serviceIds": [colour["id"], cut["id"], nails["id"]]},
     )
     assert multi.status_code == 200, multi.text
 

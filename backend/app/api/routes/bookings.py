@@ -93,9 +93,11 @@ from app.schemas import (
     ShiftOut,
     ShiftsPut,
     SkillsPut,
+    SlotLineOut,
     SlotOut,
     StaffOut,
     StaffPatch,
+    VisitLineIn,
 )
 from app.services.access import accessible_salon_ids, ensure_salon_access, require_role
 from app.services.gst import SERVICE_GST_RATE, payable as gst_payable
@@ -111,7 +113,18 @@ from app.services.customers import (
 )
 from app.services.hours import salon_closed, salon_hours, salon_zone, visit_within_hours
 from app.services.notices import announce_visit, visit_event
-from app.services.staff_skills import grant_new_service_to_all_rounders, grant_setup_skills
+from app.services.staff_skills import (
+    assert_skills_keep_coverage,
+    booking_client_gender,
+    ensure_salon_services_have_staff,
+    ensure_service_has_staff,
+    grant_new_service_to_all_rounders,
+    grant_setup_skills,
+    infer_client_audience,
+    save_client_audience,
+    serves_client,
+    staff_client_audience,
+)
 
 router = APIRouter(tags=["bookings"])
 public_router = APIRouter(prefix="/public", tags=["public"])
@@ -616,6 +629,172 @@ async def _staff_can_visit(db: DB, staff_id: uuid.UUID, service_ids: list[uuid.U
     return bool(skills) and all(service_id in skills for service_id in service_ids)
 
 
+def _line_notes(notes: str | None, guest_name: str | None) -> str | None:
+    guest = (guest_name or "").strip()
+    text = notes or ""
+    match = _VISIT_NOTE.match(text)
+    if match:
+        rest = text[match.end():]
+        if rest.startswith("\n"):
+            rest = rest[1:]
+        body = rest.strip()
+        if guest:
+            body = f"Guest: {guest}\n{body}" if body else f"Guest: {guest}"
+        return f"{match.group(0)}\n{body}" if body else match.group(0)
+    body = text.strip()
+    if not guest:
+        return body or None
+    return f"Guest: {guest}\n{body}" if body else f"Guest: {guest}"
+
+
+async def _salon_stylists(db: DB, salon: Salon, place: str) -> list[User]:
+    people = list(
+        await db.scalars(
+            select(User)
+            .join(Membership, Membership.user_id == User.id)
+            .where(
+                Membership.salon_id == salon.id,
+                User.is_active.is_(True),
+                User.role.in_([Role.staff, Role.employee]),
+            )
+            .order_by(User.full_name)
+        )
+    )
+    if place != "home":
+        return people
+    home_ids = set(await db.scalars(select(StaffProfile.user_id).where(StaffProfile.available_for_home.is_(True))))
+    return [person for person in people if person.id in home_ids]
+
+
+async def _staff_fits_line(
+    db: DB,
+    salon: Salon,
+    person: User,
+    service: Service,
+    gender: str | None,
+) -> bool:
+    if not await _staff_can_visit(db, person.id, [service.id]):
+        return False
+    line_gender = booking_client_gender(explicit=gender, service_audiences=[service.for_whom or "all"])
+    return serves_client(await staff_client_audience(db, person.id, salon.id), line_gender)
+
+
+async def _visit_has_cover(
+    db: DB,
+    salon: Salon,
+    service_ids: list[uuid.UUID],
+    place: str,
+    gender: str | None,
+) -> bool:
+    """True when one stylist can do every chosen service for this client."""
+    for person in await _salon_stylists(db, salon, place):
+        if not await _staff_can_visit(db, person.id, service_ids):
+            continue
+        if serves_client(await staff_client_audience(db, person.id, salon.id), gender):
+            return True
+    return False
+
+
+async def _staff_free_window(
+    db: DB,
+    staff_id: uuid.UUID,
+    salon_id: uuid.UUID,
+    starts: datetime,
+    ends: datetime,
+    place: str,
+    held: list[tuple[datetime, datetime]],
+) -> bool:
+    if any(starts < other_end and ends > other_start for other_start, other_end in held):
+        return False
+    try:
+        await _assert_available(db, staff_id, salon_id, starts, ends)
+        await _overlap(db, staff_id, starts, ends, place=place)
+        return True
+    except Conflict:
+        return False
+
+
+async def _plan_visit(
+    db: DB,
+    salon: Salon,
+    specs: list[tuple[Service, uuid.UUID | None, bool, str | None]],
+    starts: datetime,
+    place: str,
+    gender: str | None,
+) -> list[tuple[Service, User, datetime, datetime, str | None, bool]]:
+    """Place each service after the previous one, unless that line is marked parallel and staff stay free."""
+    people = await _salon_stylists(db, salon, place)
+    by_id = {person.id: person for person in people}
+    held: dict[uuid.UUID, list[tuple[datetime, datetime]]] = defaultdict(list)
+    planned: list[tuple[Service, User, datetime, datetime, str | None, bool]] = []
+    group_start = starts
+    group_end = starts
+    for index, (service, staff_id, parallel, guest_name) in enumerate(specs):
+        wants_parallel = bool(parallel) and index > 0
+        start = group_start if wants_parallel else (starts if index == 0 else group_end)
+        end = start + timedelta(minutes=service.duration_minutes)
+        candidates: list[User] = []
+        if staff_id:
+            person = by_id.get(staff_id)
+            if person is None:
+                await _assert_staff(db, salon, staff_id)
+                raise Conflict("This stylist is not available for home visits", code="staff_not_home")
+            if not await _staff_can_visit(db, person.id, [service.id]):
+                raise Conflict("This stylist is not assigned to that service", code="staff_skill")
+            line_gender = booking_client_gender(explicit=gender, service_audiences=[service.for_whom or "all"])
+            if not serves_client(await staff_client_audience(db, person.id, salon.id), line_gender):
+                raise Conflict("This stylist does not take this client", code="staff_audience")
+            candidates = [person]
+        else:
+            for person in people:
+                if await _staff_fits_line(db, salon, person, service, gender):
+                    candidates.append(person)
+        chosen = None
+        for person in candidates:
+            if await _staff_free_window(db, person.id, salon.id, start, end, place, held[person.id]):
+                chosen = person
+                break
+        if chosen is None and wants_parallel:
+            wants_parallel = False
+            start = group_end
+            end = start + timedelta(minutes=service.duration_minutes)
+            for person in candidates:
+                if await _staff_free_window(db, person.id, salon.id, start, end, place, held[person.id]):
+                    chosen = person
+                    break
+        if chosen is None:
+            raise Conflict("No stylist is free for this visit", code="staff_busy")
+        planned.append((service, chosen, start, end, guest_name, wants_parallel))
+        held[chosen.id].append((start, end))
+        if wants_parallel:
+            group_end = max(group_end, end)
+        else:
+            group_start = start
+            group_end = end
+    if planned:
+        _assert_same_day(planned[0][2], max(row[3] for row in planned), await salon_zone(db, salon))
+    return planned
+
+
+async def _visit_specs(
+    db: DB,
+    salon: Salon,
+    services: list[Service],
+    lines: list[VisitLineIn] | None,
+    staff_user_id: uuid.UUID | None,
+) -> list[tuple[Service, uuid.UUID | None, bool, str | None]]:
+    if lines:
+        by_id = {row.id: row for row in services}
+        specs = []
+        for line in lines:
+            service = by_id.get(line.service_id) or await db.get(Service, line.service_id)
+            if service is None or service.salon_id != salon.id or not service.is_active:
+                raise NotFound("Service not found")
+            specs.append((service, line.staff_user_id, bool(line.parallel), line.guest_name))
+        return specs
+    return [(service, staff_user_id, False, None) for service in services]
+
+
 async def _assert_available(db: DB, staff_id: uuid.UUID, salon_id: uuid.UUID, starts: datetime, ends: datetime) -> None:
     salon = await db.get(Salon, salon_id)
     zone = await salon_zone(db, salon) if salon is not None else KOLKATA
@@ -970,6 +1149,7 @@ async def create_service(body: ServiceIn, user: CurrentUser, db: DB) -> ServiceO
     await db.flush()
     await grant_setup_skills(db, salon)
     await grant_new_service_to_all_rounders(db, salon, row.id)
+    await ensure_service_has_staff(db, salon, row.id)
     return await _service_out(row)
 
 
@@ -1014,6 +1194,8 @@ async def update_service(service_id: uuid.UUID, body: ServicePatch, user: Curren
             setattr(row, field, data[field])
     row.gst_rate = SERVICE_GST_RATE
     await db.flush()
+    if row.is_active:
+        await ensure_service_has_staff(db, salon, row.id)
     return await _service_out(row)
 
 
@@ -1089,6 +1271,8 @@ async def install_sample_catalogue(
     await grant_setup_skills(db, salon)
     for row in created_services:
         await grant_new_service_to_all_rounders(db, salon, row.id)
+        await ensure_service_has_staff(db, salon, row.id)
+    await ensure_salon_services_have_staff(db, salon)
     return CatalogueInstallOut(categories_created=categories_created, services_created=services_created)
 
 
@@ -1182,6 +1366,7 @@ async def _customer_outs(db: DB, rows: list[Customer]) -> list[CustomerOut]:
                 special_label=row.special_label,
                 allergies=row.allergies,
                 preferences=row.preferences,
+                gender=row.gender,
                 loyalty_points=row.loyalty_points,
                 wallet_balance=_money(row.wallet_balance or 0),
                 real_wallet=_money(row.real_wallet or 0),
@@ -1258,6 +1443,9 @@ async def create_customer(body: CustomerIn, user: CurrentUser, db: DB) -> Custom
         allergies=body.allergies,
         preferences=body.preferences,
     )
+    if body.gender:
+        row.gender = body.gender
+        await db.flush()
     if body.is_demo:
         row.is_demo = True
         if not row.notes:
@@ -1306,7 +1494,7 @@ async def update_customer(customer_id: uuid.UUID, body: CustomerPatch, user: Cur
         for other in same_name:
             if not next_phone or not other.phone or other.phone == next_phone:
                 raise Conflict(f"{other.full_name} is already a customer. A second profile was not saved.", code="customer_exists")
-    for field in ("full_name", "phone", "notes", "date_of_birth", "anniversary_on", "special_on", "special_label", "allergies", "preferences"):
+    for field in ("full_name", "phone", "notes", "date_of_birth", "anniversary_on", "special_on", "special_label", "allergies", "preferences", "gender"):
         if field in data:
             setattr(row, field, data[field])
     if "email" in data and data["email"] is not None:
@@ -1433,6 +1621,9 @@ async def list_staff(
     skill_map: dict[uuid.UUID, list[uuid.UUID]] = defaultdict(list)
     for user_id, service_id in skills:
         skill_map[user_id].append(service_id)
+    salon_services = list(
+        await db.scalars(select(Service).where(Service.salon_id == salon.id, Service.is_active.is_(True)))
+    )
     breaks = (
         await db.scalars(select(StaffBreak).where(StaffBreak.salon_id == salon.id, StaffBreak.user_id.in_(ids or [uuid.uuid4()])))
     ).all() if ids else []
@@ -1490,6 +1681,11 @@ async def list_staff(
                 product_commission_percent=product_percent if show_pay and user.role != Role.customer else None,
                 service_ids=skill_map.get(person.id, []),
                 skill_tags=list(profile.skill_tags or []) if profile else [],
+                client_audience=(
+                    profile.client_audience
+                    if profile and profile.client_audience in {"women", "men", "custom"}
+                    else infer_client_audience(skill_map.get(person.id, []), salon_services)
+                ),
                 shifts=[ShiftOut(weekday=s.weekday, start_time=_clock_out(s.start_time), end_time=_clock_out(s.end_time)) for s in shifts]
                 if user.role != Role.customer
                 else [],
@@ -1594,6 +1790,7 @@ async def replace_skills(user_id: uuid.UUID, body: SkillsPut, user: CurrentUser,
         ).all()
         if set(found) != set(chosen):
             raise NotFound("Service not found")
+    await assert_skills_keep_coverage(db, salon, user_id, chosen)
     existing = (
         await db.scalars(
             select(StaffService)
@@ -1612,6 +1809,11 @@ async def replace_skills(user_id: uuid.UUID, body: SkillsPut, user: CurrentUser,
             profile = StaffProfile(user_id=user_id)
             db.add(profile)
         profile.skill_tags = _clean_skill_tags(body.skill_tags)
+    salon_services = list(
+        await db.scalars(select(Service).where(Service.salon_id == salon.id, Service.is_active.is_(True)))
+    )
+    audience = body.client_audience or infer_client_audience(chosen, salon_services)
+    await save_client_audience(db, user_id, audience)
     await db.flush()
     rows = await list_staff(user, db, salon.id)
     return next(row for row in rows if row.user_id == user_id)
@@ -1976,12 +2178,26 @@ async def appointment_slots(
     duration_minutes: int | None = Query(None, alias="durationMinutes", ge=5, le=600),
     also_service_id: list[uuid.UUID] = Query(default=[], alias="alsoServiceId"),
     place: str = Query("salon"),
+    customer_id: uuid.UUID | None = Query(None, alias="customerId"),
+    audience: str | None = Query(None),
+    line_staff_user_id: list[str] = Query(default=[], alias="lineStaffUserId"),
+    parallel_index: list[int] = Query(default=[], alias="parallelIndex"),
 ) -> list[SlotOut]:
     """Open 15-minute starts: shift, minus breaks, leave, and bookings."""
     salon = await _salon_for_read(db, user, salon_id)
     if place == "home" and not await _home_on(db, salon):
         raise Conflict("Home service is turned off", code="home_off")
-    return await _open_slots(db, salon, service_id, day, staff_user_id, duration_minutes, also_service_id, place)
+    customer_gender = None
+    if customer_id:
+        customer = await db.get(Customer, customer_id)
+        if customer is not None and customer.salon_id == salon.id:
+            customer_gender = customer.gender
+    return await _open_slots(
+        db, salon, service_id, day, staff_user_id, duration_minutes, also_service_id, place,
+        client_gender=booking_client_gender(explicit=audience, customer_gender=customer_gender),
+        line_staff_user_id=line_staff_user_id,
+        parallel_index=parallel_index,
+    )
 
 
 def _slot_ranges(salon: Salon, shifts: list[Shift], day: date, zone=KOLKATA) -> list[tuple[datetime, datetime]]:
@@ -2036,11 +2252,14 @@ async def _open_slots(
     duration_minutes: int | None,
     also_service_id: list[uuid.UUID],
     place: str,
+    client_gender: str | None = None,
+    line_staff_user_id: list[str] | None = None,
+    parallel_index: list[int] | None = None,
 ) -> list[SlotOut]:
     service = await db.get(Service, service_id)
     if service is None or service.salon_id != salon.id or not service.is_active:
         raise NotFound("Service not found")
-    needed = [service.id, *[sid for sid in also_service_id if sid != service.id]]
+    needed = [service.id, *also_service_id]
     extra_minutes = 0
     visit_services = [service]
     for sid in needed[1:]:
@@ -2052,6 +2271,16 @@ async def _open_slots(
     if place == "home":
         _assert_home_services(visit_services)
     await grant_setup_skills(db, salon)
+    line_staff = [item.strip() for item in (line_staff_user_id or [])]
+    parallel = list(parallel_index or [])
+    gender = client_gender or booking_client_gender(service_audiences=[row.for_whom or "all" for row in visit_services])
+    split_visit = any(line_staff) or bool(parallel)
+    if not split_visit and len(needed) > 1 and staff_user_id is None:
+        split_visit = not await _visit_has_cover(db, salon, needed, place, gender)
+    if split_visit:
+        return await _open_chain_slots(
+            db, salon, visit_services, day, staff_user_id, line_staff, parallel, place, client_gender,
+        )
     if staff_user_id:
         people = [await _assert_staff(db, salon, staff_user_id)]
     else:
@@ -2072,12 +2301,20 @@ async def _open_slots(
             await db.scalars(select(StaffProfile.user_id).where(StaffProfile.available_for_home.is_(True)))
         )
         people = [person for person in people if person.id in home_ids]
+    gender = client_gender or booking_client_gender(service_audiences=[row.for_whom or "all" for row in visit_services])
     skilled = []
+    matched = []
     for person in people:
-        if await _staff_can_visit(db, person.id, needed):
-            skilled.append(person)
-    people = skilled
+        if not await _staff_can_visit(db, person.id, needed):
+            continue
+        skilled.append(person)
+        if not serves_client(await staff_client_audience(db, person.id, salon.id), gender):
+            continue
+        matched.append(person)
+    people = matched
     if staff_user_id and not people:
+        if skilled:
+            raise Conflict("This stylist does not take this client", code="staff_audience")
         raise Conflict("This stylist is not assigned to that service", code="staff_skill")
     # Duration always comes from the service records. A client cannot shorten the visit.
     duration = timedelta(minutes=service.duration_minutes + extra_minutes)
@@ -2150,18 +2387,209 @@ async def _open_slots(
     return found
 
 
+def _slot_lines(planned: list[tuple[Service, User, datetime, datetime, str | None, bool]]) -> list[SlotLineOut]:
+    return [
+        SlotLineOut(
+            service_id=service.id,
+            service_name=service.name,
+            staff_user_id=person.id,
+            staff_name=person.full_name,
+            starts_at=start,
+            ends_at=end,
+            guest_name=guest,
+            parallel=parallel,
+        )
+        for service, person, start, end, guest, parallel in planned
+    ]
+
+
+async def _open_chain_slots(
+    db: DB,
+    salon: Salon,
+    services: list[Service],
+    day: date,
+    staff_user_id: uuid.UUID | None,
+    line_staff: list[str],
+    parallel_index: list[int],
+    place: str,
+    client_gender: str | None,
+) -> list[SlotOut]:
+    gender = client_gender or booking_client_gender(service_audiences=[row.for_whom or "all" for row in services])
+    specs: list[tuple[Service, uuid.UUID | None, bool, str | None]] = []
+    parallel = set(parallel_index)
+    for index, service in enumerate(services):
+        chosen = None
+        if index < len(line_staff) and line_staff[index]:
+            chosen = uuid.UUID(line_staff[index])
+        elif staff_user_id and not line_staff:
+            chosen = staff_user_id
+        specs.append((service, chosen, index in parallel, None))
+    people = await _salon_stylists(db, salon, place)
+    for service, staff_id, _parallel, _guest in specs:
+        if staff_id:
+            person = next((row for row in people if row.id == staff_id), None)
+            if person is None:
+                await _assert_staff(db, salon, staff_id)
+                raise Conflict("This stylist is not available for home visits", code="staff_not_home")
+            if not await _staff_can_visit(db, person.id, [service.id]):
+                raise Conflict("This stylist is not assigned to that service", code="staff_skill")
+            if not serves_client(await staff_client_audience(db, person.id, salon.id), gender):
+                raise Conflict("This stylist does not take this client", code="staff_audience")
+        else:
+            fits = False
+            for person in people:
+                if await _staff_fits_line(db, salon, person, service, gender):
+                    fits = True
+                    break
+            if not fits:
+                return []
+    zone = await salon_zone(db, salon)
+    now = datetime.now(zone)
+    found: list[SlotOut] = []
+    for open_at, close_at in _slot_ranges(salon, [], day, zone):
+        cursor = open_at
+        while cursor < close_at:
+            label = cursor.strftime("%I:%M %p").lstrip("0")
+            if cursor <= now:
+                found.append(
+                    SlotOut(
+                        starts_at=cursor,
+                        label=label,
+                        staff_user_id=people[0].id if people else salon.id,
+                        staff_name="",
+                        bookable=False,
+                        closed_reason="passed",
+                    )
+                )
+                cursor += timedelta(minutes=15)
+                continue
+            try:
+                planned = await _plan_visit(db, salon, specs, cursor, place, gender)
+                if max(row[3] for row in planned) > close_at:
+                    raise Conflict("This visit must finish during salon hours", code="salon_hours")
+                first = planned[0][1]
+                names = list(dict.fromkeys(row[1].full_name for row in planned))
+                found.append(
+                    SlotOut(
+                        starts_at=cursor,
+                        label=label,
+                        staff_user_id=first.id,
+                        staff_name=", ".join(names),
+                        bookable=True,
+                        lines=_slot_lines(planned),
+                    )
+                )
+            except Conflict:
+                found.append(
+                    SlotOut(
+                        starts_at=cursor,
+                        label=label,
+                        staff_user_id=people[0].id if people else salon.id,
+                        staff_name="",
+                        bookable=False,
+                        closed_reason="booked",
+                    )
+                )
+            cursor += timedelta(minutes=15)
+    return found
+
+
+async def _load_visit_services(db: DB, salon: Salon, service_ids: list[uuid.UUID], lines: list[VisitLineIn] | None) -> list[Service]:
+    ids = [line.service_id for line in lines] if lines else list(dict.fromkeys(service_ids))
+    services: list[Service] = []
+    for service_id in ids:
+        row = await db.get(Service, service_id)
+        if row is None or row.salon_id != salon.id or not row.is_active:
+            raise NotFound("Service not found")
+        services.append(row)
+    if not services:
+        raise NotFound("Service not found")
+    return services
+
+
+async def _reserve_planned(
+    db: DB,
+    salon: Salon,
+    planned: list[tuple[Service, User, datetime, datetime, str | None, bool]],
+    place: str,
+) -> None:
+    for staff_id in sorted({person.id for _service, person, _start, _end, _guest, _parallel in planned}):
+        await _lock_staff_row(db, staff_id)
+    created: set[uuid.UUID] = set()
+    held: dict[uuid.UUID, list[tuple[datetime, datetime]]] = defaultdict(list)
+    for _service, person, start, end, _guest, _parallel in planned:
+        if any(start < other_end and end > other_start for other_start, other_end in held[person.id]):
+            raise Conflict("No stylist is free for this visit", code="staff_busy")
+        await _assert_available(db, person.id, salon.id, start, end)
+        await _overlap(db, person.id, start, end, place=place, ignore=created)
+        held[person.id].append((start, end))
+
+
+async def _save_planned_appointments(
+    db: DB,
+    salon: Salon,
+    customer: Customer,
+    planned: list[tuple[Service, User, datetime, datetime, str | None, bool]],
+    *,
+    source: AppointmentSource,
+    status: AppointmentStatus,
+    notes: str | None,
+    place: str,
+    address: str | None,
+    home_charge: float,
+    home_charge_set: bool,
+    is_demo: bool,
+    notify: bool,
+) -> list:
+    created_ids: set[uuid.UUID] = set()
+    loaded_rows = []
+    from app.services.whatsapp import notify_booked
+
+    for index, (service, person, start, end, guest, _parallel) in enumerate(planned):
+        if created_ids:
+            await _overlap(db, person.id, start, end, place=place, ignore=created_ids)
+        appt = Appointment(
+            tenant_id=salon.tenant_id,
+            salon_id=salon.id,
+            customer_id=customer.id,
+            service_id=service.id,
+            staff_user_id=person.id,
+            starts_at=start,
+            ends_at=end,
+            status=status,
+            source=source,
+            notes=_line_notes(notes, guest),
+            place=place,
+            address=address,
+            home_charge=home_charge if place == "home" and index == 0 else 0,
+            home_charge_set=home_charge_set if place == "home" and index == 0 else False,
+            is_demo=is_demo,
+        )
+        db.add(appt)
+        await _flush_booking(db)
+        created_ids.add(appt.id)
+        loaded = await _load_appt(db, appt.id)
+        loaded_rows.append(loaded)
+        if notify:
+            await announce_visit(
+                db,
+                salon=loaded[3],
+                customer=loaded[1],
+                service=loaded[2],
+                staff=loaded[4],
+                event="booked",
+                when=loaded[0].starts_at,
+            )
+            await notify_booked(db, appointment=loaded[0], customer=loaded[1], service=loaded[2], salon=loaded[3])
+    return loaded_rows
+
+
 @router.post("/appointments", response_model=AppointmentOut, status_code=201)
 async def create_appointment(body: AppointmentIn, user: CurrentUser, db: DB) -> AppointmentOut:
     salon = await _salon_for_read(db, user, body.salon_id)
     if salon.status != SalonStatus.active:
         raise Conflict("This salon is not taking bookings", code="salon_inactive")
-    service_ids = list(dict.fromkeys(body.service_ids or [body.service_id]))
-    services: list[Service] = []
-    for service_id in service_ids:
-        row = await db.get(Service, service_id)
-        if row is None or row.salon_id != salon.id or not row.is_active:
-            raise NotFound("Service not found")
-        services.append(row)
+    services = await _load_visit_services(db, salon, body.service_ids or [body.service_id], body.lines)
     service = services[0]
     walk_in = user.role != Role.customer and body.source == "walk_in"
     if walk_in:
@@ -2176,12 +2604,30 @@ async def create_appointment(body: AppointmentIn, user: CurrentUser, db: DB) -> 
     ends = starts + timedelta(minutes=total_minutes)
     _assert_same_day(starts, ends, await salon_zone(db, salon))
     staff_id = body.staff_user_id
-    if staff_id is None:
-        raise Conflict("Choose who will do this service", code="staff_required")
     await grant_setup_skills(db, salon)
-    await _assert_staff(db, salon, staff_id)
-    for row in services:
-        await _assert_can_do(db, staff_id, row.id)
+    customer_gender = body.customer_gender
+    if body.customer_id:
+        booked_customer = await db.get(Customer, body.customer_id)
+        if booked_customer is not None:
+            customer_gender = customer_gender or booked_customer.gender
+    client_gender = booking_client_gender(
+        explicit=body.customer_gender,
+        customer_gender=customer_gender,
+        service_audiences=[row.for_whom or "all" for row in services],
+    )
+    chain = bool(body.lines)
+    if not chain and staff_id is None and len(services) > 1:
+        chain = not await _visit_has_cover(
+            db, salon, [row.id for row in services], body.place or "salon", client_gender,
+        )
+    if staff_id is None and not chain:
+        raise Conflict("Choose who will do this service", code="staff_required")
+    if not chain:
+        await _assert_staff(db, salon, staff_id)
+        for row in services:
+            await _assert_can_do(db, staff_id, row.id)
+        if not serves_client(await staff_client_audience(db, staff_id, salon.id), client_gender):
+            raise Conflict("This stylist does not take this client", code="staff_audience")
     place = body.place or "salon"
     from app.models import Tenant
     from app.services.entitlements import tenant_allows
@@ -2190,9 +2636,10 @@ async def create_appointment(body: AppointmentIn, user: CurrentUser, db: DB) -> 
     if place == "home":
         if not await tenant_allows(db, tenant, "homeService") or not salon.offers_home_service:
             raise Conflict("Home service is turned off", code="home_off")
-        profile = await db.scalar(select(StaffProfile).where(StaffProfile.user_id == staff_id))
-        if profile is None or not profile.available_for_home:
-            raise Conflict("This stylist is not available for home visits", code="staff_not_home")
+        if not chain:
+            profile = await db.scalar(select(StaffProfile).where(StaffProfile.user_id == staff_id))
+            if profile is None or not profile.available_for_home:
+                raise Conflict("This stylist is not available for home visits", code="staff_not_home")
         if not (body.address or "").strip():
             raise Conflict("Enter the home address", code="address_required")
         _assert_home_services(services)
@@ -2222,13 +2669,25 @@ async def create_appointment(body: AppointmentIn, user: CurrentUser, db: DB) -> 
             loaded = await _load_appt(db, existing_demo.id)
             return _appt_out(*loaded, viewer=user)
 
-    # Recheck the full visit after locking this stylist. Slot lists can be stale.
-    try:
-        await _reserve_staff(db, staff_id, salon.id, starts, ends, place=place)
-    except Conflict as exc:
-        if walk_in and getattr(exc, "code", "") == "staff_busy":
-            raise Conflict("No stylist is available right now", code="staff_busy") from exc
-        raise
+    planned = None
+    if chain:
+        specs = await _visit_specs(db, salon, services, body.lines, staff_id)
+        try:
+            planned = await _plan_visit(db, salon, specs, starts, place, client_gender)
+            await _reserve_planned(db, salon, planned, place)
+            planned = await _plan_visit(db, salon, specs, starts, place, client_gender)
+        except Conflict as exc:
+            if walk_in and getattr(exc, "code", "") == "staff_busy":
+                raise Conflict("No stylist is available right now", code="staff_busy") from exc
+            raise
+    else:
+        # Recheck the full visit after locking this stylist. Slot lists can be stale.
+        try:
+            await _reserve_staff(db, staff_id, salon.id, starts, ends, place=place)
+        except Conflict as exc:
+            if walk_in and getattr(exc, "code", "") == "staff_busy":
+                raise Conflict("No stylist is available right now", code="staff_busy") from exc
+            raise
 
     if user.role == Role.customer:
         customer = await _customer_for_login(db, user, salon)
@@ -2251,11 +2710,34 @@ async def create_appointment(body: AppointmentIn, user: CurrentUser, db: DB) -> 
         else:
             raise Conflict("Choose a customer or enter a name", code="customer_required")
         await claim_account(db, customer)
+    if body.customer_gender:
+        customer.gender = body.customer_gender
 
     _keep_customer_note(customer, body.notes)
     notes = _with_visit_note(body.notes, len(services))
     if body.is_demo:
         notes = notes or "Demo appointment — sample booking, not a real customer visit."
+
+    if planned is not None:
+        loaded_rows = await _save_planned_appointments(
+            db,
+            salon,
+            customer,
+            planned,
+            source=source,
+            status=AppointmentStatus.in_service if walk_in else AppointmentStatus.booked,
+            notes=notes,
+            place=place,
+            address=(body.address or "").strip() or None,
+            home_charge=home_charge,
+            home_charge_set=home_charge_set,
+            is_demo=bool(body.is_demo),
+            notify=not body.is_demo and not walk_in,
+        )
+        first_loaded = loaded_rows[0]
+        if walk_in:
+            first_loaded = await _load_appt(db, first_loaded[0].id)
+        return _appt_out(*first_loaded, viewer=user)
 
     cursor = starts
     created_ids: set[uuid.UUID] = set()
@@ -3132,6 +3614,7 @@ async def public_catalogue_staff(
                 ends_at=(live.get(str(person.id)) or {}).get("endsAt"),
                 next_starts_at=(live.get(str(person.id)) or {}).get("nextStartsAt"),
                 service_ids=skills,
+                client_audience=await staff_client_audience(db, person.id, salon.id),
             )
         )
     return out
@@ -3148,44 +3631,70 @@ async def public_catalogue_slots(
     duration_minutes: int | None = Query(None, alias="durationMinutes", ge=5, le=600),
     also_service_id: list[uuid.UUID] = Query(default=[], alias="alsoServiceId"),
     place: str = Query("salon"),
+    audience: str | None = Query(None),
+    line_staff_user_id: list[str] = Query(default=[], alias="lineStaffUserId"),
+    parallel_index: list[int] = Query(default=[], alias="parallelIndex"),
 ) -> list[SlotOut]:
     salon = await _catalogue_salon(db, group_hex, salon_id)
     if place == "home" and not await _home_on(db, salon):
         raise Conflict("Home service is turned off", code="home_off")
-    return await _open_slots(db, salon, service_id, day, staff_user_id, duration_minutes, also_service_id, place)
+    return await _open_slots(
+        db, salon, service_id, day, staff_user_id, duration_minutes, also_service_id, place,
+        client_gender=booking_client_gender(explicit=audience),
+        line_staff_user_id=line_staff_user_id,
+        parallel_index=parallel_index,
+    )
 
 
 @public_router.post("/catalogue/{group_hex}/appointments", response_model=PublicBookingOut, status_code=201)
 async def public_catalogue_book(group_hex: str, body: PublicBookingIn, db: DB) -> PublicBookingOut:
     """Guest booking from the customer catalogue. Lands on the salon appointments list as online."""
     salon = await _catalogue_salon(db, group_hex, body.salon_id)
-    services: list[Service] = []
-    for service_id in body.service_ids:
-        service = await db.get(Service, service_id)
-        if service is None or service.salon_id != salon.id or not service.is_active:
-            raise NotFound("Service not found")
-        services.append(service)
+    services = await _load_visit_services(db, salon, body.service_ids, body.lines)
     starts = _aware(body.starts_at)
     if starts <= datetime.now(UTC):
         raise Conflict("That time has already passed", code="time_passed")
     await grant_setup_skills(db, salon)
-    staff = await _assert_staff(db, salon, body.staff_user_id)
-    for service in services:
-        await _assert_can_do(db, staff.id, service.id)
+    staff = None
+    client_gender = booking_client_gender(
+        explicit=body.customer_gender,
+        service_audiences=[row.for_whom or "all" for row in services],
+    )
+    chain = bool(body.lines)
+    if not chain and body.staff_user_id is None and len(services) > 1:
+        chain = not await _visit_has_cover(
+            db, salon, [row.id for row in services], body.place or "salon", client_gender,
+        )
+    if body.staff_user_id is None and not chain:
+        raise Conflict("Choose who will do this service", code="staff_required")
+    if not chain:
+        staff = await _assert_staff(db, salon, body.staff_user_id)
+        for service in services:
+            await _assert_can_do(db, staff.id, service.id)
+        if not serves_client(await staff_client_audience(db, staff.id, salon.id), client_gender):
+            raise Conflict("This stylist does not take this client", code="staff_audience")
     place = body.place or "salon"
     if place == "home":
         if not await _home_on(db, salon):
             raise Conflict("Home service is turned off", code="home_off")
-        profile = await db.scalar(select(StaffProfile).where(StaffProfile.user_id == staff.id))
-        if profile is None or not profile.available_for_home:
-            raise Conflict("This stylist is not available for home visits", code="staff_not_home")
+        if not chain:
+            profile = await db.scalar(select(StaffProfile).where(StaffProfile.user_id == staff.id))
+            if profile is None or not profile.available_for_home:
+                raise Conflict("This stylist is not available for home visits", code="staff_not_home")
         if not (body.address or "").strip():
             raise Conflict("Enter the home address", code="address_required")
         _assert_home_services(services)
 
     total_minutes = sum(service.duration_minutes for service in services)
     _assert_same_day(starts, starts + timedelta(minutes=total_minutes), await salon_zone(db, salon))
-    await _reserve_staff(db, staff.id, salon.id, starts, starts + timedelta(minutes=total_minutes), place=place)
+    planned = None
+    if chain:
+        specs = await _visit_specs(db, salon, services, body.lines, body.staff_user_id)
+        planned = await _plan_visit(db, salon, specs, starts, place, client_gender)
+        await _reserve_planned(db, salon, planned, place)
+        planned = await _plan_visit(db, salon, specs, starts, place, client_gender)
+    else:
+        await _reserve_staff(db, staff.id, salon.id, starts, starts + timedelta(minutes=total_minutes), place=place)
 
     customer = await reuse_or_create(
         db,
@@ -3195,10 +3704,38 @@ async def public_catalogue_book(group_hex: str, body: PublicBookingIn, db: DB) -
         email=str(body.customer_email) if body.customer_email else None,
     )
     await claim_account(db, customer)
+    if body.customer_gender:
+        customer.gender = body.customer_gender
 
     visit_id = str(uuid.uuid4()) if len(services) > 1 else None
     note = (body.notes or "").strip()
     notes = f"__visit:{visit_id}__\n{note}" if visit_id and note else (f"__visit:{visit_id}__" if visit_id else (note or None))
+    if planned is not None:
+        await _save_planned_appointments(
+            db,
+            salon,
+            customer,
+            planned,
+            source=AppointmentSource.online,
+            status=AppointmentStatus.booked,
+            notes=notes,
+            place=place,
+            address=(body.address or "").strip() or None,
+            home_charge=0,
+            home_charge_set=False,
+            is_demo=False,
+            notify=True,
+        )
+        names = [row[0].name for row in planned]
+        staff_names = list(dict.fromkeys(row[1].full_name for row in planned))
+        return PublicBookingOut(
+            customer_name=customer.full_name,
+            service_name=", ".join(names),
+            staff_name=", ".join(staff_names),
+            starts_at=starts,
+            place=place,
+            source="online",
+        )
     cursor = starts
     names: list[str] = []
     created_ids: set[uuid.UUID] = set()

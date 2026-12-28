@@ -1,10 +1,12 @@
 import uuid
+from datetime import UTC, datetime
 
 import pytest
 
 from app.db.session import get_sessionmaker
-from app.models import Salon
-from tests.conftest import API, auth, register_owner
+from app.models import Salon, Tenant, User
+from app.services.entitlements import ensure_subscription
+from tests.conftest import API, auth, invite_and_accept, register_owner
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -214,3 +216,199 @@ async def test_catalogue_report_counts_qr_scans_and_the_people_who_opened_it(cli
     assert body["serviceViews"] == 1
     assert body["topServices"] == [{"name": "Beard Spa", "views": 1}]
     assert body["recent"][0]["kind"] == "service_view"
+
+
+async def _close_setup(salon_id: str, owner_id: str) -> None:
+    async with get_sessionmaker()() as db:
+        salon = await db.get(Salon, uuid.UUID(salon_id))
+        tenant = await db.get(Tenant, salon.tenant_id)
+        sub = await ensure_subscription(db, tenant)
+        owner = await db.get(User, uuid.UUID(owner_id))
+        sub.trial_activated = True
+        owner.terms_accepted_at = datetime.now(UTC)
+        await db.commit()
+
+
+async def test_new_category_service_is_assigned_to_matching_staff(client):
+    owner = await register_owner(client, email="skill-grant-owner@example.com", business="Skill Grant Salon")
+    token = owner["accessToken"]
+    salon_id = owner["user"]["salons"][0]["id"]
+    headers = auth(token)
+    await _close_setup(salon_id, owner["user"]["id"])
+
+    men_cut = await client.post(
+        f"{API}/services",
+        headers=headers,
+        json={
+            "salonId": salon_id,
+            "name": "Men's Haircut",
+            "category": "Haircuts",
+            "durationMinutes": 30,
+            "price": 400,
+            "forWhom": "men",
+        },
+    )
+    nails = await client.post(
+        f"{API}/services",
+        headers=headers,
+        json={
+            "salonId": salon_id,
+            "name": "Basic Manicure",
+            "category": "Nails",
+            "durationMinutes": 30,
+            "price": 200,
+        },
+    )
+    assert men_cut.status_code == 201, men_cut.text
+    assert nails.status_code == 201, nails.text
+
+    haircuts = await invite_and_accept(
+        client, token, email="haircuts-stylist@example.com", role="staff", salon_ids=[salon_id]
+    )
+    women = await invite_and_accept(
+        client, token, email="women-stylist@example.com", role="staff", salon_ids=[salon_id]
+    )
+    men = await invite_and_accept(
+        client, token, email="men-stylist@example.com", role="staff", salon_ids=[salon_id]
+    )
+    nail_tech = await invite_and_accept(
+        client, token, email="nails-stylist@example.com", role="staff", salon_ids=[salon_id]
+    )
+    all_rounder = await invite_and_accept(
+        client, token, email="all-stylist@example.com", role="staff", salon_ids=[salon_id]
+    )
+
+    async def save(user_id: str, service_ids: list[str], audience: str) -> None:
+        saved = await client.put(
+            f"{API}/staff/{user_id}/skills",
+            headers=headers,
+            json={"salonId": salon_id, "serviceIds": service_ids, "clientAudience": audience},
+        )
+        assert saved.status_code == 200, saved.text
+
+    await save(nail_tech["user"]["id"], [nails.json()["id"]], "custom")
+    await save(all_rounder["user"]["id"], [men_cut.json()["id"], nails.json()["id"]], "all")
+    await save(haircuts["user"]["id"], [men_cut.json()["id"]], "custom")
+    await save(women["user"]["id"], [men_cut.json()["id"]], "women")
+    await save(men["user"]["id"], [men_cut.json()["id"]], "men")
+
+    women_cut = await client.post(
+        f"{API}/services",
+        headers=headers,
+        json={
+            "salonId": salon_id,
+            "name": "Women's Haircut",
+            "category": "Haircuts",
+            "durationMinutes": 45,
+            "price": 500,
+            "forWhom": "women",
+        },
+    )
+    assert women_cut.status_code == 201, women_cut.text
+    women_cut_id = women_cut.json()["id"]
+
+    listed = await client.get(f"{API}/staff", headers=headers, params={"salonId": salon_id})
+    assert listed.status_code == 200, listed.text
+    by_id = {row["userId"]: {str(item) for item in row["serviceIds"]} for row in listed.json()}
+    assert women_cut_id in by_id[haircuts["user"]["id"]]
+    assert women_cut_id in by_id[women["user"]["id"]]
+    assert women_cut_id not in by_id[men["user"]["id"]]
+    assert women_cut_id not in by_id[nail_tech["user"]["id"]]
+    assert women_cut_id in by_id[all_rounder["user"]["id"]]
+
+    spa = await client.post(
+        f"{API}/services",
+        headers=headers,
+        json={
+            "salonId": salon_id,
+            "name": "Beard Spa",
+            "category": "House Specials",
+            "durationMinutes": 30,
+            "price": 350,
+        },
+    )
+    assert spa.status_code == 201, spa.text
+    listed = await client.get(f"{API}/staff", headers=headers, params={"salonId": salon_id})
+    by_id = {row["userId"]: {str(item) for item in row["serviceIds"]} for row in listed.json()}
+    assert spa.json()["id"] in by_id[all_rounder["user"]["id"]]
+    assert spa.json()["id"] not in by_id[haircuts["user"]["id"]]
+
+
+async def test_every_service_keeps_at_least_one_staff(client):
+    owner = await register_owner(client, email="cover-owner@example.com", business="Cover Salon")
+    token = owner["accessToken"]
+    salon_id = owner["user"]["salons"][0]["id"]
+    headers = auth(token)
+    await _close_setup(salon_id, owner["user"]["id"])
+
+    cut = await client.post(
+        f"{API}/services",
+        headers=headers,
+        json={"salonId": salon_id, "name": "Men's Haircut", "category": "Haircuts", "durationMinutes": 30, "price": 400, "forWhom": "men"},
+    )
+    girls = await client.post(
+        f"{API}/services",
+        headers=headers,
+        json={"salonId": salon_id, "name": "Girl's Haircut", "category": "Haircuts", "durationMinutes": 30, "price": 350, "forWhom": "women"},
+    )
+    nails = await client.post(
+        f"{API}/services",
+        headers=headers,
+        json={"salonId": salon_id, "name": "Basic Manicure", "category": "Nails", "durationMinutes": 30, "price": 200},
+    )
+    assert cut.status_code == 201, cut.text
+    assert girls.status_code == 201, girls.text
+    assert nails.status_code == 201, nails.text
+
+    cutter = await invite_and_accept(client, token, email="cover-cutter@example.com", role="staff", salon_ids=[salon_id])
+    girl_stylist = await invite_and_accept(client, token, email="cover-girls@example.com", role="staff", salon_ids=[salon_id])
+    nail_tech = await invite_and_accept(client, token, email="cover-nails@example.com", role="staff", salon_ids=[salon_id])
+    saved_nails = await client.put(
+        f"{API}/staff/{nail_tech['user']['id']}/skills",
+        headers=headers,
+        json={"salonId": salon_id, "serviceIds": [nails.json()["id"]], "clientAudience": "custom"},
+    )
+    assert saved_nails.status_code == 200, saved_nails.text
+    saved_girls = await client.put(
+        f"{API}/staff/{girl_stylist['user']['id']}/skills",
+        headers=headers,
+        json={"salonId": salon_id, "serviceIds": [girls.json()["id"]], "clientAudience": "women"},
+    )
+    assert saved_girls.status_code == 200, saved_girls.text
+    saved_cut = await client.put(
+        f"{API}/staff/{cutter['user']['id']}/skills",
+        headers=headers,
+        json={"salonId": salon_id, "serviceIds": [cut.json()["id"]], "clientAudience": "custom"},
+    )
+    assert saved_cut.status_code == 200, saved_cut.text
+
+    fringe = await client.post(
+        f"{API}/services",
+        headers=headers,
+        json={
+            "salonId": salon_id,
+            "name": "Women's Fringe Cut",
+            "category": "Haircuts",
+            "durationMinutes": 15,
+            "price": 300,
+            "forWhom": "women",
+        },
+    )
+    assert fringe.status_code == 201, fringe.text
+    fringe_id = fringe.json()["id"]
+    listed = await client.get(f"{API}/staff", headers=headers, params={"salonId": salon_id})
+    assert listed.status_code == 200, listed.text
+    holders = [row["userId"] for row in listed.json() if fringe_id in {str(item) for item in row["serviceIds"]}]
+    assert holders, listed.text
+
+    last = holders[0]
+    blocked = await client.put(
+        f"{API}/staff/{last}/skills",
+        headers=headers,
+        json={
+            "salonId": salon_id,
+            "serviceIds": [item for item in next(row["serviceIds"] for row in listed.json() if row["userId"] == last) if str(item) != fringe_id],
+        },
+    )
+    assert blocked.status_code == 409, blocked.text
+    assert (blocked.json().get("error") or {}).get("code") == "service_needs_staff"

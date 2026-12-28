@@ -17,6 +17,7 @@ import { StylistNow, nextSoon, stylistNowFromRows } from '../../components/dashb
 import { SalonPicker, inr, linePayable, useDeskSalon, visitAmount } from './useDeskSalon.jsx'
 import { hasOpenSlot, nextDayWithHours, slotClosedLabel, slotClosedReason, slotIsClosed } from '../../lib/slots'
 import { SOURCE_FILTERS, guestLabel, isGenericWalkIn, sourceCountLabel, sourceMatches, walkInNumberMap } from '../../lib/sources'
+import { bookingClientGender, staffServesClient } from '../../lib/clientAudience'
 
 const STATUS_FILTERS = [
   { id: 'all', label: 'All' },
@@ -118,7 +119,7 @@ function groupVisitRows(list) {
   return out
 }
 
-const emptyBook = { salonId: '', serviceIds: [], staffUserId: '', customerId: '', customerName: '', customerPhone: '', customerEmail: '', when: '', source: 'desk', notes: '', place: 'salon', address: '', homeCharge: '' }
+const emptyBook = { salonId: '', serviceIds: [], staffUserId: '', customerId: '', customerName: '', customerPhone: '', customerEmail: '', customerGender: '', when: '', source: 'desk', notes: '', place: 'salon', address: '', homeCharge: '' }
 const localDay = (offset = 0) => {
   const day = new Date()
   day.setDate(day.getDate() + offset)
@@ -241,6 +242,13 @@ function staffCanDo(person, serviceIds) {
   if (!skills.length) return false
   return (serviceIds || []).every(id => skills.some(skill => String(skill) === String(id)))
 }
+function staffFitsBooking(person, serviceIds, gender) {
+  return staffCanDo(person, serviceIds) && staffServesClient(person, gender)
+}
+function staffFitsService(person, serviceId, gender) {
+  const skills = person?.serviceIds || []
+  return skills.some(skill => String(skill) === String(serviceId)) && staffServesClient(person, gender)
+}
 const isOpenVisit = row => !CLOSED_STATUSES.has(row.status)
 const matchesDayFilter = (row, filter) => {
   if (filter === 'today') return dayKey(row.startsAt) === localDay()
@@ -274,6 +282,9 @@ export default function AppointmentsPage() {
   const [sourceFilter, setSourceFilter] = useState('all')
   const [open, setOpen] = useState(false)
   const [form, setForm] = useState(emptyBook)
+  const [lineStaff, setLineStaff] = useState({})
+  const [lineParallel, setLineParallel] = useState({})
+  const [guestNames, setGuestNames] = useState({})
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState('')
   const [options, setOptions] = useState({ salons: [], services: [], categories: [], staff: [], customers: [] })
@@ -544,6 +555,9 @@ export default function AppointmentsPage() {
     const salonId = isCustomer ? '' : desk.salonId
     setBookKind('appointment')
     setForm({ ...emptyBook, salonId, source: 'desk', staffUserId: isStaff ? user.id : 'any' })
+    setLineStaff({})
+    setLineParallel({})
+    setGuestNames({})
     setSlotDay(localDay())
     skipFullDay.current = true
     setOpen(true)
@@ -576,6 +590,25 @@ export default function AppointmentsPage() {
     () => form.serviceIds.map(id => options.services.find(s => s.id === id)).filter(Boolean),
     [form.serviceIds, options.services],
   )
+  const bookingGender = bookingClientGender({
+    explicit: form.customerGender,
+    customerGender: options.customers.find(row => String(row.id) === String(form.customerId))?.gender,
+    services: selectedServices,
+  })
+  useEffect(() => {
+    if (!form.staffUserId || form.staffUserId === 'any') return
+    const person = options.staff.find(row => String(row.userId) === String(form.staffUserId))
+    if (!person) return
+    if (!form.serviceIds.length) return
+    if (!staffFitsBooking(person, form.serviceIds, bookingGender)) {
+      setForm(f => ({ ...f, staffUserId: 'any' }))
+    }
+  }, [form.staffUserId, form.serviceIds, bookingGender, options.staff])
+  const multi = selectedServices.length > 1
+  const covering = options.staff.some(person => staffFitsBooking(person, form.serviceIds, bookingGender) && (form.place !== 'home' || person.availableForHome))
+  const splitVisit = multi && options.staff.length > 0 && !covering
+  const lineStaffKey = selectedServices.map(row => lineStaff[row.id] || 'any').join(',')
+  const parallelKey = selectedServices.map(row => (lineParallel[row.id] ? '1' : '0')).join(',')
   const totalMinutes = selectedServices.reduce((sum, s) => sum + (s.durationMinutes || 0), 0)
   const totalPayable = selectedServices.reduce((sum, s) => sum + linePayable(s), 0)
   const gstBreak = selectedServices.reduce((acc, row) => {
@@ -606,8 +639,20 @@ export default function AppointmentsPage() {
       durationMinutes: String(totalMinutes || 15),
     })
     form.serviceIds.slice(1).forEach(id => params.append('alsoServiceId', id))
-    if (form.staffUserId && form.staffUserId !== 'any') params.set('staffUserId', form.staffUserId)
+    if (splitVisit) {
+      selectedServices.forEach(row => params.append('lineStaffUserId', lineStaff[row.id] && lineStaff[row.id] !== 'any' ? lineStaff[row.id] : ''))
+      selectedServices.forEach((row, index) => {
+        if (index > 0 && lineParallel[row.id]) params.append('parallelIndex', String(index))
+      })
+    } else if (form.staffUserId && form.staffUserId !== 'any') params.set('staffUserId', form.staffUserId)
     if (form.place === 'home') params.set('place', 'home')
+    if (form.customerId) params.set('customerId', form.customerId)
+    const slotGender = bookingClientGender({
+      explicit: form.customerGender,
+      customerGender: options.customers.find(row => String(row.id) === String(form.customerId))?.gender,
+      services: selectedServices,
+    })
+    if (slotGender) params.set('audience', slotGender)
     const queryKey = params.toString()
     if (slotQuery.current !== queryKey) {
       slotQuery.current = queryKey
@@ -629,7 +674,7 @@ export default function AppointmentsPage() {
         skipFullDay.current = false
       })
       .catch(err => setFormError(err.message))
-  }, [open, step, form.salonId, form.serviceIds, form.staffUserId, form.place, slotDay, totalMinutes, slotTick])
+  }, [open, step, form.salonId, form.serviceIds, form.staffUserId, form.place, form.customerId, form.customerGender, slotDay, totalMinutes, slotTick, options.customers, selectedServices, splitVisit, lineStaffKey, parallelKey])
 
   useEffect(() => {
     if (!open || step !== 2) return
@@ -649,14 +694,49 @@ export default function AppointmentsPage() {
       if (bookKind === 'walk_in' && form.customerPhone && !/^\d{10}$/.test(form.customerPhone)) return 'Enter a 10-digit phone number'
       if (form.customerEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.customerEmail.trim())) return 'Enter a valid email for the confirmation'
     }
+    if (!isCustomer && form.customerGender !== 'women' && form.customerGender !== 'men') return 'Choose Women or Men for this client'
     return ''
   }
 
   const pickWalkInStaff = async () => {
     const data = await get(`/appointments/availability?salonId=${form.salonId}`).catch(() => ({ stylists: [] }))
-    const free = (data.stylists || []).filter(person => person.status === 'free')
+    const gender = bookingClientGender({
+      explicit: form.customerGender,
+      customerGender: options.customers.find(row => String(row.id) === String(form.customerId))?.gender,
+      services: selectedServices,
+    })
+    const free = (data.stylists || []).filter(person => {
+      if (person.status !== 'free') return false
+      const staff = options.staff.find(row => String(row.userId) === String(person.id))
+      if (splitVisit) return selectedServices.some(service => staffFitsService(staff || person, service.id, gender))
+      return staffFitsBooking(staff || person, form.serviceIds, gender)
+    })
     setFreeStaff(free)
     setLiveReady(true)
+    if (splitVisit) {
+      const missing = selectedServices.find(service => {
+        const chosenId = lineStaff[service.id]
+        if (chosenId && chosenId !== 'any') {
+          return !free.some(person => String(person.id) === String(chosenId))
+        }
+        return !free.some(person => {
+          const staff = options.staff.find(row => String(row.userId) === String(person.id))
+          return staffFitsService(staff || person, service.id, gender)
+        })
+      })
+      if (missing) return free.length ? { busy: true } : null
+      const first = free[0]
+      return { staffUserId: first.id, staffName: selectedServices.map(service => {
+        const chosenId = lineStaff[service.id]
+        const person = chosenId && chosenId !== 'any'
+          ? free.find(row => String(row.id) === String(chosenId))
+          : free.find(row => {
+            const staff = options.staff.find(item => String(item.userId) === String(row.id))
+            return staffFitsService(staff || row, service.id, gender)
+          })
+        return person?.name
+      }).filter(Boolean).join(', ') }
+    }
     if (form.staffUserId && form.staffUserId !== 'any') {
       const person = free.find(row => String(row.id) === String(form.staffUserId))
       return person ? { staffUserId: person.id, staffName: person.name } : { busy: true }
@@ -711,12 +791,19 @@ export default function AppointmentsPage() {
         serviceIds: form.serviceIds,
         startsAt: bookKind === 'walk_in' ? new Date().toISOString() : new Date(chosen.startsAt).toISOString(),
         staffUserId: chosen.staffUserId,
+        lines: splitVisit ? selectedServices.map((row, index) => ({
+          serviceId: row.id,
+          staffUserId: (lineStaff[row.id] && lineStaff[row.id] !== 'any' ? lineStaff[row.id] : chosen.lines?.[index]?.staffUserId) || null,
+          parallel: index > 0 && !!lineParallel[row.id],
+          guestName: (guestNames[row.id] || '').trim() || null,
+        })) : null,
         notes,
         source: isCustomer ? 'online_platform' : (bookKind === 'walk_in' ? 'walk_in' : 'desk'),
         place: form.place || 'salon',
         address: form.place === 'home' ? form.address.trim() : null,
       }
       if (form.place === 'home' && canPriceHome) body.homeCharge = Number(form.homeCharge)
+      if (form.customerGender === 'women' || form.customerGender === 'men') body.customerGender = form.customerGender
       if (!isCustomer) {
         if (customerId) body.customerId = customerId
         else {
@@ -1450,6 +1537,7 @@ export default function AppointmentsPage() {
                       </label>
                     )}
                     <div className={`grid grid-cols-1 gap-3.5 ${isCustomer ? '' : 'sm:grid-cols-2'}`}>
+                      {!splitVisit && (
                       <label className="block min-w-0">
                         <span className="text-[12px] font-medium text-fg-2">Stylist</span>
                         <SearchSelect
@@ -1460,7 +1548,7 @@ export default function AppointmentsPage() {
                           options={[
                             { value: 'any', label: form.place === 'home' ? 'Any stylist free for home' : 'Any available' },
                             ...(form.place === 'home' ? options.staff.filter(person => person.availableForHome) : options.staff)
-                              .filter(person => staffCanDo(person, form.serviceIds))
+                              .filter(person => staffFitsBooking(person, form.serviceIds, bookingGender))
                               .filter(person => bookKind !== 'walk_in' || freeStaff.some(free => String(free.id) === String(person.userId)))
                               .map(s => {
                                 const live = liveStaff.find(person => String(person.id) === String(s.userId))
@@ -1483,10 +1571,14 @@ export default function AppointmentsPage() {
                           ]}
                           searchable={options.staff.length > 6}
                         />
-                        {bookKind === 'walk_in' && liveReady && freeStaff.length === 0 && (
+                        {bookKind === 'walk_in' && liveReady && !freeStaff.some(person => {
+                          const staff = options.staff.find(row => String(row.userId) === String(person.id))
+                          return staffFitsBooking(staff || person, form.serviceIds, bookingGender)
+                        }) && (
                           <p className="text-[12px] mt-1.5" style={{ color: 'var(--danger)' }}>No stylist is available right now</p>
                         )}
                       </label>
+                      )}
                       {!isCustomer && (
                         <div className="min-w-0">
                           <span className="text-[12px] font-medium text-fg-2">Type</span>
@@ -1575,6 +1667,39 @@ export default function AppointmentsPage() {
                           ))}
                         </div>
                       )}
+                      {splitVisit && (
+                        <div className="space-y-2 pt-1">
+                          {selectedServices.map((service, index) => (
+                            <div key={service.id} className="rounded-xl p-3 space-y-2" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
+                              <p className="text-[13px] font-medium text-fg">{service.name} · {service.durationMinutes} min</p>
+                              <SearchSelect
+                                value={lineStaff[service.id] || 'any'}
+                                placeholder="Any available"
+                                onChange={staffUserId => setLineStaff(current => ({ ...current, [service.id]: staffUserId }))}
+                                options={[
+                                  { value: 'any', label: form.place === 'home' ? 'Any stylist free for home' : 'Any available' },
+                                  ...(form.place === 'home' ? options.staff.filter(person => person.availableForHome) : options.staff)
+                                    .filter(person => staffFitsService(person, service.id, bookingGender))
+                                    .map(person => ({ value: person.userId, label: person.fullName })),
+                                ]}
+                              />
+                              <input
+                                className="input-field text-sm"
+                                placeholder="Guest name (optional)"
+                                value={guestNames[service.id] || ''}
+                                onChange={e => setGuestNames(current => ({ ...current, [service.id]: e.target.value }))}
+                              />
+                              {index > 0 && (
+                                <label className="flex items-center gap-2 text-[12px] text-fg-2">
+                                  <input type="checkbox" checked={!!lineParallel[service.id]} onChange={e => setLineParallel(current => ({ ...current, [service.id]: e.target.checked }))} />
+                                  Same time as previous, if a different stylist is free
+                                </label>
+                              )}
+                            </div>
+                          ))}
+                          <p className="text-[12px] text-fg-muted">The next service starts after the previous one finishes, unless you choose the same time and the stylists do not overlap.</p>
+                        </div>
+                      )}
                     </div>
                   </section>
 
@@ -1635,7 +1760,7 @@ export default function AppointmentsPage() {
                               key={key}
                               onClick={() => {
                                 setCustomerMode(key)
-                                setForm(f => ({ ...f, customerId: '', customerName: '', customerPhone: '', customerEmail: '' }))
+                                setForm(f => ({ ...f, customerId: '', customerName: '', customerPhone: '', customerEmail: '', customerGender: '' }))
                               }}
                               className="h-11 px-1.5 text-[12px] font-semibold whitespace-nowrap"
                               style={customerMode === key
@@ -1653,7 +1778,10 @@ export default function AppointmentsPage() {
                               className="mt-1.5"
                               value={form.customerId}
                               placeholder="Search customer"
-                              onChange={customerId => setForm(f => ({ ...f, customerId, customerName: '', customerPhone: '', customerEmail: '' }))}
+                              onChange={customerId => {
+                                const person = options.customers.find(row => String(row.id) === String(customerId))
+                                setForm(f => ({ ...f, customerId, customerName: '', customerPhone: '', customerEmail: '', customerGender: person?.gender || '', staffUserId: 'any' }))
+                              }}
                               options={options.customers
                                 .filter(c => c.phone || c.email || !isGenericWalkIn(c.fullName))
                                 .map(c => ({ value: c.id, label: `${c.fullName} · ${c.phone || 'No phone'}${c.email ? ` · ${c.email}` : ''}` }))}
@@ -1692,6 +1820,24 @@ export default function AppointmentsPage() {
                             </label>
                           </>
                         )}
+                        <div className="sm:col-span-2">
+                          <span className="text-[12px] font-medium text-fg-2">Client</span>
+                          <div className="flex flex-wrap gap-2 mt-1.5">
+                            {[['women', 'Women'], ['men', 'Men']].map(([id, label]) => (
+                              <button
+                                type="button"
+                                key={id}
+                                onClick={() => setForm(f => ({ ...f, customerGender: id, staffUserId: 'any' }))}
+                                className="px-3 h-8 rounded-full text-[12px] font-semibold"
+                                style={form.customerGender === id
+                                  ? { background: 'var(--text-primary)', color: 'var(--invert-text, #fff)' }
+                                  : { background: 'var(--card-bg)', border: '1px solid var(--border)', color: 'var(--text-primary)' }}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
                       </div>
                       {bookKind === 'walk_in' && (
                         <button
@@ -1732,13 +1878,14 @@ export default function AppointmentsPage() {
             {step === 2 && (
               <div className="space-y-5">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
+                  {!splitVisit && (
                   <div className="min-w-0">
                     <span className="text-[12px] font-medium text-fg-2">Stylist</span>
                     <div className="flex flex-wrap gap-1.5 mt-1.5">
                       {[
                         { userId: 'any', fullName: form.place === 'home' ? 'Any stylist free for home' : 'Any available' },
                         ...(form.place === 'home' ? options.staff.filter(person => person.availableForHome) : options.staff)
-                          .filter(person => staffCanDo(person, form.serviceIds)),
+                          .filter(person => staffFitsBooking(person, form.serviceIds, bookingGender)),
                       ].map(person => {
                         const on = String(form.staffUserId || 'any') === String(person.userId)
                         return (
@@ -1757,6 +1904,7 @@ export default function AppointmentsPage() {
                       })}
                     </div>
                   </div>
+                  )}
                   <div className="min-w-0 flex flex-col sm:flex-row sm:items-end gap-3">
                     <label className="block min-w-0 flex-1">
                       <span className="text-[12px] font-medium text-fg-2">Date</span>
@@ -1864,7 +2012,10 @@ export default function AppointmentsPage() {
                         : undefined,
                     },
                     { label: 'When', value: bookKind === 'walk_in' ? 'Now' : (chosen?.label || '—'), sub: bookKind === 'walk_in' ? 'Starts immediately' : dayOptions().find(day => day.key === slotDay)?.label },
-                    { label: 'Stylist', value: chosen?.staffName || '—' },
+                    { label: 'Stylist', value: chosen?.staffName || '—', sub: (chosen?.lines || []).map((line, index) => {
+                      const guest = (guestNames[selectedServices[index]?.id] || line.guestName || '').trim()
+                      return `${line.serviceName} · ${line.staffName}${guest ? ` · ${guest}` : ''}`
+                    }).join(' · ') || undefined },
                     { label: 'Customer', value: form.customerId ? options.customers.find(c => c.id === form.customerId)?.fullName : (form.customerName || (bookKind === 'walk_in' ? 'Walk-in' : user.fullName)) },
                     { label: 'Total', value: form.place === 'home' ? 'Home charge set by salon' : inr.format(totalPayable), sub: form.place === 'home' ? `${totalMinutes} min` : `${totalMinutes} min · GST ₹${gstBreak.gst.toFixed(2)} · Price ₹${gstBreak.base.toFixed(2)}` },
                   ].map(card => (

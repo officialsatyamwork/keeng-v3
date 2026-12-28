@@ -11,13 +11,13 @@ from sqlalchemy import func, select
 
 from app.api.deps import DB, CurrentUser, client_ip
 from app.core.errors import AppError, Forbidden, NotFound
-from app.models import Appointment, Customer, Membership, Notice, Role, Salon, Service, ServiceCategory, StaffService, Tenant, User
+from app.models import Appointment, Customer, Membership, Notice, Role, Salon, Service, ServiceCategory, StaffProfile, StaffService, Tenant, User
 from app.schemas import Camel
 from app.services.access import accessible_salon_ids, require_role
 from app.services.audit import audit
 from app.services.entitlements import ensure_subscription, refresh_status
 from app.services.salon_reset import reset_salon_setup, salon_has_setup_before
-from app.services.staff_skills import grant_setup_skills
+from app.services.staff_skills import grant_setup_skills, infer_client_audience
 from app.services.subscriptions import activate_trial_for_tenant
 
 router = APIRouter(prefix="/onboarding", tags=["onboarding"])
@@ -89,16 +89,32 @@ async def _staff_rows(db: DB, salon: Salon) -> list[dict]:
     skill_map: dict = {person.id: [] for person in people}
     for user_id, service_id in skill_rows:
         skill_map[user_id].append(str(service_id))
-    return [
-        {
-            "id": str(person.id),
-            "fullName": person.full_name,
-            "phone": person.phone,
-            "role": person.role.value,
-            "serviceIds": skill_map.get(person.id, []),
-        }
-        for person in people
-    ]
+    salon_services = list(
+        await db.scalars(select(Service).where(Service.salon_id == salon.id, Service.is_active.is_(True)))
+    )
+    profiles = {
+        row.user_id: row
+        for row in (
+            await db.scalars(select(StaffProfile).where(StaffProfile.user_id.in_(ids or [])))
+        ).all()
+    } if ids else {}
+    out = []
+    for person in people:
+        profile = profiles.get(person.id)
+        stored = profile.client_audience if profile else ""
+        skill_ids = [uuid.UUID(item) for item in skill_map.get(person.id, [])]
+        audience = stored if stored in {"women", "men", "custom"} else infer_client_audience(skill_ids, salon_services)
+        out.append(
+            {
+                "id": str(person.id),
+                "fullName": person.full_name,
+                "phone": person.phone,
+                "role": person.role.value,
+                "serviceIds": skill_map.get(person.id, []),
+                "clientAudience": audience,
+            }
+        )
+    return out
 
 
 async def _customer_rows(db: DB, salon: Salon) -> list[dict]:
@@ -112,6 +128,7 @@ async def _customer_rows(db: DB, salon: Salon) -> list[dict]:
             "id": str(row.id),
             "fullName": row.full_name,
             "phone": row.phone,
+            "gender": row.gender,
             "isDemo": bool(row.is_demo),
         }
         for row in rows

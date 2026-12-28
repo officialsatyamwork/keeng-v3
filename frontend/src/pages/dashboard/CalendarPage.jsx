@@ -371,9 +371,9 @@ function DesktopBoard({ staffCols, dayRows, canMove, setMoving, onOpen, gridHeig
   return (
     <div
       className="hidden lg:block rounded-2xl overflow-hidden"
-      style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}
+      style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)', maxHeight: 'calc(100dvh - 15.5rem)' }}
     >
-      <div className="overflow-x-auto">
+      <div className="overflow-auto" style={{ maxHeight: 'calc(100dvh - 15.5rem)' }}>
         <div style={{ minWidth: Math.max(640, 56 + staffCols.length * 180) }}>
           <div
             className="grid sticky top-0 z-20"

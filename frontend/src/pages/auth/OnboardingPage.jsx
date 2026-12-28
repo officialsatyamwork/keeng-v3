@@ -11,6 +11,7 @@ import { deskPath } from '../../lib/paths'
 import { slotClosedLabel } from '../../lib/slots'
 import { useAuth } from '../../store/auth'
 import { categoryShortName } from '../../data/serviceCatalogue'
+import { bookingClientGender, staffServesClient } from '../../lib/clientAudience'
 import { inr, linePayable } from '../dashboard/useDeskSalon.jsx'
 
 const field = {
@@ -70,7 +71,7 @@ const withVisitNote = (visitId, notes) => {
   return body ? `__visit:${visitId}__\n${body}` : `__visit:${visitId}__`
 }
 
-const emptyStaff = () => ({ fullName: '', phone: '', role: 'staff', expertise: 'all', serviceIds: [], categoryIds: [] })
+const emptyStaff = () => ({ editingId: '', fullName: '', phone: '', role: 'staff', expertise: 'all', serviceIds: [], categoryIds: [] })
 
 function selectedCategories(categories, services) {
   const rows = [...(categories || [])]
@@ -109,7 +110,39 @@ function expertiseServiceIds(form, services) {
   return rows.map(row => row.id)
 }
 
+function sameIds(left, right) {
+  const a = [...new Set((left || []).map(String))].sort()
+  const b = [...new Set((right || []).map(String))].sort()
+  return a.length === b.length && a.every((id, index) => id === b[index])
+}
+
+function staffFormFromPerson(person, services) {
+  const serviceIds = person.serviceIds || []
+  const allIds = (services || []).map(row => row.id)
+  const womenIds = expertiseServiceIds({ expertise: 'women' }, services)
+  const menIds = expertiseServiceIds({ expertise: 'men' }, services)
+  let expertise = person.clientAudience === 'women' || person.clientAudience === 'men' || person.clientAudience === 'custom'
+    ? person.clientAudience
+    : 'custom'
+  if (!person.clientAudience || person.clientAudience === 'all') {
+    if (!serviceIds.length || sameIds(serviceIds, allIds)) expertise = 'all'
+    else if (sameIds(serviceIds, womenIds)) expertise = 'women'
+    else if (sameIds(serviceIds, menIds)) expertise = 'men'
+  }
+  return {
+    editingId: person.id,
+    fullName: person.fullName || '',
+    phone: person.phone || '',
+    role: person.role === 'manager' ? 'manager' : 'staff',
+    expertise,
+    serviceIds,
+    categoryIds: categoryIdsFromServices(serviceIds, services),
+  }
+}
+
 function expertiseLabel(person, services, categories) {
+  if (person.clientAudience === 'women') return 'Women only'
+  if (person.clientAudience === 'men') return 'Men only'
   const ids = (person.serviceIds || []).map(String)
   const rows = services || []
   if (!ids.length || ids.length === rows.length) return 'All services'
@@ -141,6 +174,7 @@ const emptyBook = () => ({
   customerName: '',
   customerPhone: '',
   customerEmail: '',
+  customerGender: '',
   customerMode: 'existing',
 })
 
@@ -169,7 +203,7 @@ export default function OnboardingPage() {
   const [services, setServices] = useState([])
   const [demoAppointment, setDemoAppointment] = useState(null)
   const [staffForm, setStaffForm] = useState(emptyStaff)
-  const [customerForm, setCustomerForm] = useState({ fullName: '', phone: '' })
+  const [customerForm, setCustomerForm] = useState({ fullName: '', phone: '', gender: '' })
   const [book, setBook] = useState(emptyBook)
   const [bookStep, setBookStep] = useState(1)
   const [slotTick, setSlotTick] = useState(0)
@@ -205,7 +239,7 @@ export default function OnboardingPage() {
       const role = draft.staffForm.role === 'employee' ? 'staff' : (draft.staffForm.role || 'staff')
       const serviceIds = draft.staffForm.serviceIds || []
       const categoryIds = draft.staffForm.categoryIds || categoryIdsFromServices(serviceIds, data.services || [])
-      setStaffForm(f => ({ ...f, ...draft.staffForm, role, expertise: draft.staffForm.expertise || 'all', serviceIds, categoryIds }))
+      setStaffForm(f => ({ ...f, ...draft.staffForm, role, expertise: draft.staffForm.expertise || 'all', serviceIds, categoryIds, editingId: draft.staffForm.editingId || '' }))
     }
     if (draft.customerForm) setCustomerForm(f => ({ ...f, ...draft.customerForm }))
     if (draft.book) {
@@ -304,6 +338,13 @@ export default function OnboardingPage() {
     book.serviceIds.slice(1).forEach(id => params.append('alsoServiceId', id))
     if (book.staffUserId && book.staffUserId !== 'any') params.set('staffUserId', book.staffUserId)
     if (book.place === 'home') params.set('place', 'home')
+    if (book.customerId) params.set('customerId', book.customerId)
+    const gender = bookingClientGender({
+      explicit: book.customerGender,
+      customerGender: customers.find(row => row.id === book.customerId)?.gender,
+      services: selected,
+    })
+    if (gender) params.set('audience', gender)
     get(`/appointments/slots?${params}`)
       .then(rows => {
         setSlots(rows || [])
@@ -313,7 +354,7 @@ export default function OnboardingPage() {
         }
       })
       .catch(err => { setError(err.message); setSlotsReady(true) })
-  }, [step, bookStep, salon?.id, book.serviceIds, book.staffUserId, book.day, book.startsAt, book.place, services, slotTick])
+  }, [step, bookStep, salon?.id, book.serviceIds, book.staffUserId, book.day, book.startsAt, book.place, book.customerId, book.customerGender, customers, services, slotTick])
 
   if (!needsSalonOnboarding(user)) {
     return <Navigate to={deskPath(user)} replace />
@@ -350,7 +391,13 @@ export default function OnboardingPage() {
     setBusy(true)
     setError('')
     try {
-      const existing = staff.find(row => row.phone === phone)
+      const editing = staffForm.editingId ? staff.find(row => String(row.id) === String(staffForm.editingId)) : null
+      const phoneOwner = staff.find(row => row.phone === phone)
+      if (phoneOwner && (!editing || String(phoneOwner.id) !== String(editing.id))) {
+        setError('That phone number is already used by another staff member')
+        return false
+      }
+      const existing = editing || phoneOwner
       let staffId = existing?.id
       if (existing) {
         await patch(`/users/${existing.id}`, { fullName: name, phone, role })
@@ -366,7 +413,11 @@ export default function OnboardingPage() {
         staffId = created.id
       }
       if (role !== 'manager' && staffId) {
-        await put(`/staff/${staffId}/skills`, { salonId: salon.id, serviceIds })
+        await put(`/staff/${staffId}/skills`, {
+          salonId: salon.id,
+          serviceIds,
+          clientAudience: staffForm.expertise === 'custom' ? 'custom' : staffForm.expertise,
+        })
       }
       const data = await get('/onboarding')
       applyState(data)
@@ -402,16 +453,16 @@ export default function OnboardingPage() {
     try {
       const existing = customers.find(row => row.phone === phone)
       if (!existing) {
-        await post('/customers', { salonId: salon.id, fullName: name, phone })
+        await post('/customers', { salonId: salon.id, fullName: name, phone, gender: customerForm.gender || null })
       }
       const data = await get('/onboarding')
       applyState(data)
-      setCustomerForm({ fullName: '', phone: '' })
+      setCustomerForm({ fullName: '', phone: '', gender: '' })
     } catch (err) {
       if (err.code === 'customer_exists') {
         const data = await get('/onboarding')
         applyState(data)
-        setCustomerForm({ fullName: '', phone: '' })
+        setCustomerForm({ fullName: '', phone: '', gender: '' })
       } else {
         setError(err.message)
       }
@@ -445,6 +496,7 @@ export default function OnboardingPage() {
       if (!book.customerName.trim()) return 'Enter the customer name before continuing'
       if (!/^\d{10}$/.test(book.customerPhone)) return 'Enter a 10-digit phone number'
     }
+    if (book.customerGender !== 'women' && book.customerGender !== 'men') return 'Choose Women or Men for this client'
     return ''
   }
 
@@ -460,6 +512,7 @@ export default function OnboardingPage() {
           fullName: book.customerName.trim(),
           phone: book.customerPhone,
           email: book.customerEmail.trim() || null,
+          gender: book.customerGender || null,
         })
         const data = await get('/onboarding')
         applyState(data)
@@ -513,6 +566,7 @@ export default function OnboardingPage() {
         homeCharge: book.place === 'home' ? Number(book.homeCharge) : null,
         notes,
         isDemo: true,
+        customerGender: book.customerGender || selectedCustomer?.gender || null,
       })
       const data = await get('/onboarding')
       applyState(data)
@@ -556,6 +610,13 @@ export default function OnboardingPage() {
   const totalMinutes = selectedServices.reduce((sum, row) => sum + (row.durationMinutes || 0), 0)
   const totalPayable = selectedServices.reduce((sum, row) => sum + linePayable(row), 0)
   const selectedStaff = staff.find(row => row.id === book.staffUserId)
+  const bookGender = bookingClientGender({
+    explicit: book.customerGender,
+    customerGender: selectedCustomer?.gender,
+    services: selectedServices,
+  })
+  const bookPeople = (book.place === 'home' ? bookStaff.filter(person => person.availableForHome) : (bookStaff.length ? bookStaff : staff))
+    .filter(person => staffServesClient(person, bookGender))
   const selectedSlot = slots.find(row => row.startsAt === book.startsAt)
 
   return (
@@ -607,10 +668,31 @@ export default function OnboardingPage() {
               <p className="text-[12px] mb-3 sm:mb-5" style={{ color: '#5C5C5A' }}>Estimated time: 1 minute</p>
               {staff.length > 0 && (
                 <div className="rounded-2xl p-4 mb-4" style={{ background: '#FAFAF9', border: '1px solid rgba(10,10,10,0.08)' }}>
-                  <p className="text-[12px] font-medium mb-2" style={{ color: '#5C5C5A' }}>Already added</p>
-                  {staff.map(row => (
-                    <p key={row.id} className="text-[14px]" style={{ color: '#0A0A0A' }}>{row.fullName} · {row.phone} · {row.role} · {expertiseLabel(row, services, categories)}</p>
-                  ))}
+                  <p className="text-[12px] font-medium mb-2" style={{ color: '#5C5C5A' }}>Already added. Tap a person to edit.</p>
+                  <div className="space-y-1">
+                    {staff.map(row => {
+                      const editing = String(staffForm.editingId) === String(row.id)
+                      return (
+                        <button
+                          key={row.id}
+                          type="button"
+                          onClick={() => { setError(''); setStaffForm(staffFormFromPerson(row, services)) }}
+                          className="w-full text-left rounded-xl px-3 py-2 text-[14px]"
+                          style={editing
+                            ? { background: '#1A1A1A', color: '#fff' }
+                            : { background: '#fff', color: '#0A0A0A', border: '1px solid rgba(10,10,10,0.08)' }}
+                        >
+                          {row.fullName} · {row.phone} · {row.role} · {expertiseLabel(row, services, categories)}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+              {staffForm.editingId && (
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <p className="text-[13px]" style={{ color: '#5C5C5A' }}>Editing {staffForm.fullName || 'staff'}. Change the details, then save.</p>
+                  <button type="button" onClick={() => { setError(''); setStaffForm(emptyStaff()) }} className="text-[12px] font-medium" style={{ color: '#0A0A0A' }}>Cancel</button>
                 </div>
               )}
               <div className="grid gap-3 sm:grid-cols-3 mb-3">
@@ -684,11 +766,11 @@ export default function OnboardingPage() {
                 <button type="button" onClick={() => go(3)} className="type-label flex-1" style={ghostBtn}>Back</button>
                 <button type="button" onClick={() => go(5)} className="type-label flex-1" style={ghostBtn}>Skip for now</button>
                 <button type="button" onClick={() => saveStaff({ stay: true })} disabled={busy} className="type-label flex-1" style={ghostBtn}>
-                  Save and add another
+                  {staffForm.editingId ? 'Save changes' : 'Save and add another'}
                 </button>
                 <button type="button" onClick={continueFromStaff} disabled={busy} className="type-label flex-[1.4] flex items-center justify-center gap-2" style={{ ...primaryBtn, opacity: busy ? 0.7 : 1 }}>
                   {busy && <Loader2 size={15} className="animate-spin" />}
-                  {staff.length > 0 && !staffForm.fullName.trim() && !staffForm.phone ? 'Continue' : 'Save and continue'}
+                  {staffForm.editingId ? 'Save and continue' : (staff.length > 0 && !staffForm.fullName.trim() && !staffForm.phone ? 'Continue' : 'Save and continue')}
                 </button>
               </div>
             </>
@@ -716,6 +798,24 @@ export default function OnboardingPage() {
                   <span className="text-[12px] font-medium" style={{ color: '#0A0A0A' }}>Phone Number</span>
                   <input style={field} className="mt-1.5" inputMode="numeric" maxLength={10} placeholder="10 digits" value={customerForm.phone} onChange={e => setCustomerForm(f => ({ ...f, phone: e.target.value.replace(/\D/g, '').slice(0, 10) }))} />
                 </label>
+                <div className="sm:col-span-2">
+                  <span className="text-[12px] font-medium" style={{ color: '#0A0A0A' }}>Client</span>
+                  <div className="flex flex-wrap gap-2 mt-1.5">
+                    {[['women', 'Women'], ['men', 'Men']].map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setCustomerForm(f => ({ ...f, gender: f.gender === id ? '' : id }))}
+                        className="px-3 py-1.5 rounded-full text-[12px] font-medium"
+                        style={customerForm.gender === id
+                          ? { background: '#1A1A1A', color: '#fff' }
+                          : { background: '#FFFFFF', color: '#3F3F3D', border: '1px solid rgba(10,10,10,0.12)' }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
               {error && <p className="text-[13px] rounded-xl px-3 py-2.5 mb-3" style={{ color: '#B42318', background: 'rgba(180,35,24,0.08)' }}>{error}</p>}
               <div className="flex flex-col sm:flex-row gap-2 mb-3">
@@ -791,7 +891,7 @@ export default function OnboardingPage() {
                                 onChange={staffUserId => setBook(b => ({ ...b, staffUserId, startsAt: '' }))}
                                 options={[
                                   { value: 'any', label: book.place === 'home' ? 'Any stylist free for home' : 'Any available' },
-                                  ...(book.place === 'home' ? bookStaff.filter(person => person.availableForHome) : (bookStaff.length ? bookStaff : staff)).map(person => ({
+                                  ...bookPeople.map(person => ({
                                     value: person.userId || person.id,
                                     label: person.fullName,
                                   })),
@@ -886,7 +986,7 @@ export default function OnboardingPage() {
                                   <button
                                     type="button"
                                     key={key}
-                                    onClick={() => setBook(b => ({ ...b, customerMode: key, customerId: '', customerName: '', customerPhone: '', customerEmail: '' }))}
+                                    onClick={() => setBook(b => ({ ...b, customerMode: key, customerId: '', customerName: '', customerPhone: '', customerEmail: '', customerGender: '' }))}
                                     className="px-3 py-1.5 rounded-xl text-[12px] font-medium"
                                     style={book.customerMode === key
                                       ? { background: '#1A1A1A', color: '#fff' }
@@ -904,7 +1004,10 @@ export default function OnboardingPage() {
                                     size="sm"
                                     value={book.customerId}
                                     placeholder="Search customer"
-                                    onChange={customerId => setBook(b => ({ ...b, customerId }))}
+                                    onChange={customerId => {
+                                      const person = customers.find(row => row.id === customerId)
+                                      setBook(b => ({ ...b, customerId, customerGender: person?.gender || b.customerGender || '' }))
+                                    }}
                                     options={customers.map(c => ({ value: c.id, label: `${c.fullName}${c.phone ? ` · ${c.phone}` : ''}${c.isDemo ? ' · Demo' : ''}` }))}
                                   />
                                 </label>
@@ -925,6 +1028,24 @@ export default function OnboardingPage() {
                                   </label>
                                 </div>
                               )}
+                              <div>
+                                <span className="text-[12px] font-medium" style={{ color: '#3F3F3D' }}>Client</span>
+                                <div className="flex flex-wrap gap-2 mt-1">
+                                  {[['women', 'Women'], ['men', 'Men']].map(([id, label]) => (
+                                    <button
+                                      key={id}
+                                      type="button"
+                                      onClick={() => setBook(b => ({ ...b, customerGender: id, staffUserId: 'any', startsAt: '' }))}
+                                      className="px-3 py-1.5 rounded-full text-[12px] font-medium"
+                                      style={book.customerGender === id
+                                        ? { background: '#1A1A1A', color: '#fff' }
+                                        : { background: '#FFFFFF', color: '#3F3F3D', border: '1px solid rgba(10,10,10,0.12)' }}
+                                    >
+                                      {label}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
                               {customers.length === 0 && book.customerMode !== 'new' && (
                                 <button type="button" onClick={addDemoCustomer} className="type-label px-4" style={ghostBtn}>Use a demo customer</button>
                               )}

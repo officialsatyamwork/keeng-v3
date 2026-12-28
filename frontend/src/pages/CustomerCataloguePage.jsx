@@ -7,6 +7,7 @@ import { categoryIcon, categoryShortName, matchesAudience } from '../data/servic
 import { catalogueBackground } from '../data/catalogueBackgrounds'
 import { catalogueKey } from '../lib/paths'
 import { hasOpenSlot, nextDayWithHours, slotClosedLabel, slotClosedReason, slotIsClosed } from '../lib/slots'
+import { bookingClientGender, staffServesClient } from '../lib/clientAudience'
 import haircutImg from '../assets/catalogue/haircut.jpg'
 import haircut2Img from '../assets/catalogue/haircut-2.jpg'
 import washImg from '../assets/catalogue/wash.jpg'
@@ -314,12 +315,15 @@ const dayOptions = () => Array.from({ length: 14 }, (_, i) => {
   return { key, label: day.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }) }
 })
 
-function CatalogueBooking({ token, salon, homeService, services, onClose, onBooked }) {
+function CatalogueBooking({ token, salon, homeService, services, audience, onClose, onBooked, onRemove }) {
   const [step, setStep] = useState(1)
   const [staff, setStaff] = useState([])
   const serviceIds = services.map(row => row.id)
   const serviceKey = serviceIds.join(',')
   const [staffUserId, setStaffUserId] = useState('any')
+  const [lineStaff, setLineStaff] = useState({})
+  const [lineParallel, setLineParallel] = useState({})
+  const [guestNames, setGuestNames] = useState({})
   const [place, setPlace] = useState('salon')
   const [address, setAddress] = useState('')
   const [customerName, setCustomerName] = useState('')
@@ -340,22 +344,37 @@ function CatalogueBooking({ token, salon, homeService, services, onClose, onBook
   const totalMinutes = services.reduce((sum, row) => sum + (row.durationMinutes || 0), 0)
   const totalPayable = services.reduce((sum, row) => sum + linePayable(row), 0)
   const homeAllowed = homeService && services.length > 0 && services.every(row => row.allowHomeService)
-  const canDoServices = person => {
+  const clientGender = bookingClientGender({ explicit: audience, services })
+  const canDoService = (person, serviceId) => {
     const skills = person.serviceIds || []
-    if (!skills.length) return false
-    return serviceIds.every(id => skills.some(skill => String(skill) === String(id)))
+    return skills.some(skill => String(skill) === String(serviceId))
   }
-  const people = (place === 'home' ? staff.filter(person => person.availableForHome) : staff)
-    .filter(canDoServices)
-  const roster = staff.map(person => {
-    const skilled = canDoServices(person)
+  const rosterFor = serviceId => staff.map(person => {
+    const skilled = canDoService(person, serviceId)
     const homeOk = place !== 'home' || person.availableForHome
+    const serves = staffServesClient(person, clientGender)
     return {
       ...person,
-      eligible: skilled && homeOk,
-      blockedReason: !skilled ? 'Not assigned to this service' : !homeOk ? 'Not available for home' : '',
+      eligible: skilled && homeOk && serves,
+      blockedReason: !skilled ? 'Not assigned to this service' : !homeOk ? 'Not available for home' : !serves ? 'Does not take this client' : '',
     }
   })
+  const rosterForVisit = () => staff.map(person => {
+    const skilled = serviceIds.every(id => canDoService(person, id))
+    const homeOk = place !== 'home' || person.availableForHome
+    const serves = staffServesClient(person, clientGender)
+    return {
+      ...person,
+      eligible: skilled && homeOk && serves,
+      blockedReason: !skilled ? 'Not assigned to this service' : !homeOk ? 'Not available for home' : !serves ? 'Does not take this client' : '',
+    }
+  })
+  const visitRoster = rosterForVisit()
+  const covering = visitRoster.some(person => person.eligible)
+  const splitVisit = services.length > 1 && staff.length > 0 && !covering
+  const roster = splitVisit ? rosterFor(serviceIds[0]) : visitRoster
+  const lineStaffKey = services.map(row => lineStaff[row.id] || 'any').join(',')
+  const parallelKey = services.map(row => (lineParallel[row.id] ? '1' : '0')).join(',')
 
   useEffect(() => {
     if (!homeAllowed && place === 'home') setPlace('salon')
@@ -384,7 +403,13 @@ function CatalogueBooking({ token, salon, homeService, services, onClose, onBook
       place,
     })
     serviceIds.slice(1).forEach(id => params.append('alsoServiceId', id))
-    if (staffUserId !== 'any') params.set('staffUserId', staffUserId)
+    if (splitVisit) {
+      services.forEach(row => params.append('lineStaffUserId', lineStaff[row.id] && lineStaff[row.id] !== 'any' ? lineStaff[row.id] : ''))
+      services.forEach((row, index) => {
+        if (index > 0 && lineParallel[row.id]) params.append('parallelIndex', String(index))
+      })
+    } else if (staffUserId !== 'any') params.set('staffUserId', staffUserId)
+    if (clientGender) params.set('audience', clientGender)
     const queryKey = params.toString()
     if (slotQuery.current !== queryKey) {
       slotQuery.current = queryKey
@@ -406,7 +431,7 @@ function CatalogueBooking({ token, salon, homeService, services, onClose, onBook
         skipFullDay.current = false
       })
       .catch(err => setError(err.message || 'Could not load times'))
-  }, [step, token, salon.id, serviceKey, staffUserId, place, slotDay, totalMinutes, slotTick])
+  }, [step, token, salon.id, serviceKey, staffUserId, place, slotDay, totalMinutes, slotTick, clientGender, splitVisit, lineStaffKey, parallelKey])
 
   useEffect(() => {
     if (step !== 2) return
@@ -433,12 +458,19 @@ function CatalogueBooking({ token, salon, homeService, services, onClose, onBook
         serviceIds,
         startsAt: chosen.startsAt,
         staffUserId: chosen.staffUserId,
+        lines: splitVisit ? services.map((row, index) => ({
+          serviceId: row.id,
+          staffUserId: (lineStaff[row.id] && lineStaff[row.id] !== 'any' ? lineStaff[row.id] : chosen.lines?.[index]?.staffUserId) || null,
+          parallel: index > 0 && !!lineParallel[row.id],
+          guestName: (guestNames[row.id] || '').trim() || null,
+        })) : null,
         customerName: customerName.trim(),
         customerPhone,
         customerEmail: customerEmail.trim() || null,
         place,
         address: place === 'home' ? address.trim() : null,
         notes: notes.trim() || null,
+        customerGender: clientGender || null,
       }, { auth: false })
       setDone(saved)
       trackCatalogue(token, salon.id, 'booking', services.map(row => row.name).join(', '))
@@ -469,11 +501,28 @@ function CatalogueBooking({ token, salon, homeService, services, onClose, onBook
         onClick={e => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
-          <div>
+          <div className="min-w-0 flex-1">
             <h2 id="catalogue-book-title" className="text-[18px] font-semibold">{done ? 'Booking confirmed' : 'Book appointment'}</h2>
-            <p className="text-[12px] mt-0.5" style={{ color: '#5C5C5A' }}>
-              {done ? 'The salon can see this visit on the appointments list.' : `${serviceLabel} · ${totalMinutes} min`}
-            </p>
+            {!done && step === 1 ? (
+              <div className="mt-3 space-y-2">
+                <p className="text-[13px] font-semibold">Your services</p>
+                {services.map(row => (
+                  <div key={row.id} className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[13px] font-medium truncate">{row.name}</p>
+                      <p className="text-[12px]" style={{ color: '#5C5C5A' }}>{row.durationMinutes} min · {inr.format(linePayable(row))}</p>
+                    </div>
+                    {onRemove && (
+                      <button type="button" onClick={() => onRemove(row)} className="text-[12px] font-medium">Remove</button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[12px] mt-0.5" style={{ color: '#5C5C5A' }}>
+                {done ? 'The salon can see this visit on the appointments list.' : `${serviceLabel} · ${totalMinutes} min`}
+              </p>
+            )}
           </div>
           <button type="button" aria-label="Close booking" onClick={onClose} className="p-1"><X size={18} /></button>
         </div>
@@ -494,6 +543,39 @@ function CatalogueBooking({ token, salon, homeService, services, onClose, onBook
 
             {step === 1 && (
               <>
+                {splitVisit ? (
+                  <div className="space-y-3">
+                    <span className="text-[12px] font-medium">Stylist for each service</span>
+                    {services.map((row, index) => {
+                      const lineRoster = rosterFor(row.id)
+                      return (
+                        <div key={row.id} className="rounded-xl p-3 space-y-2" style={{ border: '1px solid #E5E5E4' }}>
+                          <p className="text-[13px] font-medium">{row.name} · {row.durationMinutes} min</p>
+                          <CatalogueStaffSelect
+                            value={lineStaff[row.id] || 'any'}
+                            onChange={value => setLineStaff(current => ({ ...current, [row.id]: value }))}
+                            people={[...lineRoster].sort((a, b) => Number(a.eligible === false) - Number(b.eligible === false) || Number(a.status === 'busy') - Number(b.status === 'busy'))}
+                            anyLabel={place === 'home' ? 'Any stylist free for home' : 'Any available'}
+                          />
+                          {staff.length > 0 && !lineRoster.some(person => person.eligible) && (
+                            <p className="text-[12px]" style={{ color: '#B42318' }}>No stylist is assigned to this service.</p>
+                          )}
+                          <label className="block">
+                            <span className="text-[12px] font-medium">Guest name <span style={{ color: '#8A8A87' }}>(optional)</span></span>
+                            <input className="mt-1.5 w-full rounded-xl px-3 py-2.5 text-sm" style={{ border: '1px solid #E5E5E4' }} value={guestNames[row.id] || ''} onChange={e => setGuestNames(current => ({ ...current, [row.id]: e.target.value }))} placeholder="Who this service is for" />
+                          </label>
+                          {index > 0 && (
+                            <label className="flex items-center gap-2 text-[12px]">
+                              <input type="checkbox" checked={!!lineParallel[row.id]} onChange={e => setLineParallel(current => ({ ...current, [row.id]: e.target.checked }))} />
+                              Same time as previous, if a different stylist is free
+                            </label>
+                          )}
+                        </div>
+                      )
+                    })}
+                    <p className="text-[12px]" style={{ color: '#5C5C5A' }}>The next service starts after the previous one finishes, unless you choose the same time and the stylists do not overlap.</p>
+                  </div>
+                ) : (
                 <div>
                   <span className="text-[12px] font-medium">Stylist</span>
                   <CatalogueStaffSelect
@@ -502,7 +584,11 @@ function CatalogueBooking({ token, salon, homeService, services, onClose, onBook
                     people={[...roster].sort((a, b) => Number(a.eligible === false) - Number(b.eligible === false) || Number(a.status === 'busy') - Number(b.status === 'busy'))}
                     anyLabel={place === 'home' ? 'Any stylist free for home' : 'Any available'}
                   />
+                  {staff.length > 0 && !roster.some(person => person.eligible) && (
+                    <p className="text-[12px] mt-1.5" style={{ color: '#B42318' }}>No stylist is assigned to this service.</p>
+                  )}
                 </div>
+                )}
 
                 {homeAllowed && (
                   <div>
@@ -612,13 +698,20 @@ function CatalogueBooking({ token, salon, homeService, services, onClose, onBook
                     ['Service', serviceLabel],
                     ['When', `${chosen?.label || ''} · ${dayOptions().find(day => day.key === slotDay)?.label || ''}`],
                     ['Stylist', chosen?.staffName || ''],
+                    ...(chosen?.lines || []).map((line, index) => {
+                      const guest = (guestNames[services[index]?.id] || line.guestName || '').trim()
+                      return [
+                        line.serviceName,
+                        `${clock(line.startsAt)}–${clock(line.endsAt)} · ${line.staffName}${guest ? ` · ${guest}` : ''}${line.parallel ? ' · same time' : ''}`,
+                      ]
+                    }),
                     ['Name', customerName],
                     ['Phone', customerPhone],
                     ['Visit', place === 'home' ? `Home · ${address}` : 'Salon'],
                     ['Duration', `${totalMinutes} min`],
                     ['Total', place === 'home' ? 'Home charge set by salon' : inr.format(totalPayable)],
-                  ].map(([label, value]) => (
-                    <div key={label} className="rounded-xl px-3 py-2.5" style={{ background: '#F5F5F4' }}>
+                  ].map(([label, value], index) => (
+                    <div key={`${label}-${index}`} className="rounded-xl px-3 py-2.5" style={{ background: '#F5F5F4' }}>
                       <p className="text-[11px] uppercase tracking-wide" style={{ color: '#8A8A87' }}>{label}</p>
                       <p className="text-[13px] font-medium mt-0.5">{value}</p>
                     </div>
@@ -1324,8 +1417,13 @@ export default function CustomerCataloguePage() {
           salon={salon}
           homeService={data.homeService !== false && salon?.offersHomeService !== false && cart.every(row => row.allowHomeService)}
           services={cart}
+          audience={audience}
           onClose={() => setBooking(false)}
           onBooked={() => { setCart([]); setCartOpen(false) }}
+          onRemove={row => {
+            toggleCart(row)
+            if (cart.length === 1) setBooking(false)
+          }}
         />
       )}
     </div>
