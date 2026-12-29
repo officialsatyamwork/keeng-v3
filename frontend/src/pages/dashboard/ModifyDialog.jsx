@@ -41,7 +41,7 @@ export default function ModifyDialog({ row, onClose, onSaved }) {
 
   return (
     <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={onClose}>
-      <form onSubmit={save} onClick={e => e.stopPropagation()} className="glass-card rounded-2xl p-5 w-full max-w-lg space-y-3">
+      <form onSubmit={save} onClick={e => e.stopPropagation()} className="glass-card rounded-2xl p-5 w-full max-w-lg space-y-3 max-h-[min(90dvh,100%)] overflow-y-auto">
         <div className="flex items-center justify-between">
           <p className="text-fg font-semibold">Add Service</p>
           <button type="button" onClick={onClose} aria-label="Close" className="btn-icon-close"><X size={17} strokeWidth={2.25} /></button>

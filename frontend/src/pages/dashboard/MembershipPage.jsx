@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Plus, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Plus, X } from 'lucide-react'
 import { get, post, put } from '../../lib/api'
 import DataTable from '../../components/ui/DataTable'
 import SearchSelect from '../../components/ui/SearchSelect'
 import { useAuth } from '../../store/auth'
+import { GuestPerkIcons, activePacks } from '../../components/dashboard/GuestPerks'
 import { SalonPicker, inr, useDeskSalon } from './useDeskSalon.jsx'
 
 const TABS = [
@@ -14,6 +15,42 @@ const TABS = [
 ]
 
 const TAB_FLAG = { packages: 'packages', membership: 'membership', wallet: 'wallet', loyalty: 'loyalty' }
+
+function TabMark({ id }) {
+  const look = {
+    packages: { background: 'var(--perk-pack-badge)', color: '#FFFFFF' },
+    membership: { background: 'var(--perk-member-badge)', color: '#FFFFFF' },
+    wallet: { background: 'var(--success)', color: '#FFFFFF' },
+    loyalty: { background: '#2563EB', color: '#FFFFFF' },
+  }[id]
+  return (
+    <span className="inline-flex items-center justify-center w-[16px] h-[16px] rounded-full flex-shrink-0" style={look} aria-hidden="true">
+      {id === 'packages' && (
+        <svg width="10" height="10" viewBox="0 0 16 16" fill="none">
+          <path d="M2.4 5.2A1.6 1.6 0 0 1 4 3.6h8a1.6 1.6 0 0 1 1.6 1.6v1.1a1.3 1.3 0 0 0 0 2.6v1.1A1.6 1.6 0 0 1 12 12.4H4A1.6 1.6 0 0 1 2.4 10.8V9.7a1.3 1.3 0 0 0 0-2.6V5.2Z" stroke="currentColor" strokeWidth="1.3" />
+          <path d="M6.2 5.4v5.2" stroke="currentColor" strokeWidth="1.3" strokeDasharray="1.2 1.2" />
+        </svg>
+      )}
+      {id === 'membership' && (
+        <svg width="10" height="10" viewBox="0 0 16 16" fill="none">
+          <path d="M2.2 11.6 3.4 5.8 6.2 8.2 8 3.6l1.8 4.6 2.8-2.4 1.2 5.8H2.2Z" fill="currentColor" />
+          <path d="M2.4 12.4h11.2v1.2H2.4v-1.2Z" fill="currentColor" />
+        </svg>
+      )}
+      {id === 'wallet' && (
+        <svg width="10" height="10" viewBox="0 0 16 16" fill="none">
+          <rect x="2.2" y="4.2" width="11.6" height="8.2" rx="1.6" stroke="currentColor" strokeWidth="1.3" />
+          <path d="M10.2 8.3h2.2" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+        </svg>
+      )}
+      {id === 'loyalty' && (
+        <svg width="10" height="10" viewBox="0 0 16 16" fill="none">
+          <path d="M8 2.6 9.5 6l3.7.3-2.8 2.4.9 3.6L8 10.6 4.7 12.3l.9-3.6L2.8 6.3 6.5 6 8 2.6Z" fill="currentColor" />
+        </svg>
+      )}
+    </span>
+  )
+}
 
 export default function MembershipPage() {
   const role = useAuth(s => s.user?.role)
@@ -29,6 +66,7 @@ export default function MembershipPage() {
   const [notice, setNotice] = useState('')
   const [open, setOpen] = useState(false)
   const [form, setForm] = useState({ name: '', sessions: 6, price: '', validityDays: 180, serviceIds: [] })
+  const [packageCategory, setPackageCategory] = useState(null)
   const [services, setServices] = useState([])
   const [plans, setPlans] = useState([])
   const [memberships, setMemberships] = useState([])
@@ -37,6 +75,22 @@ export default function MembershipPage() {
   const [sale, setSale] = useState({ customerId: '', packageId: '' })
   const [topUp, setTopUp] = useState({ customerId: '', amount: '', bonusPercent: '0', payMethod: 'cash' })
   const [loyalty, setLoyalty] = useState(null)
+  const tabCount = {
+    packages: (packages || []).length,
+    membership: memberships.filter(row => row.status === 'active' && new Date(row.expiresAt).getTime() > Date.now()).length,
+    wallet: customers.filter(row => Number(row.walletBalance || 0) > 0).length,
+    loyalty: customers.filter(row => Number(row.loyaltyPoints || 0) > 0).length,
+  }
+  const customerOf = (id) => customers.find(row => String(row.id) === String(id))
+  const customerCell = (name, customerId) => {
+    const person = customerOf(customerId)
+    return (
+      <span className="inline-flex items-center gap-1 font-semibold text-fg">
+        {name}
+        <GuestPerkIcons customer={person} packs={activePacks(held, customerId)} />
+      </span>
+    )
+  }
 
   const load = useCallback(() => {
     if (!desk.salonId) return
@@ -70,13 +124,14 @@ export default function MembershipPage() {
     try {
       await post('/packages', {
         salonId: desk.salonId,
-        name: form.name.trim(),
+        name: form.name.trim() ? form.name.trim().charAt(0).toUpperCase() + form.name.trim().slice(1) : '',
         sessions: Number(form.sessions),
         price: Number(form.price),
         validityDays: Number(form.validityDays),
         serviceIds: form.serviceIds,
       })
       setOpen(false)
+      setPackageCategory(null)
       setForm({ name: '', sessions: 6, price: '', validityDays: 180, serviceIds: [] })
       setNotice('Package saved')
       load()
@@ -150,17 +205,26 @@ export default function MembershipPage() {
               key={item.id}
               type="button"
               onClick={() => { setTab(item.id); setError(''); setNotice('') }}
-              className="px-3 py-1.5 rounded-lg text-[13px] font-medium"
+              className="px-3 py-1.5 rounded-lg text-[13px] font-medium inline-flex items-center gap-1.5"
               style={tab === item.id
                 ? { background: 'var(--brand)', color: 'var(--invert-text, #fff)' }
                 : { color: 'var(--text-secondary)' }}
             >
+              <TabMark id={item.id} />
               {item.label}
+              <span
+                className="min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-semibold inline-flex items-center justify-center tabular-nums"
+                style={tab === item.id
+                  ? { background: 'rgba(255,255,255,0.2)', color: 'var(--invert-text, #fff)' }
+                  : { background: 'var(--surface)', color: 'var(--text-primary)', border: '1px solid var(--border)' }}
+              >
+                {tabCount[item.id] || 0}
+              </span>
             </button>
           ))}
         </div>
         {canCreate && tab === 'packages' && (
-          <button onClick={() => setOpen(true)} className="btn-primary ml-auto px-3 py-2 rounded-xl text-sm inline-flex items-center gap-1.5">
+          <button onClick={() => { setPackageCategory(null); setOpen(true) }} className="btn-primary ml-auto px-3 py-2 rounded-xl text-sm inline-flex items-center gap-1.5">
             <Plus size={15} /> New package
           </button>
         )}
@@ -216,7 +280,7 @@ export default function MembershipPage() {
               keyField="id"
               empty="No memberships sold yet."
               columns={[
-                { key: 'customerName', label: 'Customer', render: row => <span className="font-semibold text-fg">{row.customerName}</span> },
+                { key: 'customerName', label: 'Customer', render: row => customerCell(row.customerName, row.customerId) },
                 { key: 'planName', label: 'Plan', render: row => `${row.planName} · ${row.discountPercent}% off` },
                 { key: 'fee', label: 'Fee paid', align: 'right', render: row => inr.format(row.fee) },
                 { key: 'startsAt', label: 'Started', render: row => new Date(row.startsAt).toLocaleDateString('en-IN') },
@@ -236,6 +300,21 @@ export default function MembershipPage() {
         <div className="space-y-4">
           <p className="text-[13px] text-fg-muted">A package is a set of prepaid visits. The customer pays the package price once. That money is not added to their wallet. Each visit covers one service at ₹0 and skips the membership discount. Unused visits expire when the validity ends. The usual validity is 180 days, about 6 months. Loyalty points are earned on the price paid.</p>
 
+          <DataTable
+            loading={packages === null}
+            rows={packages || []}
+            keyField="id"
+            empty="No packages yet. Create Silver, Gold, and Diamond first, then sell them."
+            columns={[
+              { key: 'name', label: 'Package', render: row => <span className="text-fg font-semibold">{row.name}</span> },
+              { key: 'services', label: 'Services', render: row => (row.serviceIds || []).map(id => services.find(s => String(s.id) === String(id))?.name).filter(Boolean).join(', ') || '—' },
+              { key: 'sessions', label: 'Visits included', align: 'right', render: row => `${row.sessions} visits` },
+              { key: 'price', label: 'Price paid', align: 'right', render: row => inr.format(row.price) },
+              { key: 'validityDays', label: 'Valid for', align: 'right', render: row => `${row.validityDays} days` },
+            ]}
+          />
+
+          {(packages || []).some(p => p.isActive) && (
           <form onSubmit={sell} className="glass-card rounded-2xl p-4 flex flex-wrap gap-2 items-end">
             <div className="min-w-[180px] flex-1">
               <p className="text-[12px] text-fg-muted mb-1">Customer</p>
@@ -260,20 +339,7 @@ export default function MembershipPage() {
             </div>
             <button className="btn-primary px-4 py-2 rounded-xl text-sm">Sell package</button>
           </form>
-
-          <DataTable
-            loading={packages === null}
-            rows={packages || []}
-            keyField="id"
-            empty="No packages yet. Create one to sell."
-            columns={[
-              { key: 'name', label: 'Package', render: row => <span className="text-fg font-semibold">{row.name}</span> },
-              { key: 'services', label: 'Services', render: row => (row.serviceIds || []).map(id => services.find(s => String(s.id) === String(id))?.name).filter(Boolean).join(', ') || '—' },
-              { key: 'sessions', label: 'Visits included', align: 'right', render: row => `${row.sessions} visits` },
-              { key: 'price', label: 'Price paid', align: 'right', render: row => inr.format(row.price) },
-              { key: 'validityDays', label: 'Valid for', align: 'right', render: row => `${row.validityDays} days` },
-            ]}
-          />
+          )}
 
           <div>
             <p className="text-[13px] font-semibold text-fg mb-2">Sold to customers</p>
@@ -282,7 +348,7 @@ export default function MembershipPage() {
               keyField="id"
               empty="No packages sold yet."
               columns={[
-                { key: 'customerName', label: 'Customer' },
+                { key: 'customerName', label: 'Customer', render: row => customerCell(row.customerName, row.customerId) },
                 { key: 'packageName', label: 'Package' },
                 {
                   key: 'used',
@@ -388,7 +454,7 @@ export default function MembershipPage() {
             keyField="id"
             empty="No wallet balances yet."
             columns={[
-              { key: 'fullName', label: 'Customer', render: row => <span className="text-fg font-semibold">{row.fullName}</span> },
+              { key: 'fullName', label: 'Customer', render: row => customerCell(row.fullName, row.id) },
               { key: 'phone', label: 'Phone', render: row => row.phone || '—' },
               { key: 'realWallet', label: 'Actual amount', align: 'right', render: row => inr.format(row.realWallet || 0) },
               { key: 'bonusWallet', label: 'Bonus', align: 'right', render: row => inr.format(row.bonusWallet || 0) },
@@ -460,52 +526,86 @@ export default function MembershipPage() {
       })()}
 
       {open && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={() => setOpen(false)}>
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={() => { setOpen(false); setPackageCategory(null) }}>
           <form onSubmit={create} onClick={e => e.stopPropagation()} className="glass-card rounded-2xl p-5 w-full max-w-md space-y-3">
             <div className="flex justify-between items-center gap-3">
               <p className="font-semibold text-fg">New package</p>
-              <button type="button" aria-label="Close" className="btn-icon-close" onClick={() => setOpen(false)}>
+              <button type="button" aria-label="Close" className="btn-icon-close" onClick={() => { setOpen(false); setPackageCategory(null) }}>
                 <X size={17} strokeWidth={2.25} />
               </button>
             </div>
             <label className="block text-[12px] text-fg-muted">
-              Package name
-              <input required className="input-field text-sm mt-1" placeholder="For example, 6-visit grooming" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} />
+              <span className="block text-[13px] font-semibold text-fg">Package name</span>
+              <input required className="input-field text-sm mt-1" placeholder="For example, 6-visit grooming" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value ? e.target.value.charAt(0).toUpperCase() + e.target.value.slice(1) : '' }))} />
             </label>
             <label className="block text-[12px] text-fg-muted">
-              Visits included
-              <span className="block text-[11px] mt-0.5">How many services the customer can redeem. Each one covers one service at ₹0.</span>
+              <span className="block text-[13px] font-semibold text-fg">Visits</span>
+              <span className="block text-[11px] mt-0.5">How many times the customer can use this package.</span>
               <input required type="number" min="1" className="input-field text-sm mt-1" value={form.sessions} onChange={e => setForm(f => ({ ...f, sessions: e.target.value }))} />
             </label>
             <label className="block text-[12px] text-fg-muted">
-              Price paid, ₹
-              <span className="block text-[11px] mt-0.5">Paid once for the whole package. This is not added to the wallet. Loyalty points are earned on this amount.</span>
+              <span className="block text-[13px] font-semibold text-fg">Price, ₹</span>
+              <span className="block text-[11px] mt-0.5">Paid once for the whole package.</span>
               <input required type="number" min="0" className="input-field text-sm mt-1" value={form.price} onChange={e => setForm(f => ({ ...f, price: e.target.value }))} />
             </label>
             <div className="block text-[12px] text-fg-muted">
-              Services this package covers
+              <span className="block text-[13px] font-semibold text-fg">Services this package covers</span>
               <span className="block text-[11px] mt-0.5">A visit can only be used on these services.</span>
               <div className="mt-1 max-h-36 overflow-y-auto rounded-xl p-2 space-y-1" style={{ border: '1px solid var(--border)' }}>
-                {services.map(service => {
-                  const on = form.serviceIds.some(id => String(id) === String(service.id))
-                  return (
-                    <label key={service.id} className="flex items-center gap-2 text-[13px] text-fg">
-                      <input
-                        type="checkbox"
-                        checked={on}
-                        onChange={() => setForm(f => ({
-                          ...f,
-                          serviceIds: on ? f.serviceIds.filter(id => String(id) !== String(service.id)) : [...f.serviceIds, service.id],
-                        }))}
-                      />
-                      {service.name}
-                    </label>
-                  )
-                })}
+                {!packageCategory ? (
+                  [...new Map(services.map(service => {
+                    const id = String(service.categoryId || service.category || 'other')
+                    return [id, { id, name: service.category || 'Other' }]
+                  })).values()].map(category => {
+                    const inCategory = services.filter(service => String(service.categoryId || service.category || 'other') === category.id)
+                    const selected = inCategory.filter(service => form.serviceIds.some(id => String(id) === String(service.id))).length
+                    return (
+                      <button
+                        key={category.id}
+                        type="button"
+                        onClick={() => setPackageCategory(category.id)}
+                        className="w-full flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] text-fg"
+                      >
+                        <span>{category.name}</span>
+                        <span className="inline-flex items-center gap-1 text-[11px] text-fg-muted">
+                          {selected ? `${selected} selected` : `${inCategory.length}`}
+                          <ChevronRight size={14} />
+                        </span>
+                      </button>
+                    )
+                  })
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setPackageCategory(null)}
+                      className="w-full flex items-center gap-1 rounded-lg px-1 py-1 text-left text-[13px] font-semibold text-fg"
+                    >
+                      <ChevronLeft size={16} />
+                      {services.find(service => String(service.categoryId || service.category || 'other') === packageCategory)?.category || 'Back'}
+                    </button>
+                    {services.filter(service => String(service.categoryId || service.category || 'other') === packageCategory).map(service => {
+                      const on = form.serviceIds.some(id => String(id) === String(service.id))
+                      return (
+                        <label key={service.id} className="flex items-center gap-2 text-[13px] text-fg px-1">
+                          <input
+                            type="checkbox"
+                            checked={on}
+                            onChange={() => setForm(f => ({
+                              ...f,
+                              serviceIds: on ? f.serviceIds.filter(id => String(id) !== String(service.id)) : [...f.serviceIds, service.id],
+                            }))}
+                          />
+                          {service.name}
+                        </label>
+                      )
+                    })}
+                  </>
+                )}
               </div>
             </div>
             <label className="block text-[12px] text-fg-muted">
-              Valid for, days
+              <span className="block text-[13px] font-semibold text-fg">Valid for, days</span>
               <span className="block text-[11px] mt-0.5">Unused visits expire after this many days. 180 days is about 6 months.</span>
               <input required type="number" min="1" className="input-field text-sm mt-1" value={form.validityDays} onChange={e => setForm(f => ({ ...f, validityDays: e.target.value }))} />
             </label>

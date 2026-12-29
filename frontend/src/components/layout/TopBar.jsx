@@ -20,7 +20,7 @@ export default function TopBar({ title, onMenu }) {
 
   return (
     <header
-      className="h-[64px] flex items-center justify-between gap-3 px-4 sm:px-6 sticky top-0 z-30 flex-shrink-0"
+      className="min-h-[64px] pt-[env(safe-area-inset-top,0px)] flex items-center justify-between gap-3 px-4 sm:px-6 sticky top-0 z-30 flex-shrink-0"
       style={{
         background: 'var(--nav-bg)',
         backdropFilter: 'blur(20px)',

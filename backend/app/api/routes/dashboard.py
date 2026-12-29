@@ -28,7 +28,7 @@ from app.models import (
     Service,
     User,
 )
-from app.schemas import Card, DashboardOut, ModuleCard
+from app.schemas import Card, DashboardOut, ModuleCard, MoneySummary
 from app.services.access import (
     MODULES,
     RELEASED,
@@ -39,7 +39,15 @@ from app.services.access import (
     modules_for,
 )
 from app.services.customers import attach_login
-from app.services.money import bonus_in_range, paid_in_range, revenue_by_day, staff_earnings, top_services, unpaid_total
+from app.services.money import (
+    billed_in_range,
+    money_recon_in_range,
+    revenue_by_day,
+    settlement_in_range,
+    staff_earnings,
+    top_services,
+    unpaid_total,
+)
 
 KOLKATA = ZoneInfo("Asia/Kolkata")
 
@@ -241,11 +249,24 @@ async def dashboard(user: CurrentUser, db: DB, salon_id: uuid.UUID | None = Quer
     )
     commission = await _commission(db, user.id, scope_ids, month_start, month_end) if user.role == Role.staff else 0
     show_revenue = can_view_revenue(user)
-    revenue_today = await paid_in_range(db, scope_ids, today_start, today_end) if show_revenue else 0
-    revenue_month = await paid_in_range(db, scope_ids, month_start, month_end) if show_revenue else 0
-    bonus_today = await bonus_in_range(db, scope_ids, today_start, today_end) if show_revenue else 0
-    bonus_month = await bonus_in_range(db, scope_ids, month_start, month_end) if show_revenue else 0
+    revenue_today = await billed_in_range(db, scope_ids, today_start, today_end) if show_revenue else 0
+    revenue_month = await billed_in_range(db, scope_ids, month_start, month_end) if show_revenue else 0
+    split_today = await settlement_in_range(db, scope_ids, today_start, today_end) if show_revenue else {}
+    split_month = await settlement_in_range(db, scope_ids, month_start, month_end) if show_revenue else {}
     pending = await unpaid_total(db, scope_ids) if show_revenue else 0
+
+    def revenue_card(key: str, label: str, value: float, split: dict) -> Card:
+        return Card(
+            key=key,
+            label=label,
+            value=value,
+            format="currency",
+            bonus=split.get("bonus", 0),
+            membership=split.get("membership", 0),
+            package=split.get("package", 0),
+            wallet=split.get("wallet", 0),
+            points=split.get("points", 0),
+        )
 
     if user.role == Role.staff:
         cards = [
@@ -268,16 +289,16 @@ async def dashboard(user: CurrentUser, db: DB, salon_id: uuid.UUID | None = Quer
         ]
     elif user.role == Role.admin:
         cards = [
-            Card(key="revenue_today", label="Revenue today", value=revenue_today, format="currency", bonus=bonus_today),
-            Card(key="revenue_month", label="Revenue this month", value=revenue_month, format="currency", bonus=bonus_month),
+            revenue_card("revenue_today", "Revenue today", revenue_today, split_today),
+            revenue_card("revenue_month", "Revenue this month", revenue_month, split_month),
             Card(key="appointments_today", label="Bookings today", value=appointments_today),
             Card(key="customers", label="Salon customers", value=customer_count),
             Card(key="pending_payments", label="Unpaid bills", value=pending, format="currency"),
         ]
     elif user.role == Role.super_admin:
         cards = [
-            Card(key="revenue_today", label="Revenue today", value=revenue_today, format="currency", bonus=bonus_today),
-            Card(key="revenue_month", label="Revenue this month", value=revenue_month, format="currency", bonus=bonus_month),
+            revenue_card("revenue_today", "Revenue today", revenue_today, split_today),
+            revenue_card("revenue_month", "Revenue this month", revenue_month, split_month),
             Card(key="appointments_today", label="Bookings today", value=appointments_today),
             Card(key="customers", label="Customers", value=customer_count),
             Card(key="salons", label="Salons assigned", value=len(scope_ids)),
@@ -294,8 +315,8 @@ async def dashboard(user: CurrentUser, db: DB, salon_id: uuid.UUID | None = Quer
         cards = [
             Card(key="team", label="Super admins", value=super_admins),
             Card(key="salons", label="Salons", value=len(scope_ids)),
-            Card(key="revenue_today", label="Revenue today", value=revenue_today, format="currency", bonus=bonus_today),
-            Card(key="revenue_month", label="Revenue this month", value=revenue_month, format="currency", bonus=bonus_month),
+            revenue_card("revenue_today", "Revenue today", revenue_today, split_today),
+            revenue_card("revenue_month", "Revenue this month", revenue_month, split_month),
         ]
 
     today_rows = [] if user.role == Role.platform_admin else await _today_rows(db, scope_ids, today_start, today_end, staff_id=staff_filter)
@@ -312,4 +333,9 @@ async def dashboard(user: CurrentUser, db: DB, salon_id: uuid.UUID | None = Quer
         upcoming=[],
         stylists=stylists,
         active_services=active_services,
+        money_today=(
+            MoneySummary(**await money_recon_in_range(db, scope_ids, today_start, today_end))
+            if show_revenue
+            else None
+        ),
     )

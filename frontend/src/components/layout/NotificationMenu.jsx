@@ -110,8 +110,8 @@ export default function NotificationMenu({ open, onToggle, onClose }) {
               initial={{ opacity: 0, y: -8, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -8, scale: 0.98 }}
               transition={{ duration: 0.16, ease: 'easeOut' }}
               style={{ transformOrigin: 'top right', background: 'var(--panel)', border: '1px solid var(--border)', boxShadow: '0 20px 60px var(--shadow)' }}
-              className="fixed inset-x-3 top-[72px] z-50 max-h-[calc(100dvh-5.5rem)] flex flex-col rounded-2xl overflow-hidden
-                sm:absolute sm:inset-x-auto sm:left-auto sm:right-0 sm:top-full sm:mt-2.5 sm:w-[380px] sm:max-h-[min(520px,70vh)]"
+              className="fixed inset-x-3 top-[calc(72px+env(safe-area-inset-top,0px))] z-50 max-h-[calc(100dvh-9.5rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] flex flex-col rounded-2xl overflow-hidden
+                sm:absolute sm:inset-x-auto sm:left-auto sm:right-0 sm:top-full sm:mt-2.5 sm:w-[380px] sm:max-h-[min(520px,70dvh)]"
               role="dialog" aria-label="Notifications"
             >
               {/* Header */}

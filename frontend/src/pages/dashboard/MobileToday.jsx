@@ -128,7 +128,7 @@ export default function MobileToday() {
 
   if (showClosed && !selected) {
     return (
-      <div className="min-h-[calc(100dvh-8rem)] px-5 pt-5 pb-24" style={{ background: 'var(--bg)', color: 'var(--text-primary)' }}>
+      <div className="min-h-[calc(100dvh-8rem)] px-5 pt-5 pb-[calc(6rem+env(safe-area-inset-bottom,0px))]" style={{ background: 'var(--bg)', color: 'var(--text-primary)' }}>
         <div className="flex items-baseline justify-between gap-3 mb-6">
           <h1 className="text-[28px] font-semibold leading-tight">Strong day, {firstName}.</h1>
           <p className="text-[13px] flex-shrink-0" style={{ color: 'var(--text-muted)' }}>
@@ -275,7 +275,7 @@ export default function MobileToday() {
         className="fixed z-30 w-14 h-14 rounded-2xl flex items-center justify-center shadow-lg"
         style={{
           right: 20,
-          bottom: 88,
+          bottom: 'calc(5.5rem + env(safe-area-inset-bottom, 0px))',
           background: 'var(--text-primary)',
           color: 'var(--invert-text, #fff)',
         }}
@@ -285,7 +285,7 @@ export default function MobileToday() {
 
       {selected && (
         <div className="fixed inset-0 z-50 flex flex-col" style={{ background: 'var(--bg)' }}>
-          <div className="flex items-center justify-between px-4 pt-4 pb-2">
+          <div className="flex items-center justify-between px-4 pt-[max(1rem,env(safe-area-inset-top,0px))] pb-2">
             <button type="button" onClick={() => setSelected(null)} className="inline-flex items-center gap-0.5 text-[14px] font-medium text-fg">
               <ChevronLeft size={18} /> Today
             </button>
@@ -293,7 +293,7 @@ export default function MobileToday() {
               <X size={16} />
             </button>
           </div>
-          <div className="px-5 pb-8 overflow-y-auto flex-1">
+          <div className="px-5 pb-[max(2rem,env(safe-area-inset-bottom,0px))] overflow-y-auto flex-1 min-h-0">
             <div className="flex items-center gap-2 mb-4">
               <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold px-2.5 py-1 rounded-full capitalize"
                 style={{ background: 'var(--success-soft)', color: 'var(--success)' }}>

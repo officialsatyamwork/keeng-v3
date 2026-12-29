@@ -496,10 +496,11 @@ function CatalogueBooking({ token, salon, homeService, services, audience, onClo
         role="dialog"
         aria-modal="true"
         aria-labelledby="catalogue-book-title"
-        className="w-full sm:max-w-2xl max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl p-4 sm:p-5"
-        style={{ background: '#fff', color: '#111' }}
+        className="w-full sm:max-w-2xl max-h-[min(92dvh,100%)] flex flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl"
+        style={{ background: '#fff', color: '#111', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
         onClick={e => e.stopPropagation()}
       >
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
             <h2 id="catalogue-book-title" className="text-[18px] font-semibold">{done ? 'Booking confirmed' : 'Book appointment'}</h2>
@@ -730,6 +731,7 @@ function CatalogueBooking({ token, salon, homeService, services, audience, onClo
             )}
           </div>
         )}
+        </div>
       </div>
     </div>
   )
@@ -945,7 +947,7 @@ export default function CustomerCataloguePage() {
   }
 
   return (
-    <div className="min-h-screen" style={{ background: '#fff', color: '#111' }}>
+    <div className="min-h-screen overflow-x-hidden" style={{ background: '#fff', color: '#111' }}>
       <div ref={stickyHeaderRef} className="sticky top-0 z-30 bg-[#F5F5F4] sm:bg-white" style={{ borderBottom: '1px solid #EEE' }}>
         <div className="max-w-[1264px] mx-auto px-4 sm:px-6 min-h-16 py-2 flex items-center gap-3 bg-[#F5F5F4] sm:bg-white">
           <div className="flex items-center gap-2 min-w-0 flex-1 sm:flex-none sm:max-w-[42%]">
@@ -1034,7 +1036,7 @@ export default function CustomerCataloguePage() {
         )}
       </div>
       <header className="relative overflow-hidden" style={{ color: '#fff' }}>
-        <img src={background.image} alt="" className="absolute inset-0 w-full h-full object-cover" />
+        <img src={background.image} alt="" className="absolute inset-0 w-full h-full object-cover object-[center_28%] sm:object-center" />
         <div className="absolute inset-0" style={{ background: 'linear-gradient(90deg, rgba(8,8,8,0.78) 0%, rgba(8,8,8,0.48) 58%, rgba(8,8,8,0.28) 100%)' }} />
         <div className="relative max-w-[1264px] mx-auto px-3 sm:px-6 pt-3 sm:pt-8 pb-6 sm:pb-5 sm:min-h-[245px]">
           <div className="flex items-center justify-between gap-3 min-h-10 sm:min-h-0">
@@ -1129,7 +1131,7 @@ export default function CustomerCataloguePage() {
             )}
           </div>
         </div>
-        <svg className="absolute left-0 right-0 bottom-[-1px] w-full h-8 sm:h-10" viewBox="0 0 1440 48" preserveAspectRatio="none" aria-hidden="true">
+        <svg className="absolute left-0 right-0 bottom-[-1px] w-full h-5 sm:h-10" viewBox="0 0 1440 48" preserveAspectRatio="none" aria-hidden="true">
           <path d="M0 48 V22 C 360 2, 1080 2, 1440 22 V48 Z" fill="#fff" />
         </svg>
       </header>
@@ -1263,7 +1265,7 @@ export default function CustomerCataloguePage() {
           return (
           <section key={section.key} id={`cat-${section.key}`} className="mt-4">
             {haircuts && !showSaved && (
-              <div className="flex justify-start gap-1.5 mb-3">
+              <div className="flex justify-start gap-1.5 mb-3 -mt-1.5 sm:mt-0">
                 {[
                   ['all', 'All'],
                   ['men', 'Men'],
@@ -1366,7 +1368,7 @@ export default function CustomerCataloguePage() {
         <p className="text-center text-[12px] pt-6" style={{ color: '#8A8A87' }}>Catalogue by Keeng</p>
       </main>
       {cart.length > 0 && !booking && (
-        <div className="fixed bottom-4 left-1/2 z-40 w-[min(420px,calc(100%-24px))] -translate-x-1/2">
+        <div className="fixed bottom-[max(1rem,env(safe-area-inset-bottom,0px))] left-1/2 z-40 w-[min(420px,calc(100%-24px))] -translate-x-1/2">
           {cartOpen && (
             <div className="mb-2 rounded-2xl p-3 shadow-lg" style={{ background: '#fff', border: '1px solid #E5E5E4' }}>
               <div className="flex items-center justify-between gap-2 mb-2">

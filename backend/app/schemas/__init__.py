@@ -677,6 +677,10 @@ class Card(Camel):
     format: Literal["currency", "number", "text"] = "number"
     hint: str | None = None
     bonus: float | None = None
+    membership: float | None = None
+    package: float | None = None
+    wallet: float | None = None
+    points: float | None = None
 
 
 class ModuleCard(Camel):
@@ -686,6 +690,20 @@ class ModuleCard(Camel):
     description: str
     available: bool
     release: str
+
+
+class MoneySummary(Camel):
+    bill_value: float = 0
+    cash: float = 0
+    bank: float = 0
+    wallet: float = 0
+    package_membership: float = 0
+    points: float = 0
+    accounted: float = 0
+    wallet_top_up_cash: float = 0
+    wallet_top_up_bank: float = 0
+    received: float = 0
+    unexplained: float = 0
 
 
 class DashboardOut(Camel):
@@ -700,6 +718,7 @@ class DashboardOut(Camel):
     upcoming: list[dict]
     stylists: list[dict] = []
     active_services: list[dict] = []
+    money_today: MoneySummary | None = None
 
 
 # ---------- Bookings (V2) ----------

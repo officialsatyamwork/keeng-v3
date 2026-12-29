@@ -229,7 +229,7 @@ async def _close_setup(salon_id: str, owner_id: str) -> None:
         await db.commit()
 
 
-async def test_new_category_service_is_assigned_to_matching_staff(client):
+async def test_new_category_service_is_not_assigned_automatically(client):
     owner = await register_owner(client, email="skill-grant-owner@example.com", business="Skill Grant Salon")
     token = owner["accessToken"]
     salon_id = owner["user"]["salons"][0]["id"]
@@ -310,11 +310,11 @@ async def test_new_category_service_is_assigned_to_matching_staff(client):
     listed = await client.get(f"{API}/staff", headers=headers, params={"salonId": salon_id})
     assert listed.status_code == 200, listed.text
     by_id = {row["userId"]: {str(item) for item in row["serviceIds"]} for row in listed.json()}
-    assert women_cut_id in by_id[haircuts["user"]["id"]]
-    assert women_cut_id in by_id[women["user"]["id"]]
+    assert women_cut_id not in by_id[haircuts["user"]["id"]]
+    assert women_cut_id not in by_id[women["user"]["id"]]
     assert women_cut_id not in by_id[men["user"]["id"]]
     assert women_cut_id not in by_id[nail_tech["user"]["id"]]
-    assert women_cut_id in by_id[all_rounder["user"]["id"]]
+    assert women_cut_id not in by_id[all_rounder["user"]["id"]]
 
     spa = await client.post(
         f"{API}/services",
@@ -330,7 +330,7 @@ async def test_new_category_service_is_assigned_to_matching_staff(client):
     assert spa.status_code == 201, spa.text
     listed = await client.get(f"{API}/staff", headers=headers, params={"salonId": salon_id})
     by_id = {row["userId"]: {str(item) for item in row["serviceIds"]} for row in listed.json()}
-    assert spa.json()["id"] in by_id[all_rounder["user"]["id"]]
+    assert spa.json()["id"] not in by_id[all_rounder["user"]["id"]]
     assert spa.json()["id"] not in by_id[haircuts["user"]["id"]]
 
 
@@ -399,16 +399,19 @@ async def test_every_service_keeps_at_least_one_staff(client):
     listed = await client.get(f"{API}/staff", headers=headers, params={"salonId": salon_id})
     assert listed.status_code == 200, listed.text
     holders = [row["userId"] for row in listed.json() if fringe_id in {str(item) for item in row["serviceIds"]}]
-    assert holders, listed.text
+    assert holders == []
 
-    last = holders[0]
-    blocked = await client.put(
-        f"{API}/staff/{last}/skills",
+    assigned = await client.put(
+        f"{API}/staff/{girl_stylist['user']['id']}/skills",
         headers=headers,
-        json={
-            "salonId": salon_id,
-            "serviceIds": [item for item in next(row["serviceIds"] for row in listed.json() if row["userId"] == last) if str(item) != fringe_id],
-        },
+        json={"salonId": salon_id, "serviceIds": [girls.json()["id"], fringe_id], "clientAudience": "women"},
+    )
+    assert assigned.status_code == 200, assigned.text
+
+    blocked = await client.put(
+        f"{API}/staff/{girl_stylist['user']['id']}/skills",
+        headers=headers,
+        json={"salonId": salon_id, "serviceIds": [girls.json()["id"]], "clientAudience": "women"},
     )
     assert blocked.status_code == 409, blocked.text
     assert (blocked.json().get("error") or {}).get("code") == "service_needs_staff"

@@ -11,6 +11,7 @@ import RowMenu from '../../components/ui/RowMenu'
 import { SalonPicker, inr, useDeskSalon } from './useDeskSalon.jsx'
 import { useAuth } from '../../store/auth'
 import { sourceLabel } from '../../lib/sources'
+import GuestPerks, { GuestPerkIcons, activePacks } from '../../components/dashboard/GuestPerks'
 
 const inrExact = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
@@ -558,7 +559,7 @@ export default function BillingPage() {
   const discountAmountInput = form.discountKind === 'amount' ? form.discountValue : null
   const discountPercentInput = form.discountKind === 'percent' ? (form.discountValue || form.discount) : 0
   const { subtotal, discount, gst, total } = cartTotals(cart, discountPercentInput, discountAmountInput)
-  const picked = customers.find(row => row.id === form.customerId)
+  const picked = customers.find(row => String(row.id) === String(form.customerId || viewing?.customerId || ''))
   const customerLabel = viewing?.customerName || picked?.fullName || form.customerName.trim() || 'Guest'
   const customerId = form.customerId || viewing?.customerId || ''
   const billServiceIds = useMemo(() => {
@@ -569,17 +570,10 @@ export default function BillingPage() {
     }
     return ids
   }, [viewing, cart, services])
-  const customerPacks = useMemo(() => {
-    if (!customerId) return []
-    const now = Date.now()
-    return heldPackages.filter(row => (
-      String(row.customerId) === String(customerId)
-      && row.status === 'active'
-      && new Date(row.expiresAt).getTime() > now
-      && Number(row.sessionsUsed || 0) < Number(row.sessionsTotal || 0)
-      && (row.serviceIds || []).some(id => billServiceIds.has(String(id)))
-    ))
-  }, [heldPackages, customerId, billServiceIds])
+  const heldPacks = useMemo(() => activePacks(heldPackages, customerId), [heldPackages, customerId])
+  const customerPacks = useMemo(() => (
+    heldPacks.filter(row => (row.serviceIds || []).some(id => billServiceIds.has(String(id))))
+  ), [heldPacks, billServiceIds])
   const realWallet = picked && picked.realWallet != null ? Number(picked.realWallet) : Number(picked?.walletBalance || 0)
   const bonusWallet = Number(picked?.bonusWallet || 0)
   const walletBalance = realWallet
@@ -1319,20 +1313,16 @@ export default function BillingPage() {
       </section>
 
       <section className="billing-panel billing-ticket">
-        {(picked || customerId) && (walletBalance > 0 || loyaltyPoints > 0 || customerPacks.length > 0) && (
-          <div className="rounded-xl px-3 py-2.5 space-y-1" style={{ background: 'var(--brand-soft)', border: '1px solid var(--border-brand)' }}>
-            <p className="text-[12px] font-semibold text-fg">
-              {picked?.fullName || form.customerName || 'Customer'} · membership
+        {(picked || customerId) && (memberPercent > 0 || picked?.membershipName || walletBalance > 0 || loyaltyPoints > 0 || heldPacks.length > 0) && (
+          <div className="rounded-xl px-3 py-2.5 space-y-1.5" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
+            <p className="text-[12px] font-semibold text-fg inline-flex items-center gap-1">
+              {picked?.fullName || form.customerName || 'Customer'}
+              <GuestPerkIcons customer={picked} packs={heldPacks} />
             </p>
-            <div className="flex flex-wrap gap-x-3 gap-y-1 text-[12.5px] text-fg-2">
-              {walletBalance > 0 && <span>Wallet {inr.format(walletBalance)}</span>}
-              {loyaltyPoints > 0 && <span>{loyaltyPoints} loyalty points</span>}
-              {customerPacks.map(pack => (
-                <span key={pack.id}>
-                  {pack.packageName}: {Math.max(0, pack.sessionsTotal - pack.sessionsUsed)} prepaid visits left
-                </span>
-              ))}
-            </div>
+            <GuestPerks customer={picked} packs={heldPacks} />
+            {loyaltyPoints > 0 && (
+              <p className="text-[12px] text-fg-muted">{loyaltyPoints} loyalty points</p>
+            )}
           </div>
         )}
 
@@ -1342,16 +1332,16 @@ export default function BillingPage() {
             {picked || form.customerId ? (
               <div className="flex items-center justify-between gap-2 rounded-xl px-3 py-2.5" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
                 <p className="text-[13px] text-fg min-w-0">
-                  <span className="font-medium">{picked?.fullName || form.customerName || 'Customer'}</span>
+                  <span className="font-medium inline-flex items-center gap-1">
+                    {picked?.fullName || form.customerName || 'Customer'}
+                    <GuestPerkIcons customer={picked} packs={heldPacks} />
+                  </span>
                   <span className="block text-[12px] text-fg-muted">
                     {picked?.phone || form.customerPhone || 'No phone'}
                     {(picked?.email || form.customerEmail) ? ` · ${picked?.email || form.customerEmail}` : ''}
                     {loyaltyPoints > 0 ? ` · ${loyaltyPoints} points` : ''}
-                    {walletBalance > 0 ? ` · wallet ${inr.format(walletBalance)}` : ''}
-                    {customerPacks[0]
-                      ? ` · ${customerPacks[0].packageName} (${Math.max(0, customerPacks[0].sessionsTotal - customerPacks[0].sessionsUsed)} visits left)`
-                      : ''}
                   </span>
+                  <GuestPerks className="mt-1.5" customer={picked} packs={heldPacks} />
                 </p>
                 <button
                   type="button"
@@ -1391,10 +1381,14 @@ export default function BillingPage() {
                           className="w-full text-left px-3 py-2.5 text-sm transition-colors"
                           style={{ borderBottom: '1px solid var(--border)' }}
                         >
-                          <span className="text-fg font-medium">{row.fullName}</span>
+                          <span className="text-fg font-medium inline-flex items-center gap-1">
+                            {row.fullName}
+                            <GuestPerkIcons customer={row} packs={activePacks(heldPackages, row.id)} />
+                          </span>
                           <span className="block text-[12px] text-fg-muted">
                             {row.phone || 'No phone'}{row.email ? ` · ${row.email}` : ''}
                           </span>
+                          <GuestPerks className="mt-1" customer={row} packs={activePacks(heldPackages, row.id)} />
                         </button>
                       ))}
                     </div>
@@ -1584,7 +1578,7 @@ export default function BillingPage() {
             wallet: viewing?.status === 'paid' ? walletSplit(viewing).actual : ((viewing || form.payNow) ? walletUse : 0),
             package: packageOff,
           },
-          walletPanel: (viewing ? viewing.status !== 'paid' : form.payNow) && (sessionsLeft > 0 || walletBalance > 0) ? (
+          walletPanel: (viewing ? viewing.status !== 'paid' : form.payNow) && (sessionsLeft > 0 || walletBalance > 0 || memberPercent > 0) ? (
             <div className="space-y-2">
               {sessionsLeft > 0 && (
                 <div className="space-y-2">
@@ -1722,7 +1716,7 @@ export default function BillingPage() {
                 </label>
               )}
               <p className="text-[12px] text-fg-muted">
-                Prepaid visits {inr.format(packageOff)} · Membership {inr.format(memberOff)} · Bonus {inr.format(bonusUse)} · Points {inr.format(pointsUse)} · Wallet {inr.format(walletUse)} · Due {inr.format(amountDue)}
+                Prepaid visits {inrExact.format(packageOff)} · Membership {inrExact.format(memberOff)} · Bonus {inrExact.format(bonusUse)} · Points {inrExact.format(pointsUse)} · Wallet {inrExact.format(walletUse)} · Due {inrExact.format(amountDue)}
               </p>
             </div>
           ) : null,
@@ -1748,7 +1742,7 @@ export default function BillingPage() {
                     : chargeMissing
                       ? 'Enter the home charge'
                       : (form.payNow
-                        ? (amountDue > 0 ? `Collect ${inr.format(amountDue)}` : 'Save bill')
+                        ? (amountDue > 0 ? `Collect ${inrExact.format(amountDue)}` : 'Save bill')
                         : 'Save unpaid bill')}
               </button>
               <button
@@ -1786,7 +1780,7 @@ export default function BillingPage() {
             role="dialog"
             aria-modal="true"
             onClick={e => e.stopPropagation()}
-            className="w-full max-w-sm rounded-xl p-5 space-y-4 shadow-2xl"
+            className="w-full max-w-sm rounded-xl p-5 space-y-4 shadow-2xl max-h-[min(90dvh,100%)] overflow-y-auto"
             style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}
           >
             <div>
@@ -1826,7 +1820,7 @@ export default function BillingPage() {
             aria-modal="true"
             aria-labelledby="bill-saved-title"
             onClick={e => e.stopPropagation()}
-            className="w-full max-w-sm rounded-xl p-5 space-y-4 shadow-2xl"
+            className="w-full max-w-sm rounded-xl p-5 space-y-4 shadow-2xl max-h-[min(90dvh,100%)] overflow-y-auto"
             style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}
           >
             <div
@@ -1942,7 +1936,18 @@ export default function BillingPage() {
               {
                 key: 'customer',
                 label: 'Customer',
-                render: row => <span className="font-semibold text-fg">{row.customerName}</span>,
+                render: row => {
+                  const person = customers.find(item => String(item.id) === String(row.customerId))
+                  return (
+                    <div className="min-w-0">
+                      <span className="font-semibold text-fg inline-flex items-center gap-1">
+                        {row.customerName}
+                        <GuestPerkIcons customer={person} packs={activePacks(heldPackages, row.customerId)} />
+                      </span>
+                      <GuestPerks className="mt-1" customer={person} packs={activePacks(heldPackages, row.customerId)} />
+                    </div>
+                  )
+                },
               },
               { key: 'number', label: 'Bill' },
               { key: 'source', label: 'Source', render: row => row.source ? sourceLabel(row.source) : '—' },

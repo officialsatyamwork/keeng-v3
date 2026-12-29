@@ -45,7 +45,74 @@ const roleDesk = {
 }
 
 const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 })
+const inrExact = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const fmt = (c) => c.value == null ? '—' : c.format === 'currency' ? inr.format(c.value) : Number(c.value).toLocaleString('en-IN')
+
+function MoneyRow({ label, value, strong = false }) {
+  return (
+    <div className="flex items-center justify-between gap-3 py-1.5">
+      <p className={`text-[13px] ${strong ? 'font-semibold text-fg' : 'text-fg-2'}`}>{label}</p>
+      <p className={`text-[13px] tabular-nums whitespace-nowrap ${strong ? 'font-semibold text-fg' : 'font-medium text-fg'}`}>{inrExact.format(Number(value) || 0)}</p>
+    </div>
+  )
+}
+
+function MoneySummary({ money }) {
+  if (!money) return null
+  const topUp = (Number(money.walletTopUpCash) || 0) + (Number(money.walletTopUpBank) || 0)
+  const unexplained = Number(money.unexplained) || 0
+  const matched = Math.abs(unexplained) < 0.02
+  return (
+    <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.12 }}
+      className="glass-card rounded-2xl p-5">
+      <p className="text-[15px] font-semibold text-fg">Today&apos;s money summary</p>
+      <p className="text-[12.5px] text-fg-muted mt-0.5 mb-4">Where every rupee on today&apos;s paid bills went.</p>
+      <p className="text-[28px] font-bold text-fg tracking-tight leading-none tabular-nums">{inrExact.format(Number(money.billValue) || 0)}</p>
+      <p className="text-[12.5px] text-fg-muted mt-1 mb-3">Total bill value</p>
+      <div className="divide-y" style={{ borderColor: 'var(--border)' }}>
+        <MoneyRow label="Cash collected" value={money.cash} />
+        <MoneyRow label="Bank / UPI collected" value={money.bank} />
+        <MoneyRow label="Wallet redeemed" value={money.wallet} />
+        <MoneyRow label="Package / membership redeemed" value={money.packageMembership} />
+        {Number(money.points) > 0 && <MoneyRow label="Points redeemed" value={money.points} />}
+        <MoneyRow label="Total bill value accounted for" value={money.accounted} strong />
+      </div>
+      <div className="mt-4 rounded-xl px-3.5 py-3" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
+        <p className="text-[12.5px] text-fg-muted">Actual money received today</p>
+        <p className="text-[22px] font-bold text-fg tracking-tight tabular-nums mt-0.5">{inrExact.format(Number(money.received) || 0)}</p>
+        <p className="text-[12px] text-fg-muted mt-1">Cash + Bank/UPI. Wallet and package redemptions are not new cash receipts.</p>
+        {topUp > 0 && (
+          <p className="text-[12px] text-fg-2 mt-1">Includes wallet top-up received {inrExact.format(topUp)}.</p>
+        )}
+      </div>
+      <p className="text-[12.5px] font-semibold mt-3" style={{ color: matched ? 'var(--success)' : 'var(--warning)' }}>
+        {matched ? 'Reconciled · ₹0.00 unexplained' : `Unexplained ${inrExact.format(unexplained)}`}
+      </p>
+    </motion.div>
+  )
+}
+
+function RevenueUses({ card }) {
+  const rows = [
+    ['Member', card.membership, 'var(--perk-member)', 'Membership discount used on paid bills'],
+    ['Package', card.package, 'var(--perk-pack)', 'Prepaid package visits used on paid bills'],
+    ['Wallet', card.wallet, 'var(--success)', 'Real wallet paid on paid bills'],
+    ['Bonus', card.bonus, 'var(--warning)', 'Bonus wallet used, not cash received'],
+  ]
+  if (Number(card.points) > 0) {
+    rows.push(['Points', card.points, 'var(--text-secondary)', 'Loyalty points used on paid bills'])
+  }
+  return (
+    <div className="mt-2 space-y-0.5">
+      {rows.map(([label, amount, color, title]) => (
+        <p key={label} className="flex items-center justify-between gap-2 text-[11.5px] leading-tight tabular-nums" title={title}>
+          <span className="text-fg-muted">{label}</span>
+          <span className="font-semibold whitespace-nowrap" style={{ color }}>{inrExact.format(Number(amount) || 0)}</span>
+        </p>
+      ))}
+    </div>
+  )
+}
 
 function CustomTooltip({ active, payload, label }) {
   if (!active || !payload?.length) return null
@@ -140,30 +207,31 @@ export default function DashboardHome() {
               {c.bonus != null ? (
                 <div className="mb-1">
                   <p className="text-[22px] font-bold text-fg tracking-tight leading-none tabular-nums whitespace-nowrap">
-                    {inr.format((Number(c.value) || 0) + (Number(c.bonus) || 0))}
+                    {inrExact.format(Number(c.value) || 0)}
                   </p>
-                  <p className="text-[13px] font-semibold tracking-tight leading-none mt-1.5 tabular-nums whitespace-nowrap">
-                    <span className="text-fg">{fmt(c)}</span>
-                    <span className="text-fg-muted"> + </span>
-                    <span style={{ color: 'var(--warning)' }} title="Bonus wallet used, not cash received">{inr.format(c.bonus)}</span>
-                  </p>
+                  <p className="text-[12.5px] text-fg-muted mt-1">{c.label}</p>
+                  <RevenueUses card={c} />
                 </div>
               ) : (
-                <p className="text-[22px] font-bold text-fg tracking-tight leading-none mb-1">{fmt(c)}</p>
+                <>
+                  <p className="text-[22px] font-bold text-fg tracking-tight leading-none mb-1">{fmt(c)}</p>
+                  <p className="text-[12.5px] text-fg-muted">{c.label}</p>
+                </>
               )}
-              <p className="text-[12.5px] text-fg-muted">{c.label}</p>
               {c.hint && <p className="text-[11px] text-fg-muted mt-1">{c.hint}</p>}
             </motion.div>
           )
         })}
       </div>
 
+      <MoneySummary money={data.moneyToday} />
+
       {data.revenueTrend && (
         <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 }}
           className="glass-card rounded-2xl p-5">
           <p className="text-[15px] font-semibold text-fg">Last 7 days revenue</p>
           <p className="text-[12.5px] text-fg-muted mt-0.5 mb-5">
-            {inr.format(data.revenueTrend.reduce((s, d) => s + d.revenue, 0))} · paid bills
+            {inrExact.format(data.revenueTrend.reduce((s, d) => s + d.revenue, 0))} · paid bills
           </p>
           <ResponsiveContainer width="100%" height={170}>
             <AreaChart data={data.revenueTrend} margin={{ top: 8, right: 18, left: 18, bottom: 0 }}>
@@ -244,6 +312,7 @@ export default function DashboardHome() {
       <>
         <SubscriptionBanner />
         <div className="lg:hidden space-y-4">
+          <MoneySummary money={data.moneyToday} />
           <MobileToday />
         </div>
         <div className="hidden lg:block">{deskHome}</div>

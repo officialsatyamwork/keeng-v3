@@ -53,6 +53,59 @@ function activeServices(services) {
   return (services || []).filter(service => service.isActive !== false)
 }
 
+function skillMenuFloor() {
+  const nav = document.querySelector('nav[aria-label="Mobile"]')
+  if (!nav) return window.innerHeight
+  const style = getComputedStyle(nav)
+  if (style.display === 'none' || style.visibility === 'hidden') return window.innerHeight
+  const box = nav.getBoundingClientRect()
+  if (box.height < 8) return window.innerHeight
+  return box.top
+}
+
+function placeAnchoredMenu(rect, minWidth = 0) {
+  const gap = 4
+  const floor = skillMenuFloor()
+  const width = Math.min(Math.max(rect.width, minWidth || rect.width), Math.max(160, window.innerWidth - 16))
+  let left = rect.left
+  if (left + width > window.innerWidth - 8) left = Math.max(8, window.innerWidth - width - 8)
+  const spaceBelow = floor - rect.bottom - gap
+  if (spaceBelow >= 160) {
+    return {
+      position: 'fixed',
+      left,
+      width,
+      zIndex: 80,
+      top: rect.bottom + gap,
+      maxHeight: spaceBelow,
+    }
+  }
+  const spaceRight = window.innerWidth - 8 - (rect.right + gap)
+  const spaceLeft = rect.left - gap - 8
+  if (spaceRight >= 180 || spaceLeft >= 180) {
+    const useRight = spaceRight >= spaceLeft
+    const sideWidth = Math.max(180, Math.min(width, useRight ? spaceRight : spaceLeft))
+    left = useRight ? rect.right + gap : Math.max(8, rect.left - sideWidth - gap)
+    const top = Math.min(Math.max(8, rect.top), Math.max(8, floor - 168))
+    return {
+      position: 'fixed',
+      left,
+      width: sideWidth,
+      zIndex: 80,
+      top,
+      maxHeight: Math.max(160, floor - top - 8),
+    }
+  }
+  return {
+    position: 'fixed',
+    left,
+    width,
+    zIndex: 80,
+    top: rect.bottom + gap,
+    maxHeight: Math.max(120, spaceBelow),
+  }
+}
+
 function staffSkillGroups(row, services) {
   const ids = new Set((row.serviceIds || []).map(String))
   const rows = activeServices(services)
@@ -154,20 +207,7 @@ function SkillMultiSelect({ services, value, audience = 'all', onChange, onAudie
     const el = rootRef.current
     if (!el) return
     const rect = el.getBoundingClientRect()
-    const gap = 4
-    const spaceBelow = window.innerHeight - rect.bottom - gap
-    const spaceAbove = rect.top - gap
-    const openUp = spaceBelow < 220 && spaceAbove > spaceBelow
-    const maxHeight = Math.max(160, openUp ? spaceAbove : spaceBelow)
-    setMenuStyle({
-      position: 'fixed',
-      left: rect.left,
-      width: rect.width,
-      zIndex: 80,
-      ...(openUp
-        ? { bottom: window.innerHeight - rect.top + gap, maxHeight }
-        : { top: rect.bottom + gap, maxHeight }),
-    })
+    setMenuStyle(placeAnchoredMenu(rect))
   }
 
   useLayoutEffect(() => {
@@ -297,20 +337,7 @@ function SkillTagBox({ person, services, canEdit, onSave }) {
     if (!el) return
     const rect = el.getBoundingClientRect()
     if (!rect.width || !rect.height) return
-    const gap = 4
-    const spaceBelow = window.innerHeight - rect.bottom - gap
-    const spaceAbove = rect.top - gap
-    const openUp = spaceBelow < 220 && spaceAbove > spaceBelow
-    const maxHeight = Math.max(160, openUp ? spaceAbove : spaceBelow)
-    setMenuStyle({
-      position: 'fixed',
-      left: rect.left,
-      width: Math.max(rect.width, 240),
-      zIndex: 80,
-      ...(openUp
-        ? { bottom: window.innerHeight - rect.top + gap, maxHeight }
-        : { top: rect.bottom + gap, maxHeight }),
-    })
+    setMenuStyle(placeAnchoredMenu(rect, 240))
   }
 
   useLayoutEffect(() => {
@@ -342,7 +369,7 @@ function SkillTagBox({ person, services, canEdit, onSave }) {
   }
 
   return (
-    <div ref={rootRef} className="relative min-w-[8rem] max-w-[14rem]">
+    <div ref={rootRef} className="relative w-full min-w-0 max-w-full md:min-w-[8rem] md:max-w-[14rem]">
       <button
         type="button"
         aria-label={open ? 'Close services' : 'Open services'}
@@ -680,11 +707,6 @@ export default function StaffPage() {
 
   return (
     <div className="space-y-5">
-      <p className="text-[13px] text-fg-muted">
-        {payrollLocked
-          ? 'People who do the work. Open a name to edit skills and shifts. Month pay, commission, payout status, home availability, and app login are on the Pro Plan.'
-          : 'People who do the work, and how they are paid. Tick Available for home so they appear on a home booking. Commission is counted from paid service and product lines on bills.'}
-      </p>
       <div className="flex flex-wrap items-center gap-3">
         <SalonPicker {...desk} />
         {canManage && (
@@ -1259,7 +1281,7 @@ export default function StaffPage() {
             onSubmit={inviteStaff}
             noValidate
             onClick={e => e.stopPropagation()}
-            className="w-full sm:max-w-[480px] rounded-t-2xl sm:rounded-2xl overflow-hidden flex flex-col max-h-[92vh]"
+            className="w-full sm:max-w-[480px] rounded-t-2xl sm:rounded-2xl overflow-hidden flex flex-col max-h-[min(92dvh,100%)] pb-[env(safe-area-inset-bottom,0px)]"
             style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)', boxShadow: '0 24px 64px rgba(0,0,0,0.28)' }}
           >
             <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-3" style={{ borderBottom: '1px solid var(--border)' }}>
@@ -1277,7 +1299,7 @@ export default function StaffPage() {
               </button>
             </div>
 
-            <div className="px-5 py-4 space-y-3 overflow-y-auto flex-1">
+            <div className="px-5 py-4 space-y-3 overflow-y-auto flex-1 min-h-0">
               <label className="block">
                 <span className="text-[12px] font-medium text-fg">Full name</span>
                 <input

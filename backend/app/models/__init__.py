@@ -619,6 +619,20 @@ class MembershipPlan(UUIDPk, Timestamps, Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
 
 
+class WalletTopUp(UUIDPk, Timestamps, Base):
+    """Cash or bank paid to load a wallet. Liability until a bill spends it."""
+
+    __tablename__ = "wallet_top_ups"
+    __table_args__ = (Index("ix_wallet_top_ups_salon_created", "salon_id", "created_at"),)
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    salon_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("salons.id", ondelete="CASCADE"))
+    customer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("customers.id", ondelete="CASCADE"))
+    amount: Mapped[float] = mapped_column(Numeric(12, 2))
+    bonus: Mapped[float] = mapped_column(Numeric(12, 2), default=0)
+    pay_method: Mapped[str] = mapped_column(String(20), default="cash")
+
+
 class CustomerMembership(UUIDPk, Timestamps, Base):
     __tablename__ = "customer_memberships"
     __table_args__ = (Index("ix_customer_memberships_customer", "customer_id", "expires_at"),)

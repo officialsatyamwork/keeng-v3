@@ -10,10 +10,10 @@ export function Modal({ title, subtitle, onClose, children, width = 'max-w-md' }
   }, [onClose])
 
   return (
-    <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4" onMouseDown={onClose}>
+    <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-0 sm:p-4" onMouseDown={onClose}>
       <motion.div initial={{ opacity: 0, scale: 0.96, y: 8 }} animate={{ opacity: 1, scale: 1, y: 0 }}
         onMouseDown={e => e.stopPropagation()} role="dialog" aria-label={title}
-        className={`bg-panel border border-line rounded-2xl p-5 sm:p-6 w-full ${width} max-h-[90vh] overflow-y-auto`}
+        className={`bg-panel border border-line rounded-t-2xl sm:rounded-2xl p-5 sm:p-6 w-full ${width} max-h-[min(92dvh,100%)] overflow-y-auto pb-[max(1.25rem,env(safe-area-inset-bottom,0px))]`}
         style={{ boxShadow: '0 24px 80px var(--shadow)' }}>
         <div className="flex items-start justify-between gap-3 mb-5">
           <div>

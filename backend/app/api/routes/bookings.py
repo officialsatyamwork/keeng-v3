@@ -116,9 +116,6 @@ from app.services.notices import announce_visit, visit_event
 from app.services.staff_skills import (
     assert_skills_keep_coverage,
     booking_client_gender,
-    ensure_salon_services_have_staff,
-    ensure_service_has_staff,
-    grant_new_service_to_all_rounders,
     grant_setup_skills,
     infer_client_audience,
     save_client_audience,
@@ -1148,8 +1145,6 @@ async def create_service(body: ServiceIn, user: CurrentUser, db: DB) -> ServiceO
     db.add(row)
     await db.flush()
     await grant_setup_skills(db, salon)
-    await grant_new_service_to_all_rounders(db, salon, row.id)
-    await ensure_service_has_staff(db, salon, row.id)
     return await _service_out(row)
 
 
@@ -1194,8 +1189,6 @@ async def update_service(service_id: uuid.UUID, body: ServicePatch, user: Curren
             setattr(row, field, data[field])
     row.gst_rate = SERVICE_GST_RATE
     await db.flush()
-    if row.is_active:
-        await ensure_service_has_staff(db, salon, row.id)
     return await _service_out(row)
 
 
@@ -1269,10 +1262,6 @@ async def install_sample_catalogue(
             salon_names.add(key)
     await db.flush()
     await grant_setup_skills(db, salon)
-    for row in created_services:
-        await grant_new_service_to_all_rounders(db, salon, row.id)
-        await ensure_service_has_staff(db, salon, row.id)
-    await ensure_salon_services_have_staff(db, salon)
     return CatalogueInstallOut(categories_created=categories_created, services_created=services_created)
 
 
@@ -3195,6 +3184,18 @@ async def top_up_wallet(customer_id: uuid.UUID, body: WalletTopUpIn, user: Curre
     customer.real_wallet = round(float(customer.real_wallet or 0) + paid, 2)
     customer.bonus_wallet = round(float(customer.bonus_wallet or 0) + bonus, 2)
     customer.wallet_balance = round(float(customer.real_wallet) + float(customer.bonus_wallet), 2)
+    from app.models import WalletTopUp
+
+    db.add(
+        WalletTopUp(
+            tenant_id=customer.tenant_id,
+            salon_id=customer.salon_id,
+            customer_id=customer.id,
+            amount=paid,
+            bonus=bonus,
+            pay_method=body.pay_method if body.pay_method in {"cash", "upi", "card"} else "cash",
+        )
+    )
     await db.flush()
     return (await _customer_outs(db, [customer]))[0]
 

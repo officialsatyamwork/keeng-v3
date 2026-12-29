@@ -64,6 +64,12 @@
   --accent:         #8A8A87;
   --gold-text:      #EBEBEA;
   --gold-soft:      rgba(235,235,234,0.14);
+  --perk-member:    #F0C14A;
+  --perk-member-soft: rgba(240, 193, 74, 0.22);
+  --perk-member-badge: #E0A106;
+  --perk-pack:      #C4B5FD;
+  --perk-pack-soft: rgba(139, 92, 246, 0.24);
+  --perk-pack-badge: #7C3AED;
 }
 
 /* ═══════════════════════════════════════════
@@ -108,6 +114,12 @@
   --accent:         #5C5C5A;
   --gold-text:      #5C5C5A;
   --gold-soft:      rgba(92, 92, 90, 0.12);
+  --perk-member:    #8A5A00;
+  --perk-member-soft: #FFF4D6;
+  --perk-member-badge: #E0A106;
+  --perk-pack:      #5B21B6;
+  --perk-pack-soft: #EDE9FE;
+  --perk-pack-badge: #7C3AED;
 }
 
 /* Theme-aware Tailwind colours: text-fg, bg-fg/5, border-line, bg-panel … */
@@ -145,13 +157,16 @@
   box-sizing: border-box;
 }
 
-html { scroll-behavior: smooth; }
+html {
+  scroll-behavior: smooth;
+  overflow-x: hidden;
+}
 
 html.desk-lock,
 html.desk-lock body,
 html.desk-lock #root {
-  height: 100vh;
-  max-height: 100vh;
+  height: 100dvh;
+  max-height: 100dvh;
   overflow: hidden;
 }
 
@@ -163,6 +178,14 @@ body {
   font-weight: 400;
   overflow-x: hidden;
   transition: background 0.3s ease, color 0.3s ease;
+}
+
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
 }
 
 h1, .type-h1 {

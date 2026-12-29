@@ -13,6 +13,7 @@ import { useAuth } from '../../store/auth'
 import MoveDialog from './MoveDialog.jsx'
 import ModifyDialog from './ModifyDialog.jsx'
 import DemoDataBanner from '../../components/dashboard/DemoDataBanner'
+import GuestPerks, { GuestPerkIcons, activePacks, perkSummary } from '../../components/dashboard/GuestPerks'
 import { StylistNow, nextSoon, stylistNowFromRows } from '../../components/dashboard/LiveDesk'
 import { SalonPicker, inr, linePayable, useDeskSalon, visitAmount } from './useDeskSalon.jsx'
 import { hasOpenSlot, nextDayWithHours, slotClosedLabel, slotClosedReason, slotIsClosed } from '../../lib/slots'
@@ -288,6 +289,7 @@ export default function AppointmentsPage() {
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState('')
   const [options, setOptions] = useState({ salons: [], services: [], categories: [], staff: [], customers: [] })
+  const [heldPacks, setHeldPacks] = useState([])
   const selectedBookSalon = (isCustomer ? options.salons : desk.salons).find(row => String(row.id) === String(form.salonId || desk.salonId))
   const homeOn = user?.featureFlags?.homeService !== false && selectedBookSalon?.offersHomeService !== false
   const [moving, setMoving] = useState(null)
@@ -498,6 +500,12 @@ export default function AppointmentsPage() {
       get(`/appointments/availability?salonId=${desk.salonId}`, signal ? { signal } : undefined)
         .then(data => setStylists(data.stylists || []))
         .catch(e => { if (e.name !== 'AbortError') setStylists([]) })
+      get(`/customers?salonId=${desk.salonId}`, signal ? { signal } : undefined)
+        .then(customers => setOptions(o => ({ ...o, customers: customers || [] })))
+        .catch(() => {})
+      get(`/customer-packages?salonId=${desk.salonId}`, signal ? { signal } : undefined)
+        .then(rows => setHeldPacks(rows || []))
+        .catch(() => setHeldPacks([]))
     } else {
       setBills([])
       setStylists([])
@@ -575,7 +583,11 @@ export default function AppointmentsPage() {
       get(`/service-categories?salonId=${salonId}`).catch(() => []),
       get(`/staff?salonId=${salonId}`).catch(() => []),
       isCustomer ? Promise.resolve([]) : get(`/customers?salonId=${salonId}`).catch(() => []),
-    ]).then(([services, categories, staff, customers]) => setOptions(o => ({ ...o, services, categories, staff, customers })))
+      isCustomer ? Promise.resolve([]) : get(`/customer-packages?salonId=${salonId}`).catch(() => []),
+    ]).then(([services, categories, staff, customers, packs]) => {
+      setOptions(o => ({ ...o, services, categories, staff, customers }))
+      if (!isCustomer) setHeldPacks(packs || [])
+    })
   }, [open, form.salonId, isCustomer])
 
   useEffect(() => {
@@ -1064,6 +1076,12 @@ export default function AppointmentsPage() {
             >
               {guestLabel(row, walkInNos)}
             </button>
+            {!isCustomer && row.customerId && (
+              <GuestPerkIcons
+                customer={options.customers.find(person => String(person.id) === String(row.customerId))}
+                packs={activePacks(heldPacks, row.customerId)}
+              />
+            )}
             {isFreshRow(row) && (
               <span
                 className="flex-shrink-0 inline-flex items-center h-[18px] px-1.5 rounded-full text-[10px] font-bold uppercase tracking-wide"
@@ -1073,6 +1091,13 @@ export default function AppointmentsPage() {
               </span>
             )}
           </div>
+          {!isCustomer && row.customerId && (
+            <GuestPerks
+              className="mt-1"
+              customer={options.customers.find(person => String(person.id) === String(row.customerId))}
+              packs={activePacks(heldPacks, row.customerId)}
+            />
+          )}
           <p className="text-[12px] text-fg-muted truncate">{sourceCountLabel(row, walkInNos)}</p>
           {guestNote(row.notes) && (
             <p
@@ -1152,7 +1177,7 @@ export default function AppointmentsPage() {
   ]
 
   return (
-    <div className={open ? 'h-full min-h-0 flex flex-col gap-3' : 'space-y-5 w-full'}>
+    <div className={open ? 'h-full min-h-0 flex flex-col gap-3 overflow-hidden' : 'space-y-5 w-full min-w-0'}>
       {!open && !isCustomer && <DemoDataBanner onRemoved={() => load()} />}
       {isCustomer && (
         <p className="text-[13px] text-fg-muted">
@@ -1167,7 +1192,7 @@ export default function AppointmentsPage() {
             role="dialog"
             aria-modal="true"
             onClick={e => e.stopPropagation()}
-            className="w-full max-w-sm rounded-xl p-5 space-y-4 shadow-2xl"
+            className="w-full max-w-sm rounded-xl p-5 space-y-4 shadow-2xl max-h-[min(90dvh,100%)] overflow-y-auto"
             style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}
           >
             <div>
@@ -1462,8 +1487,8 @@ export default function AppointmentsPage() {
                 {step === 1 ? 'Service and guest details' : step === 2 ? 'Pick an available time' : 'Review and confirm'}
               </p>
             </div>
-            <div className="flex items-center gap-2 sm:ml-auto">
-              <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 sm:ml-auto min-w-0">
+              <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 overflow-x-auto no-scrollbar">
                 {['Details', 'Time', 'Confirm'].map((name, index) => {
                   const n = index + 1
                   const active = step === n
@@ -1479,7 +1504,7 @@ export default function AppointmentsPage() {
                         {n}
                       </span>
                       <span className={`text-[12px] font-medium whitespace-nowrap ${active ? 'text-fg' : 'text-fg-muted'}`}>{name}</span>
-                      {n < 3 && <span className="w-6 h-px flex-shrink-0" style={{ background: doneStep || active ? 'var(--brand)' : 'var(--border)' }} />}
+                      {n < 3 && <span className="w-3 sm:w-6 h-px flex-shrink-0" style={{ background: doneStep || active ? 'var(--brand)' : 'var(--border)' }} />}
                     </div>
                   )
                 })}
@@ -1495,7 +1520,7 @@ export default function AppointmentsPage() {
             </div>
           </div>
 
-          <div className="px-5 sm:px-6 py-4 w-full flex-1 min-h-0 overflow-y-auto">
+          <div className="px-4 sm:px-6 py-4 w-full flex-1 min-h-0 overflow-y-auto overscroll-contain pb-[max(1rem,env(safe-area-inset-bottom,0px))]">
             {formError && (
               <div
                 role="alert"
@@ -1784,8 +1809,28 @@ export default function AppointmentsPage() {
                               }}
                               options={options.customers
                                 .filter(c => c.phone || c.email || !isGenericWalkIn(c.fullName))
-                                .map(c => ({ value: c.id, label: `${c.fullName} · ${c.phone || 'No phone'}${c.email ? ` · ${c.email}` : ''}` }))}
+                                .map(c => {
+                                  const perks = perkSummary(c, activePacks(heldPacks, c.id))
+                                  return {
+                                    value: c.id,
+                                    label: `${c.fullName} · ${c.phone || 'No phone'}${c.email ? ` · ${c.email}` : ''}`,
+                                    detail: perks || undefined,
+                                    hint: perks ? (c.membershipName ? 'Member' : activePacks(heldPacks, c.id).length ? 'Package' : Number(c.walletBalance || 0) > 0 ? 'Wallet' : undefined) : undefined,
+                                  }
+                                })}
                             />
+                            {form.customerId && (
+                              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                                <GuestPerkIcons
+                                  customer={options.customers.find(person => String(person.id) === String(form.customerId))}
+                                  packs={activePacks(heldPacks, form.customerId)}
+                                />
+                                <GuestPerks
+                                  customer={options.customers.find(person => String(person.id) === String(form.customerId))}
+                                  packs={activePacks(heldPacks, form.customerId)}
+                                />
+                              </div>
+                            )}
                           </label>
                         )}
                         {customerMode === 'new' && (
@@ -2059,7 +2104,7 @@ export default function AppointmentsPage() {
             aria-modal="true"
             aria-labelledby="booking-done-title"
             onClick={e => e.stopPropagation()}
-            className="w-full max-w-sm rounded-xl p-5 space-y-4"
+            className="w-full max-w-sm rounded-xl p-5 space-y-4 max-h-[min(90dvh,100%)] overflow-y-auto"
             style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}
           >
             <div

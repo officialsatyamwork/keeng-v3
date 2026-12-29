@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import Numeric, case, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Appointment, Invoice, InvoiceLine, InvoiceStatus, Shift, StaffLeave, StaffProfile
+from app.models import Appointment, Invoice, InvoiceLine, InvoiceStatus, Shift, StaffLeave, StaffProfile, WalletTopUp
 
 KOLKATA = ZoneInfo("Asia/Kolkata")
 
@@ -31,6 +31,23 @@ def _income_of(total, settlement) -> float:
     if not settlement:
         return _money(total)
     return _money(float(settlement.get("tender") or 0) + float(settlement.get("realWallet") or 0))
+
+
+def _bill_of(total, settlement) -> float:
+    """Original bill value. Package, membership, bonus, points, wallet, and tender all count."""
+    if not settlement:
+        return _money(total)
+    gross = settlement.get("gross")
+    if gross is not None:
+        return _money(gross)
+    return _money(
+        float(settlement.get("tender") or 0)
+        + float(settlement.get("realWallet") or 0)
+        + float(settlement.get("bonus") or 0)
+        + float(settlement.get("package") or 0)
+        + float(settlement.get("membershipDiscount") or 0)
+        + float(settlement.get("points") or 0)
+    )
 
 
 async def revenue_by_salon(db: AsyncSession, salon_ids: list[uuid.UUID]) -> dict[uuid.UUID, float]:
@@ -83,22 +100,160 @@ async def paid_in_range(
     return _money(total)
 
 
+async def billed_in_range(
+    db: AsyncSession, salon_ids: list[uuid.UUID], start: datetime, end: datetime
+) -> float:
+    """Paid bill value with paid_at in [start, end). Matches Today's money summary."""
+    if not salon_ids:
+        return 0
+    rows = (
+        await db.execute(
+            select(Invoice.total, Invoice.settlement).where(
+                Invoice.salon_id.in_(salon_ids),
+                Invoice.status == InvoiceStatus.paid,
+                Invoice.paid_at >= start,
+                Invoice.paid_at < end,
+            )
+        )
+    ).all()
+    return _money(sum(_bill_of(total, settlement) for total, settlement in rows))
+
+
+def _settlement_part(key: str):
+    return func.coalesce(cast(Invoice.settlement[key].astext, Numeric(12, 2)), 0)
+
+
+async def settlement_in_range(
+    db: AsyncSession, salon_ids: list[uuid.UUID], start: datetime, end: datetime
+) -> dict[str, float]:
+    """Membership, package, wallet, bonus, and points used on paid bills in [start, end)."""
+    empty = {"membership": 0.0, "package": 0.0, "wallet": 0.0, "bonus": 0.0, "points": 0.0, "tender": 0.0}
+    if not salon_ids:
+        return empty
+    row = (
+        await db.execute(
+            select(
+                func.coalesce(func.sum(_settlement_part("membershipDiscount")), 0),
+                func.coalesce(func.sum(_settlement_part("package")), 0),
+                func.coalesce(func.sum(_settlement_part("realWallet")), 0),
+                func.coalesce(func.sum(_settlement_part("bonus")), 0),
+                func.coalesce(func.sum(_settlement_part("points")), 0),
+                func.coalesce(func.sum(_settlement_part("tender")), 0),
+            ).where(
+                Invoice.salon_id.in_(salon_ids),
+                Invoice.status == InvoiceStatus.paid,
+                Invoice.paid_at >= start,
+                Invoice.paid_at < end,
+                Invoice.settlement.isnot(None),
+            )
+        )
+    ).one()
+    return {
+        "membership": _money(row[0]),
+        "package": _money(row[1]),
+        "wallet": _money(row[2]),
+        "bonus": _money(row[3]),
+        "points": _money(row[4]),
+        "tender": _money(row[5]),
+    }
+
+
+def _tender_bucket(method: str | None) -> str:
+    return "bank" if method in {"upi", "card"} else "cash"
+
+
+async def money_recon_in_range(
+    db: AsyncSession, salon_ids: list[uuid.UUID], start: datetime, end: datetime
+) -> dict[str, float]:
+    """Explain today's bill value against cash, bank, wallet, and prepaid uses."""
+    empty = {
+        "billValue": 0.0,
+        "cash": 0.0,
+        "bank": 0.0,
+        "wallet": 0.0,
+        "packageMembership": 0.0,
+        "points": 0.0,
+        "accounted": 0.0,
+        "walletTopUpCash": 0.0,
+        "walletTopUpBank": 0.0,
+        "received": 0.0,
+        "unexplained": 0.0,
+    }
+    if not salon_ids:
+        return empty
+    cash = bank = wallet = package_membership = points = bill_value = 0.0
+    rows = (
+        await db.execute(
+            select(Invoice.total, Invoice.pay_method, Invoice.settlement).where(
+                Invoice.salon_id.in_(salon_ids),
+                Invoice.status == InvoiceStatus.paid,
+                Invoice.paid_at >= start,
+                Invoice.paid_at < end,
+            )
+        )
+    ).all()
+    for total, pay_method, settlement in rows:
+        if not settlement:
+            amount = _money(total)
+            bill_value += amount
+            if _tender_bucket(pay_method) == "bank":
+                bank += amount
+            else:
+                cash += amount
+            continue
+        tender = _money(settlement.get("tender") or 0)
+        real = _money(settlement.get("realWallet") or 0)
+        bonus = _money(settlement.get("bonus") or 0)
+        package = _money(settlement.get("package") or 0)
+        membership = _money(settlement.get("membershipDiscount") or 0)
+        point_use = _money(settlement.get("points") or 0)
+        gross = settlement.get("gross")
+        bill_value += _money(gross if gross is not None else tender + real + bonus + package + membership + point_use)
+        method = settlement.get("tenderMethod") or pay_method
+        if _tender_bucket(method) == "bank":
+            bank += tender
+        else:
+            cash += tender
+        wallet += real + bonus
+        package_membership += package + membership
+        points += point_use
+    top_cash = top_bank = 0.0
+    top_rows = (
+        await db.execute(
+            select(WalletTopUp.amount, WalletTopUp.pay_method).where(
+                WalletTopUp.salon_id.in_(salon_ids),
+                WalletTopUp.created_at >= start,
+                WalletTopUp.created_at < end,
+            )
+        )
+    ).all()
+    for amount, pay_method in top_rows:
+        if _tender_bucket(pay_method) == "bank":
+            top_bank += _money(amount)
+        else:
+            top_cash += _money(amount)
+    accounted = cash + bank + wallet + package_membership + points
+    received = cash + bank + top_cash + top_bank
+    return {
+        "billValue": _money(bill_value),
+        "cash": _money(cash),
+        "bank": _money(bank),
+        "wallet": _money(wallet),
+        "packageMembership": _money(package_membership),
+        "points": _money(points),
+        "accounted": _money(accounted),
+        "walletTopUpCash": _money(top_cash),
+        "walletTopUpBank": _money(top_bank),
+        "received": _money(received),
+        "unexplained": _money(bill_value - accounted),
+    }
+
+
 async def bonus_in_range(
     db: AsyncSession, salon_ids: list[uuid.UUID], start: datetime, end: datetime
 ) -> float:
     """Bonus wallet used on paid bills with paid_at in [start, end)."""
-    if not salon_ids:
-        return 0
-    bonus = cast(Invoice.settlement["bonus"].astext, Numeric(12, 2))
-    total = await db.scalar(
-        select(func.coalesce(func.sum(func.coalesce(bonus, 0)), 0)).where(
-            Invoice.salon_id.in_(salon_ids),
-            Invoice.status == InvoiceStatus.paid,
-            Invoice.paid_at >= start,
-            Invoice.paid_at < end,
-        )
-    )
-    return _money(total)
+    return (await settlement_in_range(db, salon_ids, start, end))["bonus"]
 
 
 async def unpaid_total(db: AsyncSession, salon_ids: list[uuid.UUID]) -> float:
@@ -133,7 +288,7 @@ async def revenue_by_day(db: AsyncSession, salon_ids: list[uuid.UUID], days: int
         for paid_at, total, settlement in rows.all():
             key = paid_at.astimezone(KOLKATA).date().isoformat()
             if key in buckets:
-                buckets[key] = round(buckets[key] + _income_of(total, settlement), 2)
+                buckets[key] = round(buckets[key] + _bill_of(total, settlement), 2)
     return [{"day": label, "revenue": buckets[key]} for key, label in labels]
 
 

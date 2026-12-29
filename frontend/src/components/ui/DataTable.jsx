@@ -89,7 +89,11 @@ export default function DataTable({
                 {details.length > 0 && (
                   <dl className="grid grid-cols-1 gap-2">
                     {details.map(col => (
-                      <div key={col.key} className="flex items-start justify-between gap-3 min-w-0">
+                      <div
+                        key={col.key}
+                        className="flex items-start justify-between gap-3 min-w-0"
+                        onClick={col.stopRowClick ? e => e.stopPropagation() : undefined}
+                      >
                         <dt className="text-[11px] font-semibold uppercase tracking-wide text-fg-muted flex-shrink-0 pt-1">
                           {col.label}
                         </dt>

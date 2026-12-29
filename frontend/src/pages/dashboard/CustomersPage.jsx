@@ -7,6 +7,7 @@ import { useAuth } from '../../store/auth'
 import DataTable from '../../components/ui/DataTable'
 import { SalonPicker, inr, useDeskSalon } from './useDeskSalon.jsx'
 import { displayName, sourceLabel } from '../../lib/sources'
+import { GuestPerkIcons, activePacks } from '../../components/dashboard/GuestPerks'
 
 const empty = { fullName: '', phone: '', email: '', gender: '', notes: '', dateOfBirth: '', anniversaryOn: '', specialOn: '', specialLabel: '', allergies: '', preferences: '' }
 const when = value => {
@@ -142,11 +143,13 @@ export default function CustomersPage() {
   const [file, setFile] = useState(null)
   const [visits, setVisits] = useState(null)
   const [savePop, setSavePop] = useState(null)
+  const [heldPacks, setHeldPacks] = useState([])
 
   const load = useCallback(() => {
     if (!desk.salonId) return
     setError('')
     get(`/customers?salonId=${desk.salonId}`).then(setRows).catch(e => setError(e.message))
+    get(`/customer-packages?salonId=${desk.salonId}`).then(rows => setHeldPacks(rows || [])).catch(() => setHeldPacks([]))
   }, [desk.salonId])
   useEffect(load, [load])
 
@@ -253,7 +256,6 @@ export default function CustomersPage() {
 
   return (
     <div className="space-y-4">
-      <p className="text-[13px] text-fg-muted">Guest profiles for this salon. Allergies, preferences, and visit history stay on the customer. Search before you add someone so the same phone is not created twice.</p>
       <div className="flex flex-wrap items-center gap-2">
         <SalonPicker {...desk} />
         {['all', 'recent', 'due', 'birthday'].map(key => (
@@ -284,7 +286,10 @@ export default function CustomersPage() {
             label: 'Name',
             render: row => (
               <div>
-                <p className="text-fg font-semibold">{displayName(row.fullName) || row.fullName}</p>
+                <p className="text-fg font-semibold inline-flex items-center gap-1">
+                  {displayName(row.fullName) || row.fullName}
+                  <GuestPerkIcons customer={row} packs={activePacks(heldPacks, row.id)} />
+                </p>
                 {row.isDemo && <p className="text-[11px] font-semibold" style={{ color: '#B45309' }}>Demo customer</p>}
                 {row.email && <p className="text-[12px] text-fg-muted">{row.email}</p>}
               </div>
@@ -324,7 +329,7 @@ export default function CustomersPage() {
           <form
             onSubmit={save}
             onClick={e => e.stopPropagation()}
-            className="w-full sm:max-w-[480px] rounded-t-2xl sm:rounded-2xl overflow-hidden flex flex-col max-h-[92vh]"
+            className="w-full sm:max-w-[480px] rounded-t-2xl sm:rounded-2xl overflow-hidden flex flex-col max-h-[min(92dvh,100%)] pb-[env(safe-area-inset-bottom,0px)]"
             style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)', boxShadow: '0 24px 64px rgba(0,0,0,0.28)' }}
           >
             <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-3" style={{ borderBottom: '1px solid var(--border)' }}>
@@ -337,7 +342,7 @@ export default function CustomersPage() {
               </button>
             </div>
 
-            <div className="px-5 py-4 space-y-5 overflow-y-auto flex-1">
+            <div className="px-5 py-4 space-y-5 overflow-y-auto flex-1 min-h-0">
               <section className="space-y-3">
                 <p className="text-[12px] font-semibold text-fg-muted uppercase tracking-wide">Contact</p>
                 <Field label="Full name">
@@ -454,10 +459,13 @@ export default function CustomersPage() {
 
       {file && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={closeFile}>
-          <form onSubmit={saveFile} onClick={e => e.stopPropagation()} className="glass-card rounded-2xl p-5 w-full max-w-3xl space-y-3 max-h-[85vh] overflow-auto">
+          <form onSubmit={saveFile} onClick={e => e.stopPropagation()} className="glass-card rounded-2xl p-5 w-full max-w-3xl space-y-3 max-h-[min(85dvh,100%)] overflow-auto">
             <div className="flex justify-between gap-3">
               <div>
-                <p className="font-semibold text-fg">{displayName(file.fullName) || file.fullName}</p>
+                <p className="font-semibold text-fg inline-flex items-center gap-1">
+                  {displayName(file.fullName) || file.fullName}
+                  <GuestPerkIcons customer={file} packs={activePacks(heldPacks, file.id)} />
+                </p>
                 <p className="text-[12.5px] text-fg-muted">{file.phone}{file.email ? ` · ${file.email}` : ''}</p>
               </div>
               <button type="button" aria-label="Close" className="btn-icon-close" onClick={closeFile}><X size={17} strokeWidth={2.25} /></button>

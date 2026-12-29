@@ -63,17 +63,17 @@ export default function DashboardLayout() {
   }, [])
 
   return (
-    <div className="dashboard flex flex-col h-[100vh] max-h-[100vh] overflow-hidden" style={{ background: 'var(--bg)' }}>
+    <div className="dashboard flex flex-col h-[100dvh] max-h-[100dvh] overflow-hidden" style={{ background: 'var(--bg)' }}>
       <div className="flex flex-1 min-h-0">
         <Sidebar collapsed={collapsed} setCollapsed={setCollapsed}
           mobileOpen={mobileOpen} onClose={() => setMobileOpen(false)} />
         <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
           <TopBar title={titles[deskPathname] || 'Dashboard'} onMenu={() => setMobileOpen(true)} />
           <main
-            className={`flex-1 min-h-0 h-0 overflow-y-auto overflow-x-hidden ${
+            className={`flex-1 min-h-0 h-0 overflow-y-auto overflow-x-hidden overscroll-contain ${
               todayMobile
-                ? 'p-0 lg:p-6 pb-24 lg:pb-6'
-                : `p-4 sm:p-5 lg:p-6 ${mobileDesk ? 'pb-24 lg:pb-6' : ''}`
+                ? 'p-0 lg:p-6 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] lg:pb-6'
+                : `p-4 sm:p-5 lg:p-6 ${mobileDesk ? 'pb-[calc(6rem+env(safe-area-inset-bottom,0px))] lg:pb-6' : ''}`
             }`}
           >
             <Outlet />

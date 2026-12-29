@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, FolderPlus, Pencil, Plus, Search, Trash2 } from 'lucide-react'
-import { del, get, patch, post } from '../../lib/api'
+import { del, get, patch, post, put } from '../../lib/api'
 import { categoryIcon, categoryShortName, inferForWhom } from '../../data/serviceCatalogue'
 import { inr } from '../../pages/dashboard/useDeskSalon.jsx'
 
@@ -27,6 +27,18 @@ function namesMatch(a, b) {
   return String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase()
 }
 
+function staffCanTake(person, service) {
+  const audience = person?.clientAudience || 'all'
+  const who = service?.forWhom || 'all'
+  if (audience === 'women' && who === 'men') return false
+  if (audience === 'men' && who === 'women') return false
+  return true
+}
+
+function staffHasService(person, serviceId) {
+  return (person?.serviceIds || []).some(id => String(id) === String(serviceId))
+}
+
 function Field({ label, hint, children }) {
   return (
     <label className="block">
@@ -43,6 +55,7 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
   const [suggestions, setSuggestions] = useState([])
   const [categories, setCategories] = useState(null)
   const [services, setServices] = useState(null)
+  const [staff, setStaff] = useState(null)
   const [query, setQuery] = useState('')
   const [openKey, setOpenKey] = useState('')
   const [error, setError] = useState('')
@@ -54,20 +67,25 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
   const [editing, setEditing] = useState(null)
   const [form, setForm] = useState(emptyService)
   const [categoryName, setCategoryName] = useState('')
+  const [staffFor, setStaffFor] = useState(null)
+  const [staffError, setStaffError] = useState('')
+  const [staffSaving, setStaffSaving] = useState('')
   const priceRef = useRef(null)
 
   const load = useCallback(async () => {
     if (!salonId) return
     const q = `salonId=${salonId}`
     try {
-      const [packs, cats, rows] = await Promise.all([
+      const [packs, cats, rows, people] = await Promise.all([
         get('/catalogue-suggestions').catch(() => []),
         get(`/service-categories?${q}`).catch(() => []),
         get(`/services?${q}`),
+        get(`/staff?${q}`).catch(() => []),
       ])
       setSuggestions(packs || [])
       setCategories(cats || [])
       setServices(rows || [])
+      setStaff(people || [])
       setError('')
     } catch (err) {
       setError(err.message)
@@ -325,6 +343,35 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
     }
   }
 
+  const openStaff = (row) => {
+    setStaffFor(row)
+    setStaffError('')
+    setStaffSaving('')
+  }
+
+  const toggleStaffService = async (person, row) => {
+    if (!salonId || !person?.userId || !row?.id) return
+    const assigned = staffHasService(person, row.id)
+    const nextIds = assigned
+      ? (person.serviceIds || []).filter(id => String(id) !== String(row.id))
+      : [...(person.serviceIds || []), row.id]
+    setStaffSaving(String(person.userId))
+    setStaffError('')
+    try {
+      await put(`/staff/${person.userId}/skills`, {
+        salonId,
+        serviceIds: nextIds,
+        skillTags: person.skillTags || [],
+        clientAudience: person.clientAudience || 'all',
+      })
+      await load()
+    } catch (err) {
+      setStaffError(err.message)
+    } finally {
+      setStaffSaving('')
+    }
+  }
+
   const categoryServices = useMemo(() => {
     if (!openTile?.id) return []
     return (services || []).filter(row => String(row.categoryId) === String(openTile.id))
@@ -336,8 +383,21 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
     return (pack.services || []).filter(item => !salonNames.has(String(item.name).toLowerCase()))
   }, [openTile, salonNames])
 
+  const assignedIds = useMemo(() => {
+    const ids = new Set()
+    for (const person of staff || []) {
+      for (const id of person.serviceIds || []) ids.add(String(id))
+    }
+    return ids
+  }, [staff])
+  const unallocated = useMemo(
+    () => (services || []).filter(row => row.isActive !== false && !assignedIds.has(String(row.id))),
+    [services, assignedIds],
+  )
+  const unallocatedIds = useMemo(() => new Set(unallocated.map(row => String(row.id))), [unallocated])
+
   if (!salonId) return <p className="text-sm text-fg-muted">No salon is linked to this account yet.</p>
-  if (categories === null || services === null) {
+  if (categories === null || services === null || staff === null) {
     return <div className="rounded-2xl h-40 animate-pulse" style={{ background: 'var(--surface)' }} />
   }
 
@@ -347,6 +407,15 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
         <div>
           <h2 className="text-[22px] font-semibold text-fg tracking-tight">Salon catalogue</h2>
           <p className="text-[13px] text-fg-muted mt-0.5">Pick the categories you offer, then add only the services you provide.</p>
+        </div>
+      )}
+
+      {unallocated.length > 0 && (
+        <div className="rounded-2xl px-4 py-3" style={{ background: 'var(--danger-soft, #FDECEC)', border: '1px solid var(--danger)' }}>
+          <p className="text-[13px] font-medium" style={{ color: 'var(--danger)' }}>Service not allocated</p>
+          <p className="text-[12px] mt-0.5" style={{ color: 'var(--danger)' }}>
+            {unallocated.map(row => row.name).join(', ')}. Open the service and use Add staff.
+          </p>
         </div>
       )}
 
@@ -436,7 +505,9 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
 
           {categoryServices.length > 0 && (
             <div className="rounded-2xl overflow-hidden" style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}>
-              {categoryServices.map(row => (
+              {categoryServices.map(row => {
+                const holders = (staff || []).filter(person => staffHasService(person, row.id))
+                return (
                 <div key={row.id} className="px-3 py-3 sm:px-4 sm:flex sm:items-center sm:gap-3" style={{ borderBottom: '1px solid var(--border)' }}>
                   <div className="min-w-0 sm:flex-1">
                     <p className="text-[14px] font-medium text-fg leading-snug break-words">{row.name}</p>
@@ -444,9 +515,18 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
                       {inr.format(row.price || 0)} · {row.durationMinutes} min · {row.forWhom === 'women' ? 'Women' : row.forWhom === 'men' ? 'Men' : 'All'} · {row.gstIncluded ? 'Including GST 5%' : 'Excluding GST 5%'} · {row.isActive === false ? 'Inactive' : 'Active'}
                     </p>
                     {row.description && <p className="text-[12px] text-fg-muted mt-0.5">{row.description}</p>}
+                    {holders.length > 0 && (
+                      <p className="text-[12px] text-fg-muted mt-0.5">Staff: {holders.map(person => person.fullName).join(', ')}</p>
+                    )}
+                    {row.isActive !== false && unallocatedIds.has(String(row.id)) && (
+                      <p className="text-[12px] mt-0.5" style={{ color: 'var(--danger)' }}>Service not allocated</p>
+                    )}
                   </div>
                   {canEdit && (
-                    <div className="mt-2.5 grid grid-cols-3 gap-1.5 sm:mt-0 sm:flex sm:items-center sm:shrink-0">
+                    <div className="mt-2.5 flex flex-wrap gap-1.5 sm:mt-0 sm:items-center sm:shrink-0">
+                      <button type="button" onClick={() => openStaff(row)} className="btn-ghost px-2 py-1.5 rounded-lg text-[12px] whitespace-nowrap">
+                        Add staff
+                      </button>
                       <button type="button" onClick={() => toggleActive(row)} className="btn-ghost px-2 py-1.5 rounded-lg text-[12px] whitespace-nowrap">
                         {row.isActive === false ? 'Activate' : 'Deactivate'}
                       </button>
@@ -459,7 +539,8 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
                     </div>
                   )}
                 </div>
-              ))}
+                )
+              })}
             </div>
           )}
 
@@ -494,6 +575,9 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
         <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3">
           {tiles.map(tile => {
             const Icon = categoryIcon(tile.icon)
+            const missing = tile.id
+              ? (services || []).some(row => String(row.categoryId) === String(tile.id) && unallocatedIds.has(String(row.id)))
+              : false
             return (
               <button
                 key={tile.key}
@@ -502,15 +586,15 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
                 className="text-left rounded-2xl p-4 min-h-[112px]"
                 style={{
                   background: 'var(--card-bg)',
-                  border: tile.selected ? '1px solid var(--brand)' : '1px solid var(--card-border)',
+                  border: missing ? '1px solid var(--danger)' : tile.selected ? '1px solid var(--brand)' : '1px solid var(--card-border)',
                 }}
               >
                 <span className="inline-flex items-center justify-center w-9 h-9 rounded-xl mb-3" style={{ background: 'var(--surface)' }}>
                   <Icon size={16} />
                 </span>
                 <p className="text-[15px] font-semibold text-fg">{tile.label}</p>
-                <p className="text-[12px] text-fg-muted mt-1">
-                  {tile.selected ? `${tile.count} service${tile.count === 1 ? '' : 's'}` : 'Tap to set up'}
+                <p className="text-[12px] mt-1" style={{ color: missing ? 'var(--danger)' : 'var(--text-muted)' }}>
+                  {missing ? 'Service not allocated' : tile.selected ? `${tile.count} service${tile.count === 1 ? '' : 's'}` : 'Tap to set up'}
                 </p>
               </button>
             )
@@ -519,8 +603,8 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
       )}
 
       {serviceOpen && (
-        <div className="fixed inset-0 z-40 flex items-start sm:items-center justify-center px-2 pt-2 pb-2 sm:p-4" style={{ background: 'rgba(10,10,10,0.35)' }}>
-          <form onSubmit={saveService} className="w-full max-w-md max-h-[calc(100dvh-1rem)] sm:max-h-[min(90vh,720px)] overflow-y-auto rounded-2xl p-4 sm:p-5 space-y-2.5 sm:space-y-3" style={{ background: 'var(--card-bg)' }}>
+        <div className="fixed inset-0 z-40 flex items-start sm:items-center justify-center px-2 pt-[max(0.5rem,env(safe-area-inset-top,0px))] pb-[max(0.5rem,env(safe-area-inset-bottom,0px))] sm:p-4" style={{ background: 'rgba(10,10,10,0.35)' }}>
+          <form onSubmit={saveService} className="w-full max-w-md max-h-[calc(100dvh-1rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:max-h-[min(90dvh,720px)] overflow-y-auto rounded-2xl p-4 sm:p-5 space-y-2.5 sm:space-y-3" style={{ background: 'var(--card-bg)' }}>
             <p className="text-[16px] font-semibold text-fg">{editing ? 'Edit service' : 'Add service'}</p>
             {formError && <p className="text-sm" style={{ color: 'var(--danger)' }}>{formError}</p>}
             <Field label="Service name">
@@ -617,9 +701,54 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
         </div>
       )}
 
+      {staffFor && (
+        <div className="fixed inset-0 z-40 flex items-start sm:items-center justify-center px-2 pt-2 pb-2 sm:p-4" style={{ background: 'rgba(10,10,10,0.35)' }}>
+          <div className="w-full max-w-md max-h-[calc(100dvh-1rem-env(safe-area-inset-bottom,0px))] overflow-y-auto rounded-2xl p-4 sm:p-5 space-y-3" style={{ background: 'var(--card-bg)' }}>
+            <p className="text-[16px] font-semibold text-fg">Add staff</p>
+            <p className="text-[13px] text-fg-muted">{staffFor.name} needs at least 1 staff member.</p>
+            {staffError && <p className="text-sm" style={{ color: 'var(--danger)' }}>{staffError}</p>}
+            {(staff || []).length === 0 ? (
+              <p className="text-sm text-fg-muted">No staff yet. Add people on Staff & Commission first.</p>
+            ) : (
+              <div className="rounded-2xl overflow-hidden" style={{ border: '1px solid var(--border)' }}>
+                {(staff || []).map(person => {
+                  const assigned = staffHasService(person, staffFor.id)
+                  const allowed = staffCanTake(person, staffFor)
+                  const busy = staffSaving === String(person.userId)
+                  return (
+                    <button
+                      key={person.userId}
+                      type="button"
+                      disabled={!allowed || Boolean(staffSaving)}
+                      onClick={() => toggleStaffService(person, staffFor)}
+                      className="w-full flex items-center justify-between gap-3 px-3 py-2.5 text-left"
+                      style={{ borderBottom: '1px solid var(--border)', opacity: allowed ? 1 : 0.55 }}
+                    >
+                      <span>
+                        <span className="block text-[13px] font-medium text-fg">{person.fullName}</span>
+                        <span className="block text-[12px] text-fg-muted">
+                          {person.clientAudience === 'women' ? 'Women' : person.clientAudience === 'men' ? 'Men' : 'Both'}
+                          {!allowed ? ' · Cannot take this service' : ''}
+                        </span>
+                      </span>
+                      <span className="text-[12px] font-medium" style={{ color: assigned ? 'var(--text-primary)' : 'var(--text-muted)' }}>
+                        {busy ? 'Saving…' : assigned ? 'Added' : 'Add'}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+            <button type="button" onClick={() => { setStaffFor(null); setStaffError('') }} className="btn-primary w-full px-3 py-2 rounded-xl text-sm">
+              Done
+            </button>
+          </div>
+        </div>
+      )}
+
       {categoryOpen && (
         <div className="fixed inset-0 z-40 flex items-start sm:items-center justify-center px-2 pt-2 pb-2 sm:p-4" style={{ background: 'rgba(10,10,10,0.35)' }}>
-          <form onSubmit={saveCategory} className="w-full max-w-md max-h-[calc(100dvh-1rem)] overflow-y-auto rounded-2xl p-4 sm:p-5 space-y-3" style={{ background: 'var(--card-bg)' }}>
+          <form onSubmit={saveCategory} className="w-full max-w-md max-h-[calc(100dvh-1rem-env(safe-area-inset-bottom,0px))] overflow-y-auto rounded-2xl p-4 sm:p-5 space-y-3" style={{ background: 'var(--card-bg)' }}>
             <p className="text-[16px] font-semibold text-fg">Add category</p>
             {formError && <p className="text-sm" style={{ color: 'var(--danger)' }}>{formError}</p>}
             <Field label="Category name">

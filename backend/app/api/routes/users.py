@@ -24,7 +24,7 @@ from app.services.audit import audit
 from app.services.ids import allocate_user_hex, ensure_full_user_hex, normalize_hex_query, role_kind
 from app.services.phones import apply_owner_phone_to_salons
 from app.services.salon_reset import reset_salon_setup, salon_has_super_admin
-from app.services.staff_skills import ensure_salon_services_have_staff, grant_setup_skills_for_salon_id
+from app.services.staff_skills import grant_setup_skills_for_salon_id
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -447,10 +447,6 @@ async def create_user(body: UserCreateIn, actor: CurrentUser, request: Request, 
         await db.flush()
         if onboarding:
             await grant_setup_skills_for_salon_id(db, salon_ids[0])
-        for salon_id in salon_ids:
-            salon = await db.get(Salon, salon_id)
-            if salon is not None:
-                await ensure_salon_services_have_staff(db, salon)
     if role == Role.super_admin:
         await apply_owner_phone_to_salons(db, salon_ids, user.phone)
     raw = await tokens.issue_one_time_token(db, user, TokenPurpose.invite) if send_invite else None

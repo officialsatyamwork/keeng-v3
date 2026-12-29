@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { Clock, Copy, Download, ExternalLink, FileText, Image, ImagePlus, Pencil } from 'lucide-react'
+import { Clock, Copy, Download, ExternalLink, FileText, Image, ImagePlus, Pencil, X } from 'lucide-react'
 import { get, patch, post } from '../../lib/api'
 import CatalogueSetup from '../../components/catalogue/CatalogueSetup'
 import { CATALOGUE_BACKGROUNDS, catalogueBackground } from '../../data/catalogueBackgrounds'
@@ -21,6 +21,99 @@ const chartTip = {
   border: '1px solid var(--border)',
   borderRadius: 12,
   fontSize: 12,
+}
+
+function shareTargets(url, title) {
+  const encoded = encodeURIComponent(url)
+  const text = encodeURIComponent(`${title} ${url}`.trim())
+  return [
+    { id: 'whatsapp', label: 'WhatsApp', href: `https://wa.me/?text=${text}`, background: '#25D366', icon: 'whatsapp' },
+    { id: 'facebook', label: 'Facebook', href: `https://www.facebook.com/sharer/sharer.php?u=${encoded}`, background: '#1877F2', icon: 'facebook' },
+    { id: 'x', label: 'X', href: `https://twitter.com/intent/tweet?url=${encoded}&text=${encodeURIComponent(title)}`, background: '#111111', icon: 'x' },
+    { id: 'messages', label: 'Messages', href: `sms:?body=${text}`, background: '#3B82F6', icon: 'messages' },
+    { id: 'email', label: 'Email', href: `mailto:?subject=${encodeURIComponent(title)}&body=${text}`, background: '#6B7280', icon: 'email' },
+  ]
+}
+
+function ShareMark({ kind }) {
+  if (kind === 'whatsapp') {
+    return (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M12.04 2C6.5 2 2 6.37 2 11.76c0 1.72.46 3.4 1.34 4.88L2 22l5.52-1.44a10.2 10.2 0 0 0 4.52 1.08h.01C17.5 21.64 22 17.27 22 11.88 22 6.5 17.5 2 12.04 2Zm5.9 14.2c-.25.7-1.45 1.28-2.02 1.36-.52.07-1.18.1-1.9-.12-.44-.13-1-.32-1.72-.63-3.03-1.31-5-4.37-5.16-4.57-.15-.2-1.26-1.67-1.26-3.19 0-1.51.8-2.26 1.08-2.57.28-.3.61-.38.82-.38h.59c.19 0 .44-.07.69.53.25.6.86 2.08.93 2.23.08.15.13.33.02.53-.1.2-.16.33-.31.5-.16.18-.33.4-.47.53-.16.15-.32.32-.14.62.19.3.83 1.37 1.78 2.22 1.23 1.1 2.26 1.44 2.58 1.6.32.16.5.13.69-.08.19-.2.8-.93 1.01-1.25.21-.32.43-.27.72-.16.3.1 1.87.88 2.19 1.04.32.16.53.24.61.37.08.14.08.78-.17 1.48Z" />
+      </svg>
+    )
+  }
+  if (kind === 'facebook') {
+    return (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M14.5 8.5V6.8c0-.7.5-1.3 1.3-1.3H17V3h-2.2C12.6 3 11 4.6 11 6.8v1.7H9v2.7h2V21h3.5v-9.8h2.3l.4-2.7h-2.7Z" />
+      </svg>
+    )
+  }
+  if (kind === 'x') {
+    return (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M18.9 2H22l-6.8 7.77L23.2 22h-6.5l-5.1-6.66L5.8 22H2.7l7.27-8.3L1 2h6.66l4.6 6.1L18.9 2Zm-1.14 18.06h1.8L6.33 3.84H4.4l13.36 16.22Z" />
+      </svg>
+    )
+  }
+  if (kind === 'messages') {
+    return (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+        <path d="M21 12a8 8 0 0 1-8 8H7l-4 3V12a8 8 0 1 1 18 0Z" />
+      </svg>
+    )
+  }
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <path d="m3 7 9 6 9-6" />
+    </svg>
+  )
+}
+
+function CatalogueShareSheet({ url, title, copied, onCopy, onClose }) {
+  return createPortal(
+    <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.45)' }} onClick={onClose}>
+      <div
+        className="w-full max-w-md rounded-2xl p-4"
+        style={{ background: 'var(--panel)', border: '1px solid var(--border)' }}
+        onClick={e => e.stopPropagation()}
+        role="dialog"
+        aria-label="Share catalogue"
+      >
+        <div className="flex items-center justify-between mb-4">
+          <p className="text-[16px] font-semibold text-fg">Share</p>
+          <button type="button" onClick={onClose} className="w-8 h-8 rounded-full inline-flex items-center justify-center" style={{ color: 'var(--text-secondary)' }} aria-label="Close share">
+            <X size={16} />
+          </button>
+        </div>
+        <div className="flex gap-3 overflow-x-auto pb-1">
+          {shareTargets(url, title).map(item => (
+            <a
+              key={item.id}
+              href={item.href}
+              target="_blank"
+              rel="noreferrer"
+              className="flex flex-col items-center gap-1.5 min-w-[64px]"
+            >
+              <span className="w-12 h-12 rounded-full inline-flex items-center justify-center text-white" style={{ background: item.background }}>
+                <ShareMark kind={item.icon} />
+              </span>
+              <span className="text-[11px] text-fg-2">{item.label}</span>
+            </a>
+          ))}
+        </div>
+        <div className="mt-4 flex items-center gap-2 rounded-xl px-3 py-2" style={{ background: 'var(--bg-2)', border: '1px solid var(--border)' }}>
+          <p className="min-w-0 flex-1 text-[12px] text-fg truncate">{url}</p>
+          <button type="button" onClick={onCopy} className="btn-ghost px-3 py-1.5 rounded-lg text-[12px] inline-flex items-center gap-1.5 flex-shrink-0">
+            <Copy size={13} /> {copied ? 'Copied' : 'Copy'}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  )
 }
 
 const MAX_LOGO_BYTES = 1_500_000
@@ -251,6 +344,7 @@ export default function ServicesPage() {
   const openUrl = catalogueOpenUrl(salon?.slug)
   const [qr, setQr] = useState('')
   const [copied, setCopied] = useState(false)
+  const [shareOpen, setShareOpen] = useState(false)
   const [downloading, setDownloading] = useState(false)
   const [reportOpen, setReportOpen] = useState(false)
   const [reportDays, setReportDays] = useState(30)
@@ -345,7 +439,6 @@ export default function ServicesPage() {
 
   return (
     <div className="space-y-4">
-      <p className="text-[13px] text-fg-muted">Salon services use 5% GST. Each price can include GST or exclude GST. Including GST is the default.</p>
       {publicUrl && (
         <div className="rounded-2xl p-4 flex flex-wrap items-center gap-4" style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}>
           {qr ? <img src={qr} alt="Customer catalogue QR" className="w-[84px] h-[84px] rounded-xl" /> : <div className="w-[84px] h-[84px] rounded-xl" style={{ background: 'var(--surface)' }} />}
@@ -356,15 +449,15 @@ export default function ServicesPage() {
               <button
                 type="button"
                 className="btn-ghost px-3 py-1.5 rounded-lg text-[12px] inline-flex items-center gap-1.5"
-                onClick={async () => {
-                  try {
-                    await navigator.clipboard.writeText(publicUrl)
-                    setCopied(true)
-                    setTimeout(() => setCopied(false), 1500)
-                  } catch { /* clipboard may be blocked */ }
-                }}
+                onClick={() => setShareOpen(true)}
               >
-                <Copy size={13} /> {copied ? 'Copied' : 'Copy link'}
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                  <circle cx="18" cy="5" r="3" />
+                  <circle cx="6" cy="12" r="3" />
+                  <circle cx="18" cy="19" r="3" />
+                  <path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4" />
+                </svg>
+                Share
               </button>
               <button
                 type="button"
@@ -617,6 +710,21 @@ export default function ServicesPage() {
           </div>
         </div>,
         document.body,
+      )}
+      {shareOpen && publicUrl && (
+        <CatalogueShareSheet
+          url={publicUrl}
+          title={salon?.name ? `${salon.name} catalogue` : 'Salon catalogue'}
+          copied={copied}
+          onClose={() => setShareOpen(false)}
+          onCopy={async () => {
+            try {
+              await navigator.clipboard.writeText(publicUrl)
+              setCopied(true)
+              setTimeout(() => setCopied(false), 1500)
+            } catch { /* clipboard may be blocked */ }
+          }}
+        />
       )}
     </div>
   )
