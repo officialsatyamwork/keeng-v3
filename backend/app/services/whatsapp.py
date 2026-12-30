@@ -22,7 +22,8 @@ The webhook (topic message.sender.user, message.status.updated, contact.created)
 is documented at
 https://aisensy.stoplight.io/docs/project-api/56ea5a8f1cc9a-project-webhook
 
-The approved booking_confirmation template goes through SandeshAI when SANDESH_API_KEY is set.
+The approved booking_template goes through SandeshAI when SANDESH_API_KEY is set.
+Paid invoices use the payment_invoice document template. Feedback is not sent through SandeshAI.
 Other transactional kinds stay on the existing WhatsApp backend until those templates are approved.
 Offer, winback, and birthday campaigns stay on the log until marketing is connected.
 WHATSAPP_BACKEND=console stores the text in whatsapp_messages and does not call a provider.
@@ -290,7 +291,7 @@ TRANSACTIONAL = frozenset({"confirmation", "reminder", "reschedule", "invoice", 
 def _sandesh_campaign(kind: str) -> str:
     settings = get_settings()
     if kind == "confirmation":
-        return (settings.sandesh_booking_campaign or "booking_confirmation").strip()
+        return (settings.sandesh_booking_campaign or "booking_template").strip()
     named = (settings.sandesh_campaign or "").strip()
     return named or kind
 
@@ -496,7 +497,7 @@ async def _deliver_sandesh(
     variables = [_clean(part) for part in params]
     if kind == "confirmation" and len(variables) != 6:
         row.status = "failed"
-        row.error = "booking_confirmation needs 6 template variables"
+        row.error = "booking_template needs 6 template variables"
         log.warning("sandesh %s failed: %s", kind, row.error)
         return row
     payload = {
@@ -579,6 +580,9 @@ async def deliver(
             params=params,
             contact_name=customer.full_name if customer else "Customer",
         )
+    if settings.sandesh_api_key and kind == "feedback":
+        log.info("sandesh feedback skipped; service_completed_feedback is not enabled")
+        return row
     mode = delivery_mode(messaging)
     if mode == "sandesh" or mode == "log":
         log.info("whatsapp %s to %s: %s", kind, local, body.replace("\n", " | "))
@@ -755,7 +759,7 @@ async def notify_confirmed(
     salon: Salon,
     staff: User | None = None,
 ) -> None:
-    """Send booking_confirmation after a manager or owner confirms. Never raises to the caller."""
+    """Send booking_template after a manager or owner confirms. Never raises to the caller."""
     try:
         from app.services.hours import salon_zone
 
@@ -788,11 +792,11 @@ async def notify_confirmed(
                 f"for {date_label} at {time_label}. Service: {service_name}. Staff: {staff_name}."
             ),
             params=[
-                customer.full_name,
                 salon.name,
+                customer.full_name,
+                service_name,
                 date_label,
                 time_label,
-                service_name,
                 staff_name,
             ],
         )
@@ -1591,7 +1595,7 @@ async def _due_birthdays(db: AsyncSession, salon: Salon, messaging: SalonMessagi
 
 def webhook_url(request_base: str) -> str:
     settings = get_settings()
-    base = (settings.public_api_url or request_base).rstrip("/")
+    base = settings.public_api_origin(request_base)
     path = "whatsapp" if settings.whatsapp_backend == "meta" else "aisensy"
     return f"{base}{settings.api_prefix}/webhooks/{path}"
 

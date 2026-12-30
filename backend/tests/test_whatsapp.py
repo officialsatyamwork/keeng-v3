@@ -425,7 +425,7 @@ async def test_sandesh_booking_confirmation_payload_and_failure(client, monkeypa
         lambda: Settings(
             jwt_secret="production-secret-key-must-be-32-chars-min",
             sandesh_api_key="test-sandesh-key",
-            sandesh_booking_campaign="booking_confirmation",
+            sandesh_booking_campaign="booking_template",
         ),
     )
 
@@ -437,14 +437,14 @@ async def test_sandesh_booking_confirmation_payload_and_failure(client, monkeypa
     assert confirmed.status_code == 200, confirmed.text
     assert confirmed.json()["status"] == "confirmed"
     assert sent["url"].endswith("/whatsapp/campaign/api/")
-    assert sent["json"]["campaignName"] == "booking_confirmation"
+    assert sent["json"]["campaignName"] == "booking_template"
     assert sent["json"]["whatsappNumber"] == "919001110191"
     assert sent["json"]["templateVariables"] == [
-        "Asha Rao",
         "Sandesh Salon",
+        "Asha Rao",
+        "Haircut",
         "15 Jun 2027",
         "11:00 AM",
-        "Haircut",
         staff["user"]["fullName"],
     ]
     listed = await client.get(f"{API}/whatsapp/messages?salonId={salon_id}", headers=auth(owner["accessToken"]))

@@ -35,6 +35,7 @@ docker compose exec api python -m app.scripts.bootstrap_platform   # first time 
 CORS_ORIGINS=https://manage.keeng.app,https://keeng.app
 FRONTEND_URL=https://manage.keeng.app
 PUBLIC_URL=https://keeng.app
+PUBLIC_API_URL=https://manage.keeng.app
 REFRESH_COOKIE_SECURE=true
 REFRESH_COOKIE_SAMESITE=lax
 # Leave blank for a host-only cookie on manage.keeng.app.
@@ -43,6 +44,7 @@ REFRESH_COOKIE_DOMAIN=
 
 - **CORS** allows the desk origin, the public apex, and salon catalogue subdomains.
 - Invite / email links use `https://manage.keeng.app`.
+- Invoice PDF links and WhatsApp webhooks use `https://manage.keeng.app`, not localhost.
 - Customer catalogue links use `https://salon-name.keeng.app/catalogue`.
 - Leave `REFRESH_COOKIE_DOMAIN` empty unless every desk host shares one parent domain. A mismatched domain makes `/api/v1/auth/refresh` return 401.
 

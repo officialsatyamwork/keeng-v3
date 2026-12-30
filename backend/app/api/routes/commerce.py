@@ -101,6 +101,12 @@ async def _whatsapp_fields(db: DB, invoice_id: uuid.UUID) -> dict:
     }
 
 
+async def _send_paid_invoice_whatsapp(db: DB, invoice: Invoice, request: Request) -> None:
+    from app.services.invoice_whatsapp import send_after_payment
+
+    await send_after_payment(db, invoice, str(request.base_url))
+
+
 def _report_pay(name: str, paid, pay_labels: dict) -> ReportPay:
     rows = [
         row for row in paid
@@ -790,7 +796,7 @@ async def list_invoices(user: CurrentUser, db: DB, salon_id: uuid.UUID = Query(a
 
 
 @router.post("/invoices", response_model=InvoiceOut, status_code=201)
-async def create_invoice(body: InvoiceIn, user: CurrentUser, db: DB) -> InvoiceOut:
+async def create_invoice(body: InvoiceIn, user: CurrentUser, db: DB, request: Request) -> InvoiceOut:
     require_role(user, *BILLING)
     _assert_discount_allowed(user, body.discount_percent, body.discount_amount)
     if body.pay_now and body.pay_method is None:
@@ -952,6 +958,7 @@ async def create_invoice(body: InvoiceIn, user: CurrentUser, db: DB) -> InvoiceO
         await _mark_paid(
             db, invoice, body.pay_method, body.redeem_points, body.wallet_amount, body.package_sessions, body.bonus_amount
         )
+        await _send_paid_invoice_whatsapp(db, invoice, request)
     return await _invoice_out(db, invoice)
 
 
@@ -972,7 +979,7 @@ async def my_bills(user: CurrentUser, db: DB) -> list[InvoiceOut]:
 
 
 @router.post("/me/bills/{invoice_id}/pay", response_model=InvoiceOut)
-async def pay_my_bill(invoice_id: uuid.UUID, body: PayInvoiceIn, user: CurrentUser, db: DB) -> InvoiceOut:
+async def pay_my_bill(invoice_id: uuid.UUID, body: PayInvoiceIn, user: CurrentUser, db: DB, request: Request) -> InvoiceOut:
     """The customer records UPI or card. Cash is still taken at the desk."""
     require_role(user, Role.customer)
     if body.pay_method == "cash":
@@ -987,11 +994,12 @@ async def pay_my_bill(invoice_id: uuid.UUID, body: PayInvoiceIn, user: CurrentUs
     await _mark_paid(
         db, invoice, body.pay_method, body.redeem_points, body.wallet_amount, body.package_sessions, body.bonus_amount
     )
+    await _send_paid_invoice_whatsapp(db, invoice, request)
     return await _invoice_out(db, invoice)
 
 
 @router.post("/invoices/{invoice_id}/pay", response_model=InvoiceOut)
-async def pay_invoice(invoice_id: uuid.UUID, body: PayInvoiceIn, user: CurrentUser, db: DB) -> InvoiceOut:
+async def pay_invoice(invoice_id: uuid.UUID, body: PayInvoiceIn, user: CurrentUser, db: DB, request: Request) -> InvoiceOut:
     require_role(user, *BILLING)
     invoice = await db.scalar(select(Invoice).where(Invoice.id == invoice_id).with_for_update())
     if invoice is None:
@@ -1002,6 +1010,7 @@ async def pay_invoice(invoice_id: uuid.UUID, body: PayInvoiceIn, user: CurrentUs
     await _mark_paid(
         db, invoice, body.pay_method, body.redeem_points, body.wallet_amount, body.package_sessions, body.bonus_amount
     )
+    await _send_paid_invoice_whatsapp(db, invoice, request)
     return await _invoice_out(db, invoice)
 
 

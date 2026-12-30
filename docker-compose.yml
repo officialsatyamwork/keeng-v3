@@ -49,8 +49,11 @@ services:
       # Transactional WhatsApp (booking, reminder, bill). Blank keeps messages in the log.
       SANDESH_API_KEY: ${SANDESH_API_KEY:-}
       SANDESH_BASE_URL: ${SANDESH_BASE_URL:-https://api.sandeshai.com}
+      SANDESH_BOOKING_CAMPAIGN: ${SANDESH_BOOKING_CAMPAIGN:-booking_template}
+      SANDESH_INVOICE_CAMPAIGN: ${SANDESH_INVOICE_CAMPAIGN:-payment_invoice}
       SANDESH_CAMPAIGN: ${SANDESH_CAMPAIGN:-}
-      PUBLIC_API_URL: ${PUBLIC_API_URL:-}
+      # Sandesh must fetch invoice PDFs from the public desk host, not localhost.
+      PUBLIC_API_URL: ${PUBLIC_API_URL:-https://manage.keeng.app}
       META_ACCESS_TOKEN: ${META_ACCESS_TOKEN:-}
       META_PHONE_NUMBER_ID: ${META_PHONE_NUMBER_ID:-}
       META_WABA_ID: ${META_WABA_ID:-}

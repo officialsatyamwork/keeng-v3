@@ -75,7 +75,7 @@ def _fake_sandesh(monkeypatch, sent: dict):
         lambda: Settings(
             jwt_secret="production-secret-key-must-be-32-chars-min",
             sandesh_api_key="test-sandesh-key",
-            sandesh_invoice_campaign="payment_invoice_receipt",
+            sandesh_invoice_campaign="payment_invoice",
         ),
     )
 
@@ -93,6 +93,40 @@ async def test_whatsapp_invoice_waits_for_payment(client):
     assert saved["whatsappStatus"] is None
 
 
+async def test_whatsapp_invoice_sends_after_payment_with_real_pdf(client, monkeypatch):
+    _owner, token, salon_id, bill = await _paid_bill(
+        client, "invoice-pay-send@example.com", "Invoice Pay Salon", pay_now=False
+    )
+    sent = {}
+    _fake_sandesh(monkeypatch, sent)
+    paid = await client.post(
+        f"{API}/invoices/{bill['id']}/pay",
+        headers=auth(token),
+        json={"payMethod": "upi"},
+    )
+    assert paid.status_code == 200, paid.text
+    assert paid.json()["status"] == "paid"
+    assert paid.json()["whatsappStatus"] == "sent"
+    assert paid.json()["whatsappMessageId"] == "wamid-invoice-1"
+    assert sent["json"]["campaignName"] == "payment_invoice"
+    assert sent["json"]["templateVariables"] == [
+        "Invoice Pay Salon",
+        "Meera Shah",
+        f"{bill['total']:,.2f}",
+        bill["number"],
+    ]
+    media = sent["json"]["media"]
+    path = media.split("/api/v1", 1)[1]
+    pdf = await client.get(f"{API}{path}")
+    assert pdf.status_code == 200, pdf.text
+    assert pdf.content.startswith(b"%PDF")
+    assert bill["number"].encode() in pdf.content
+    assert b"Meera Shah" in pdf.content
+    listed = await client.get(f"{API}/invoices?salonId={salon_id}", headers=auth(token))
+    saved = next(row for row in listed.json() if row["id"] == bill["id"])
+    assert saved["whatsappStatus"] == "sent"
+
+
 async def test_whatsapp_invoice_sends_pdf_template_and_blocks_duplicate(client, monkeypatch):
     _owner, token, salon_id, bill = await _paid_bill(client, "invoice-send@example.com", "Invoice Send Salon")
     sent = {}
@@ -105,12 +139,12 @@ async def test_whatsapp_invoice_sends_pdf_template_and_blocks_duplicate(client, 
     assert body["status"] == "sent"
     assert body["messageId"] == "wamid-invoice-1"
     assert body["phone"] == "9001110199"
-    assert sent["json"]["campaignName"] == "payment_invoice_receipt"
+    assert sent["json"]["campaignName"] == "payment_invoice"
     assert sent["json"]["whatsappNumber"] == "919001110199"
     assert sent["json"]["templateVariables"] == [
-        "Meera Shah",
         "Invoice Send Salon",
-        f"Rs {unpaid_total:,.2f}",
+        "Meera Shah",
+        f"{unpaid_total:,.2f}",
         bill["number"],
     ]
     assert "/public/invoice-pdf/" in sent["json"]["media"]

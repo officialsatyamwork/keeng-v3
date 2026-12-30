@@ -50,18 +50,19 @@ def public_pdf_url(invoice_id: uuid.UUID, request_base: str) -> str:
     settings = get_settings()
     expires = int(time.time()) + PDF_TTL_SECONDS
     token = pdf_token(invoice_id, expires)
-    base = (settings.public_api_url or request_base).rstrip("/")
+    base = settings.public_api_origin(request_base)
     return f"{base}{settings.api_prefix}/public/invoice-pdf/{invoice_id}?exp={expires}&token={token}"
 
 
 def _amount(invoice: Invoice) -> str:
-    return f"Rs {float(invoice.total or 0):,.2f}"
+    # payment_invoice already prints ₹ before {{3}}.
+    return f"{float(invoice.total or 0):,.2f}"
 
 
 def template_variables(customer: Customer, salon: Salon, invoice: Invoice) -> list[str]:
     return [
-        customer.full_name,
         salon.name,
+        customer.full_name,
         _amount(invoice),
         invoice.number,
     ]
@@ -130,7 +131,7 @@ async def _deliver_sandesh_invoice(
     media_url: str,
 ) -> tuple[str, str | None, str | None]:
     settings = get_settings()
-    campaign = (settings.sandesh_invoice_campaign or "payment_invoice_receipt").strip()
+    campaign = (settings.sandesh_invoice_campaign or "payment_invoice").strip()
     payload = {
         "apiKey": settings.sandesh_api_key,
         "campaignName": campaign,
@@ -202,7 +203,7 @@ async def _deliver_meta_invoice(
         "to": e164(phone),
         "type": "template",
         "template": {
-            "name": "payment_invoice_receipt",
+            "name": "payment_invoice",
             "language": {"code": settings.meta_template_language or "en"},
             "components": [
                 {"type": "header", "parameters": [{"type": "document", "document": document}]},
@@ -318,3 +319,29 @@ async def send_invoice_whatsapp(
         row.sent_at = None
     await db.flush()
     return row
+
+
+def provider_ready() -> bool:
+    settings = get_settings()
+    if settings.sandesh_api_key:
+        return True
+    return (
+        settings.whatsapp_backend == "meta"
+        and bool(settings.meta_access_token and settings.meta_phone_number_id)
+    )
+
+
+async def send_after_payment(db: AsyncSession, invoice: Invoice, request_base: str) -> InvoiceWhatsApp | None:
+    """Send the paid invoice once. Payment stays recorded if WhatsApp fails."""
+    if invoice.status != InvoiceStatus.paid or not provider_ready():
+        return None
+    try:
+        existing = await load_send(db, invoice.id)
+        if existing and existing.status in SENT | {"sending"}:
+            return existing
+        return await send_invoice_whatsapp(db, invoice=invoice, request_base=request_base, resend=False)
+    except Conflict:
+        return await load_send(db, invoice.id)
+    except Exception:
+        log.exception("whatsapp invoice after payment failed")
+        return await load_send(db, invoice.id)

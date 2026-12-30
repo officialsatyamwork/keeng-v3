@@ -63,10 +63,10 @@ class Settings(BaseSettings):
     sandesh_base_url: str = "https://api.sandeshai.com"
     # One campaign for every transactional message. Blank uses the message kind as the campaign name.
     sandesh_campaign: str | None = None
-    # Active Sandesh API campaign for the approved booking_confirmation template.
-    sandesh_booking_campaign: str = "booking_confirmation"
-    # Active Sandesh API campaign for the approved payment_invoice_receipt template.
-    sandesh_invoice_campaign: str = "payment_invoice_receipt"
+    # Active Sandesh API campaign for the approved booking_template template.
+    sandesh_booking_campaign: str = "booking_template"
+    # Active Sandesh API campaign for the approved payment_invoice document template.
+    sandesh_invoice_campaign: str = "payment_invoice"
     aisensy_base_url: str = "https://apis.aisensy.com/project-apis/v1"
     aisensy_project_id: str | None = None
     aisensy_api_password: str | None = None
@@ -126,9 +126,9 @@ class Settings(BaseSettings):
             if info.field_name == "sandesh_base_url":
                 return "https://api.sandeshai.com"
             if info.field_name == "sandesh_booking_campaign":
-                return "booking_confirmation"
+                return "booking_template"
             if info.field_name == "sandesh_invoice_campaign":
-                return "payment_invoice_receipt"
+                return "payment_invoice"
             return None
         return v
 
@@ -161,6 +161,24 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.environment == "production"
+
+    def public_api_origin(self, request_base: str | None = None) -> str:
+        """Public origin Sandesh and webhooks can fetch. Production never uses localhost."""
+        configured = (self.public_api_url or "").strip().rstrip("/")
+        candidate = configured or (request_base or "").strip().rstrip("/")
+        if self.environment == "production":
+            lowered = candidate.lower()
+            private = (
+                not candidate
+                or "localhost" in lowered
+                or "127.0.0.1" in lowered
+                or "://api:" in lowered
+                or lowered.startswith("http://")
+            )
+            if private or "keeng.app" not in lowered:
+                return "https://manage.keeng.app"
+            return candidate
+        return candidate or "http://localhost:8000"
 
 
 @lru_cache
