@@ -72,11 +72,15 @@ def invoice_pdf(
     def rule(y: float) -> None:
         commands.append(f"0.6 w 48 {y:.1f} m 547 {y:.1f} l S")
 
-    y = 800
-    text(48, y, 16, salon.name or "Salon", bold=True)
-    y -= 18
-    if salon.address:
-        text(48, y, 10, salon.address)
+    commands.append("0 0 0 rg")
+    commands.append("0 792 595 50 re f")
+    commands.append("1 1 1 rg")
+    text(48, 812, 18, salon.name or "Salon", bold=True)
+    commands.append("0 0 0 rg")
+    y = 772
+    place = ", ".join(part for part in (salon.address, getattr(salon, "city", None)) if part)
+    if place:
+        text(48, y, 10, place)
         y -= 14
     if salon.phone:
         text(48, y, 10, f"Phone {salon.phone}")
@@ -84,7 +88,7 @@ def invoice_pdf(
     y -= 6
     rule(y)
     y -= 22
-    text(48, y, 13, "GST INVOICE", bold=True)
+    text(48, y, 13, "INVOICE", bold=True)
     text(360, y, 11, invoice.number or "Bill", bold=True)
     y -= 16
     text(48, y, 10, stamp)
@@ -144,7 +148,7 @@ def invoice_pdf(
     y -= 14
     text(48, y, 10, f"Payment status: {status}")
     y -= 28
-    text(48, y, 10, "Thank you. Powered by Keeng")
+    text(48, y, 10, f"Thank you for visiting {salon.name or 'Salon'}")
 
     stream = "\n".join(commands).encode("latin-1", "replace")
     objects = [

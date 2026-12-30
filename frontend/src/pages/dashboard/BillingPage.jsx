@@ -142,69 +142,108 @@ function escapeHtml(value) {
 }
 
 /** Build receipt HTML, then print via a hidden iframe (no new tab). */
+function salonPlace(salon = {}) {
+  return [salon.address, salon.city].filter(Boolean).join(', ')
+}
+
+function invoiceWhen(bill) {
+  const raw = bill?.paidAt || bill?.createdAt
+  const date = raw ? new Date(raw) : new Date()
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleString('en-IN', {
+    day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
+  })
+}
+
 function printBillReceipt(bill, salon = {}) {
   if (!bill) return false
+  const salonName = salon.name || 'Salon'
   const lines = bill.lines || []
   const rows = lines.map(line => {
     const qty = Number(line.qty || 1)
     const amount = listedFromSavedLine(line)
     return `<tr>
-      <td>${escapeHtml(line.name)}${qty > 1 ? ` × ${qty}` : ''}</td>
-      <td style="text-align:right">${escapeHtml(inrExact.format(amount))}</td>
+      <td>
+        <strong>${escapeHtml(line.name)}</strong>
+        ${line.staffName ? `<div class="muted">${escapeHtml(line.staffName)}</div>` : ''}
+      </td>
+      <td class="num">${qty}</td>
+      <td class="num">${escapeHtml(inrExact.format(amount))}</td>
     </tr>`
   }).join('')
   const status = bill.status || 'saved'
-  const method = bill.payMethod ? ` · ${bill.payMethod}` : ''
+  const method = bill.payMethod || ''
   const split = walletSplit(bill)
   const hideGst = pricesIncludeGst(lines)
-  const when = new Date().toLocaleString('en-IN', {
-    day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
-  })
+  const when = invoiceWhen(bill)
+  const place = salonPlace(salon)
   const html = `<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>${escapeHtml(bill.number || 'Bill')}</title>
+<html><head><meta charset="utf-8"><title>${escapeHtml(salonName)} · ${escapeHtml(bill.number || 'Bill')}</title>
 <style>
   * { box-sizing: border-box; }
-  body { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; margin: 0; padding: 16px; color: #111; }
-  .wrap { max-width: 320px; margin: 0 auto; }
-  h1 { font-size: 16px; margin: 0 0 4px; text-align: center; }
-  .meta { font-size: 11px; color: #444; text-align: center; margin: 0 0 12px; line-height: 1.4; }
-  table { width: 100%; border-collapse: collapse; font-size: 12px; }
-  td { padding: 4px 0; vertical-align: top; }
-  .rule { border-top: 1px dashed #999; margin: 10px 0; }
-  .total { font-size: 14px; font-weight: 700; }
-  .foot { font-size: 11px; text-align: center; color: #555; margin-top: 14px; }
+  body { font-family: Georgia, "Times New Roman", serif; margin: 0; padding: 28px; color: #111; background: #fff; }
+  .wrap { max-width: 720px; margin: 0 auto; }
+  .brand { display: flex; align-items: center; gap: 16px; padding-bottom: 18px; border-bottom: 2px solid #111; }
+  .logo { width: 64px; height: 64px; object-fit: cover; border-radius: 12px; border: 1px solid #ddd; }
+  .salon { font-size: 28px; line-height: 1.15; margin: 0; letter-spacing: -0.02em; }
+  .place { margin: 6px 0 0; font-family: ui-sans-serif, system-ui, sans-serif; font-size: 13px; color: #444; line-height: 1.45; }
+  .top { display: flex; justify-content: space-between; gap: 24px; margin: 22px 0 18px; font-family: ui-sans-serif, system-ui, sans-serif; }
+  .kicker { font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: #666; margin: 0 0 4px; }
+  .inv { font-size: 20px; font-weight: 700; margin: 0; }
+  .meta { font-size: 13px; color: #444; margin: 4px 0 0; line-height: 1.45; }
+  table { width: 100%; border-collapse: collapse; font-family: ui-sans-serif, system-ui, sans-serif; font-size: 13px; }
+  th { text-align: left; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #666; padding: 0 0 8px; border-bottom: 1px solid #ddd; }
+  td { padding: 10px 0; vertical-align: top; border-bottom: 1px solid #eee; }
+  .num { text-align: right; white-space: nowrap; width: 90px; }
+  .muted { color: #666; font-size: 12px; margin-top: 2px; }
+  .totals { width: 280px; margin: 16px 0 0 auto; }
+  .totals td { border: 0; padding: 5px 0; }
+  .total td { font-size: 16px; font-weight: 700; padding-top: 10px; border-top: 2px solid #111; }
+  .pay { margin-top: 22px; font-family: ui-sans-serif, system-ui, sans-serif; font-size: 13px; color: #333; }
+  .foot { margin-top: 28px; padding-top: 14px; border-top: 1px solid #ddd; text-align: center; font-size: 14px; }
   @media print { body { padding: 0; } }
 </style></head><body>
 <div class="wrap">
-  <h1>${escapeHtml(salon.name || 'Salon')}</h1>
-  <p class="meta">
-    ${salon.address ? `${escapeHtml(salon.address)}<br>` : ''}
-    ${salon.phone ? `Ph ${escapeHtml(salon.phone)}<br>` : ''}
-    GST invoice${bill.number ? ` · ${escapeHtml(bill.number)}` : ''}<br>
-    ${escapeHtml(when)}
-  </p>
-  <p class="meta" style="text-align:left;margin-bottom:8px">
-    Bill to: <strong>${escapeHtml(bill.customerName || 'Guest')}</strong>
-    ${bill.customerPhone ? `<br>${escapeHtml(bill.customerPhone)}` : ''}
-    ${bill.customerEmail ? `<br>${escapeHtml(bill.customerEmail)}` : ''}
-  </p>
-  <div class="rule"></div>
+  <div class="brand">
+    ${salon.logoUrl ? `<img class="logo" src="${escapeHtml(salon.logoUrl)}" alt="">` : ''}
+    <div>
+      <h1 class="salon">${escapeHtml(salonName)}</h1>
+      <p class="place">
+        ${place ? `${escapeHtml(place)}<br>` : ''}
+        ${salon.phone ? `Phone ${escapeHtml(salon.phone)}` : ''}
+      </p>
+    </div>
+  </div>
+  <div class="top">
+    <div>
+      <p class="kicker">Bill to</p>
+      <p class="inv">${escapeHtml(bill.customerName || 'Guest')}</p>
+      <p class="meta">
+        ${bill.customerPhone ? `${escapeHtml(bill.customerPhone)}<br>` : ''}
+        ${bill.customerEmail ? `${escapeHtml(bill.customerEmail)}` : ''}
+      </p>
+    </div>
+    <div style="text-align:right">
+      <p class="kicker">Invoice</p>
+      <p class="inv">${escapeHtml(bill.number || 'Draft')}</p>
+      <p class="meta">${escapeHtml(when)}<br>${escapeHtml(status)}${method ? ` · ${escapeHtml(method)}` : ''}</p>
+    </div>
+  </div>
   <table>
-    <tbody>${rows || '<tr><td colspan="2">No items</td></tr>'}</tbody>
+    <thead><tr><th>Service</th><th class="num">Qty</th><th class="num">Amount</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="3">No items</td></tr>'}</tbody>
   </table>
-  <div class="rule"></div>
-  <table>
-    <tr><td>Subtotal</td><td style="text-align:right">${escapeHtml(inrExact.format(Number(bill.subtotal || 0)))}</td></tr>
-    ${Number(bill.discount || 0) > 0 ? `<tr><td>${escapeHtml(discountLabel(shownDiscountPercent(bill, bill.subtotal, bill.discount)))}</td><td style="text-align:right">−${escapeHtml(inrExact.format(Number(bill.discount)))}</td></tr>` : ''}
-    ${hideGst ? '' : `<tr><td>CGST</td><td style="text-align:right">${escapeHtml(inrExact.format(money((Number(bill.gst || 0) / 2))))}</td></tr>
-    <tr><td>SGST</td><td style="text-align:right">${escapeHtml(inrExact.format(money((Number(bill.gst || 0) - money(Number(bill.gst || 0) / 2)))))}</td></tr>`}
-    <tr class="total"><td>Total</td><td style="text-align:right">${escapeHtml(inrExact.format(Number(bill.total || 0)))}</td></tr>
-    ${split.bonus > 0 ? `<tr><td>Wallet bonus</td><td style="text-align:right">−${escapeHtml(inr.format(split.bonus))}</td></tr>` : ''}
-    ${split.actual > 0 ? `<tr><td>Wallet actual amount</td><td style="text-align:right">−${escapeHtml(inr.format(split.actual))}</td></tr>` : ''}
+  <table class="totals">
+    <tr><td>Subtotal</td><td class="num">${escapeHtml(inrExact.format(Number(bill.subtotal || 0)))}</td></tr>
+    ${Number(bill.discount || 0) > 0 ? `<tr><td>${escapeHtml(discountLabel(shownDiscountPercent(bill, bill.subtotal, bill.discount)))}</td><td class="num">−${escapeHtml(inrExact.format(Number(bill.discount)))}</td></tr>` : ''}
+    ${hideGst ? '' : `<tr><td>CGST</td><td class="num">${escapeHtml(inrExact.format(money((Number(bill.gst || 0) / 2))))}</td></tr>
+    <tr><td>SGST</td><td class="num">${escapeHtml(inrExact.format(money((Number(bill.gst || 0) - money(Number(bill.gst || 0) / 2)))))}</td></tr>`}
+    <tr class="total"><td>Total</td><td class="num">${escapeHtml(inrExact.format(Number(bill.total || 0)))}</td></tr>
+    ${split.bonus > 0 ? `<tr><td>Wallet bonus</td><td class="num">−${escapeHtml(inr.format(split.bonus))}</td></tr>` : ''}
+    ${split.actual > 0 ? `<tr><td>Wallet actual amount</td><td class="num">−${escapeHtml(inr.format(split.actual))}</td></tr>` : ''}
   </table>
-  <div class="rule"></div>
-  <p class="meta" style="text-align:left">Status: ${escapeHtml(status)}${escapeHtml(method)}</p>
-  <p class="foot">Thank you · Powered by Keeng</p>
+  <p class="pay">Payment status: ${escapeHtml(status)}${method ? ` · ${escapeHtml(method)}` : ''}</p>
+  <p class="foot">Thank you for visiting ${escapeHtml(salonName)}</p>
 </div>
 </body></html>`
 
@@ -1273,6 +1312,7 @@ export default function BillingPage() {
     number: viewing?.number,
     customerName: customerLabel,
     customerPhone: picked?.phone || form.customerPhone || viewing?.customerPhone || '',
+    customerEmail: picked?.email || form.customerEmail || viewing?.customerEmail || '',
     lines: billLines.map(line => ({
       name: line.name,
       qty: line.qty,
@@ -1329,7 +1369,8 @@ export default function BillingPage() {
       <div className="space-y-3">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <p className="text-[15px] font-semibold text-fg">{title}</p>
+            <p className="text-[11px] uppercase tracking-[0.14em] text-fg-muted">{currentSalon.name || 'Salon'}</p>
+            <p className="text-[15px] font-semibold text-fg mt-0.5">{title}</p>
             {bill?.number && <p className="text-[12px] text-fg-muted mt-0.5">{bill.number} · {bill.status}</p>}
           </div>
         </div>
