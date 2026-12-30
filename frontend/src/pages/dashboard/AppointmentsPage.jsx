@@ -250,6 +250,27 @@ function staffFitsService(person, serviceId, gender) {
   const skills = person?.serviceIds || []
   return skills.some(skill => String(skill) === String(serviceId)) && staffServesClient(person, gender)
 }
+function groupVisitServices(services, staff, gender, homeOnly) {
+  const pool = (homeOnly ? (staff || []).filter(person => person.availableForHome) : (staff || []))
+  const groups = []
+  for (const service of services || []) {
+    const last = groups[groups.length - 1]
+    const nextIds = last ? [...last.serviceIds, service.id] : [service.id]
+    if (last && pool.some(person => staffFitsBooking(person, nextIds, gender))) {
+      last.services.push(service)
+      last.serviceIds.push(service.id)
+    } else {
+      groups.push({ services: [service], serviceIds: [service.id] })
+    }
+  }
+  return groups.map(group => ({
+    id: group.serviceIds.map(String).join(','),
+    services: group.services,
+    serviceIds: group.serviceIds,
+    minutes: group.services.reduce((sum, row) => sum + (row.durationMinutes || 0), 0),
+    label: group.services.map(row => row.name).join(', '),
+  }))
+}
 const isOpenVisit = row => !CLOSED_STATUSES.has(row.status)
 const matchesDayFilter = (row, filter) => {
   if (filter === 'today') return dayKey(row.startsAt) === localDay()
@@ -608,6 +629,10 @@ export default function AppointmentsPage() {
     customerGender: options.customers.find(row => String(row.id) === String(form.customerId))?.gender,
     services: selectedServices,
   })
+  const phoneDigits = String(form.customerPhone || '').replace(/\D/g, '')
+  const phoneMatch = !isCustomer && customerMode === 'new' && phoneDigits.length === 10
+    ? options.customers.find(row => String(row.phone || '').replace(/\D/g, '').slice(-10) === phoneDigits)
+    : null
   useEffect(() => {
     if (!form.staffUserId || form.staffUserId === 'any') return
     const person = options.staff.find(row => String(row.userId) === String(form.staffUserId))
@@ -620,8 +645,13 @@ export default function AppointmentsPage() {
   const multi = selectedServices.length > 1
   const covering = options.staff.some(person => staffFitsBooking(person, form.serviceIds, bookingGender) && (form.place !== 'home' || person.availableForHome))
   const splitVisit = multi && options.staff.length > 0 && !covering
-  const lineStaffKey = selectedServices.map(row => lineStaff[row.id] || 'any').join(',')
-  const parallelKey = selectedServices.map(row => (lineParallel[row.id] ? '1' : '0')).join(',')
+  const visitGroups = useMemo(
+    () => groupVisitServices(selectedServices, options.staff, bookingGender, form.place === 'home'),
+    [selectedServices, options.staff, bookingGender, form.place],
+  )
+  const groupForService = (serviceId) => visitGroups.find(group => group.serviceIds.some(id => String(id) === String(serviceId)))
+  const lineStaffKey = visitGroups.map(group => lineStaff[group.id] || 'any').join(',')
+  const parallelKey = visitGroups.map(group => (lineParallel[group.id] ? '1' : '0')).join(',')
   const totalMinutes = selectedServices.reduce((sum, s) => sum + (s.durationMinutes || 0), 0)
   const totalPayable = selectedServices.reduce((sum, s) => sum + linePayable(s), 0)
   const gstBreak = selectedServices.reduce((acc, row) => {
@@ -653,9 +683,17 @@ export default function AppointmentsPage() {
     })
     form.serviceIds.slice(1).forEach(id => params.append('alsoServiceId', id))
     if (splitVisit) {
-      selectedServices.forEach(row => params.append('lineStaffUserId', lineStaff[row.id] && lineStaff[row.id] !== 'any' ? lineStaff[row.id] : ''))
+      selectedServices.forEach(row => {
+        const group = groupForService(row.id)
+        const chosenId = group && lineStaff[group.id] && lineStaff[group.id] !== 'any' ? lineStaff[group.id] : ''
+        params.append('lineStaffUserId', chosenId)
+      })
       selectedServices.forEach((row, index) => {
-        if (index > 0 && lineParallel[row.id]) params.append('parallelIndex', String(index))
+        const group = groupForService(row.id)
+        const groupIndex = visitGroups.findIndex(item => item.id === group?.id)
+        if (index > 0 && groupIndex > 0 && String(group.serviceIds[0]) === String(row.id) && lineParallel[group.id]) {
+          params.append('parallelIndex', String(index))
+        }
       })
     } else if (form.staffUserId && form.staffUserId !== 'any') params.set('staffUserId', form.staffUserId)
     if (form.place === 'home') params.set('place', 'home')
@@ -687,7 +725,7 @@ export default function AppointmentsPage() {
         skipFullDay.current = false
       })
       .catch(err => setFormError(err.message))
-  }, [open, step, form.salonId, form.serviceIds, form.staffUserId, form.place, form.customerId, form.customerGender, slotDay, totalMinutes, slotTick, options.customers, selectedServices, splitVisit, lineStaffKey, parallelKey])
+  }, [open, step, form.salonId, form.serviceIds, form.staffUserId, form.place, form.customerId, form.customerGender, slotDay, totalMinutes, slotTick, options.customers, selectedServices, splitVisit, visitGroups, lineStaffKey, parallelKey])
 
   useEffect(() => {
     if (!open || step !== 2) return
@@ -727,25 +765,25 @@ export default function AppointmentsPage() {
     setFreeStaff(free)
     setLiveReady(true)
     if (splitVisit) {
-      const missing = selectedServices.find(service => {
-        const chosenId = lineStaff[service.id]
+      const missing = visitGroups.find(group => {
+        const chosenId = lineStaff[group.id]
         if (chosenId && chosenId !== 'any') {
           return !free.some(person => String(person.id) === String(chosenId))
         }
         return !free.some(person => {
           const staff = options.staff.find(row => String(row.userId) === String(person.id))
-          return staffFitsService(staff || person, service.id, gender)
+          return staffFitsBooking(staff || person, group.serviceIds, gender)
         })
       })
       if (missing) return free.length ? { busy: true } : null
       const first = free[0]
-      return { staffUserId: first.id, staffName: selectedServices.map(service => {
-        const chosenId = lineStaff[service.id]
+      return { staffUserId: first.id, staffName: visitGroups.map(group => {
+        const chosenId = lineStaff[group.id]
         const person = chosenId && chosenId !== 'any'
           ? free.find(row => String(row.id) === String(chosenId))
           : free.find(row => {
             const staff = options.staff.find(item => String(item.userId) === String(row.id))
-            return staffFitsService(staff || row, service.id, gender)
+            return staffFitsBooking(staff || row, group.serviceIds, gender)
           })
         return person?.name
       }).filter(Boolean).join(', ') }
@@ -762,9 +800,24 @@ export default function AppointmentsPage() {
   const fillCustomerNotes = () => {
     if (isCustomer || !form.customerId) return
     const person = options.customers.find(row => String(row.id) === String(form.customerId))
-    const notes = String(person?.notes || '').trim()
+    const notes = guestNote(person?.notes)
     if (!notes) return
     setForm(f => f.notes.trim() ? f : { ...f, notes })
+  }
+
+  const useExistingPhoneMatch = () => {
+    if (!phoneMatch) return
+    setCustomerMode('existing')
+    setForm(f => ({
+      ...f,
+      customerId: phoneMatch.id,
+      customerName: '',
+      customerPhone: '',
+      customerEmail: '',
+      customerGender: phoneMatch.gender || f.customerGender,
+      notes: guestNote(phoneMatch.notes) || f.notes,
+      staffUserId: 'any',
+    }))
   }
 
   const continueDetails = async () => {
@@ -813,12 +866,17 @@ export default function AppointmentsPage() {
         serviceIds: form.serviceIds,
         startsAt: bookKind === 'walk_in' ? new Date().toISOString() : new Date(chosen.startsAt).toISOString(),
         staffUserId: chosen.staffUserId,
-        lines: splitVisit ? selectedServices.map((row, index) => ({
-          serviceId: row.id,
-          staffUserId: (lineStaff[row.id] && lineStaff[row.id] !== 'any' ? lineStaff[row.id] : chosen.lines?.[index]?.staffUserId) || null,
-          parallel: index > 0 && !!lineParallel[row.id],
-          guestName: (guestNames[row.id] || '').trim() || null,
-        })) : null,
+        lines: splitVisit ? selectedServices.map((row, index) => {
+          const group = groupForService(row.id)
+          const groupIndex = visitGroups.findIndex(item => item.id === group?.id)
+          const chosenId = group && lineStaff[group.id] && lineStaff[group.id] !== 'any' ? lineStaff[group.id] : ''
+          return {
+            serviceId: row.id,
+            staffUserId: (chosenId || chosen.lines?.[index]?.staffUserId) || null,
+            parallel: index > 0 && groupIndex > 0 && String(group?.serviceIds[0]) === String(row.id) && !!lineParallel[group.id],
+            guestName: (group && guestNames[group.id] ? guestNames[group.id] : '').trim() || null,
+          }
+        }) : null,
         notes,
         source: isCustomer ? 'online_platform' : (bookKind === 'walk_in' ? 'walk_in' : (form.source || 'desk')),
         place: form.place || 'salon',
@@ -1733,29 +1791,29 @@ export default function AppointmentsPage() {
                       )}
                       {splitVisit && (
                         <div className="space-y-2 pt-1">
-                          {selectedServices.map((service, index) => (
-                            <div key={service.id} className="rounded-xl p-3 space-y-2" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
-                              <p className="text-[13px] font-medium text-fg">{service.name} · {service.durationMinutes} min</p>
+                          {visitGroups.map((group, index) => (
+                            <div key={group.id} className="rounded-xl p-3 space-y-2" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
+                              <p className="text-[13px] font-medium text-fg">{group.label} · {group.minutes} min</p>
                               <SearchSelect
-                                value={lineStaff[service.id] || 'any'}
+                                value={lineStaff[group.id] || 'any'}
                                 placeholder="Any available"
-                                onChange={staffUserId => setLineStaff(current => ({ ...current, [service.id]: staffUserId }))}
+                                onChange={staffUserId => setLineStaff(current => ({ ...current, [group.id]: staffUserId }))}
                                 options={[
                                   { value: 'any', label: form.place === 'home' ? 'Any stylist free for home' : 'Any available' },
                                   ...(form.place === 'home' ? options.staff.filter(person => person.availableForHome) : options.staff)
-                                    .filter(person => staffFitsService(person, service.id, bookingGender))
+                                    .filter(person => staffFitsBooking(person, group.serviceIds, bookingGender))
                                     .map(person => ({ value: person.userId, label: person.fullName })),
                                 ]}
                               />
                               <input
                                 className="input-field text-sm"
                                 placeholder="Guest name (optional)"
-                                value={guestNames[service.id] || ''}
-                                onChange={e => setGuestNames(current => ({ ...current, [service.id]: e.target.value }))}
+                                value={guestNames[group.id] || ''}
+                                onChange={e => setGuestNames(current => ({ ...current, [group.id]: e.target.value }))}
                               />
                               {index > 0 && (
                                 <label className="flex items-center gap-2 text-[12px] text-fg-2">
-                                  <input type="checkbox" checked={!!lineParallel[service.id]} onChange={e => setLineParallel(current => ({ ...current, [service.id]: e.target.checked }))} />
+                                  <input type="checkbox" checked={!!lineParallel[group.id]} onChange={e => setLineParallel(current => ({ ...current, [group.id]: e.target.checked }))} />
                                   Same time as previous, if a different stylist is free
                                 </label>
                               )}
@@ -1844,7 +1902,7 @@ export default function AppointmentsPage() {
                               placeholder="Search customer"
                               onChange={customerId => {
                                 const person = options.customers.find(row => String(row.id) === String(customerId))
-                                setForm(f => ({ ...f, customerId, customerName: '', customerPhone: '', customerEmail: '', customerGender: person?.gender || '', staffUserId: 'any', notes: String(person?.notes || '').trim() }))
+                                setForm(f => ({ ...f, customerId, customerName: '', customerPhone: '', customerEmail: '', customerGender: person?.gender || '', staffUserId: 'any', notes: guestNote(person?.notes) }))
                               }}
                               options={options.customers
                                 .filter(c => c.phone || c.email || !isGenericWalkIn(c.fullName))
@@ -1871,7 +1929,7 @@ export default function AppointmentsPage() {
                               </div>
                             )}
                             {(() => {
-                              const note = String(options.customers.find(person => String(person.id) === String(form.customerId))?.notes || '').trim()
+                              const note = guestNote(options.customers.find(person => String(person.id) === String(form.customerId))?.notes)
                               return note ? (
                                 <p className="mt-2 text-[12px] text-fg-2 whitespace-pre-wrap">Notes: {note}</p>
                               ) : null
@@ -1896,9 +1954,38 @@ export default function AppointmentsPage() {
                                 inputMode="numeric"
                                 placeholder="10 digits"
                                 value={form.customerPhone}
-                                onChange={e => setForm(f => ({ ...f, customerPhone: e.target.value.replace(/\D/g, '').slice(0, 10) }))}
+                                onChange={e => {
+                                  const phone = e.target.value.replace(/\D/g, '').slice(0, 10)
+                                  const match = phone.length === 10
+                                    ? options.customers.find(row => String(row.phone || '').replace(/\D/g, '').slice(-10) === phone)
+                                    : null
+                                  setForm(f => ({
+                                    ...f,
+                                    customerPhone: phone,
+                                    customerId: match ? match.id : '',
+                                    customerName: match && !f.customerName.trim() ? (match.fullName || '') : f.customerName,
+                                    customerEmail: match && !f.customerEmail.trim() ? (match.email || '') : f.customerEmail,
+                                    customerGender: match?.gender || f.customerGender,
+                                    notes: match ? (f.notes.trim() || guestNote(match.notes)) : f.notes,
+                                  }))
+                                }}
                               />
                             </label>
+                            {phoneMatch && (
+                              <div className="sm:col-span-2 flex flex-col gap-2">
+                                <p className="text-[12px]" style={{ color: 'var(--warning)' }}>
+                                  This number already belongs to existing customer.
+                                </p>
+                                <button
+                                  type="button"
+                                  onClick={useExistingPhoneMatch}
+                                  className="h-10 px-3 rounded-xl text-[12px] font-semibold self-start"
+                                  style={{ background: 'var(--brand)', color: '#fff' }}
+                                >
+                                  Use existing customer
+                                </button>
+                              </div>
+                            )}
                             <label className="block sm:col-span-2">
                               <span className="text-[12px] font-medium text-fg-2">Email <span className="text-fg-muted font-normal">(optional)</span></span>
                               <input
@@ -1908,6 +1995,17 @@ export default function AppointmentsPage() {
                                 onChange={e => setForm(f => ({ ...f, customerEmail: e.target.value }))}
                               />
                             </label>
+                            {phoneMatch && (
+                              <div className="sm:col-span-2">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <GuestPerkIcons customer={phoneMatch} packs={activePacks(heldPacks, phoneMatch.id)} />
+                                  <GuestPerks customer={phoneMatch} packs={activePacks(heldPacks, phoneMatch.id)} />
+                                </div>
+                                {guestNote(phoneMatch.notes) ? (
+                                  <p className="mt-2 text-[12px] text-fg-2 whitespace-pre-wrap">Notes: {guestNote(phoneMatch.notes)}</p>
+                                ) : null}
+                              </div>
+                            )}
                           </>
                         )}
                         <div className="sm:col-span-2">
@@ -2103,7 +2201,8 @@ export default function AppointmentsPage() {
                     },
                     { label: 'When', value: bookKind === 'walk_in' ? 'Now' : (chosen?.label || '—'), sub: bookKind === 'walk_in' ? 'Starts immediately' : dayOptions().find(day => day.key === slotDay)?.label },
                     { label: 'Stylist', value: chosen?.staffName || '—', sub: (chosen?.lines || []).map((line, index) => {
-                      const guest = (guestNames[selectedServices[index]?.id] || line.guestName || '').trim()
+                      const group = groupForService(selectedServices[index]?.id)
+                      const guest = ((group && guestNames[group.id]) || line.guestName || '').trim()
                       return `${line.serviceName} · ${line.staffName}${guest ? ` · ${guest}` : ''}`
                     }).join(' · ') || undefined },
                     { label: 'Customer', value: form.customerId ? options.customers.find(c => c.id === form.customerId)?.fullName : (form.customerName || (bookKind === 'walk_in' ? 'Walk-in' : user.fullName)) },
