@@ -63,6 +63,10 @@ class Settings(BaseSettings):
     sandesh_base_url: str = "https://api.sandeshai.com"
     # One campaign for every transactional message. Blank uses the message kind as the campaign name.
     sandesh_campaign: str | None = None
+    # Active Sandesh API campaign for the approved booking_confirmation template.
+    sandesh_booking_campaign: str = "booking_confirmation"
+    # Active Sandesh API campaign for the approved payment_invoice_receipt template.
+    sandesh_invoice_campaign: str = "payment_invoice_receipt"
     aisensy_base_url: str = "https://apis.aisensy.com/project-apis/v1"
     aisensy_project_id: str | None = None
     aisensy_api_password: str | None = None
@@ -109,6 +113,8 @@ class Settings(BaseSettings):
         "sandesh_api_key",
         "sandesh_base_url",
         "sandesh_campaign",
+        "sandesh_booking_campaign",
+        "sandesh_invoice_campaign",
         "refresh_cookie_domain",
         "uploads_dir",
         "cors_origin_regex",
@@ -119,6 +125,10 @@ class Settings(BaseSettings):
         if isinstance(v, str) and not v.strip():
             if info.field_name == "sandesh_base_url":
                 return "https://api.sandeshai.com"
+            if info.field_name == "sandesh_booking_campaign":
+                return "booking_confirmation"
+            if info.field_name == "sandesh_invoice_campaign":
+                return "payment_invoice_receipt"
             return None
         return v
 

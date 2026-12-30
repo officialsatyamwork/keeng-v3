@@ -2,6 +2,7 @@ import { Link, Navigate, Outlet, useLocation } from 'react-router-dom'
 import { Lock } from 'lucide-react'
 import { needsSalonOnboarding } from '../../lib/onboarding'
 import { deskPath } from '../../lib/paths'
+import { ELITE_MODULES, isElitePlan } from '../../lib/plan'
 import { useAuth } from '../../store/auth'
 
 export function FullPageSpinner() {
@@ -52,6 +53,15 @@ export function RequireModule({ module, children }) {
         <Lock size={28} className="mx-auto mb-3 text-fg-muted" />
         <p className="text-fg font-semibold mb-1">You don't have access to this page</p>
         <p className="text-fg-muted text-sm">Ask your salon owner if you need it.</p>
+      </div>
+    )
+  }
+  if (ELITE_MODULES.has(module) && !isElitePlan(user)) {
+    return (
+      <div className="glass-card rounded-2xl p-10 text-center max-w-md mx-auto mt-10">
+        <Lock size={28} className="mx-auto mb-3 text-fg-muted" />
+        <p className="text-fg font-semibold mb-1">This feature is locked</p>
+        <p className="text-fg-muted text-sm">Available on the Elite Plan.</p>
       </div>
     )
   }

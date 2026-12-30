@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from tests.conftest import API, auth, last_token_from_email
+from tests.conftest import API, auth, grant_skills, last_token_from_email
 from tests.test_plans import _master
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -56,6 +56,14 @@ async def test_new_platform_salon_waits_for_trial_and_onboarding_writes(client):
     assert me["subscription"]["trialActivated"] is False
     assert me["subscription"]["status"] == "pending_trial"
     assert me["featureAccess"]["operations"]["allowed"] is True
+
+    counted = await client.patch(
+        f"{API}/onboarding",
+        headers=headers,
+        json={"step": 4, "draft": {"staffCount": 1}},
+    )
+    assert counted.status_code == 200, counted.text
+    assert counted.json()["staffCount"] == 1
 
     staff = await client.post(
         f"{API}/users",
@@ -116,6 +124,10 @@ async def test_new_platform_salon_waits_for_trial_and_onboarding_writes(client):
         },
     )
     assert service.status_code == 201, service.text
+    listed = await client.get(f"{API}/staff", headers=headers, params={"salonId": owner["salonId"]})
+    assert listed.status_code == 200, listed.text
+    assert listed.json()[0]["serviceIds"] == []
+    await grant_skills(client, headers, owner["salonId"], staff.json()["id"], [service.json()["id"]])
 
     starts = (datetime.now(UTC) + timedelta(days=1)).replace(hour=6, minute=30, second=0, microsecond=0)
     booked = await client.post(
@@ -158,6 +170,7 @@ async def test_new_platform_salon_waits_for_trial_and_onboarding_writes(client):
         },
     )
     assert second.status_code == 201, second.text
+    await grant_skills(client, headers, owner["salonId"], staff.json()["id"], [service.json()["id"], second.json()["id"]])
     booked_second = await client.post(
         f"{API}/appointments",
         headers=headers,
@@ -177,10 +190,10 @@ async def test_new_platform_salon_waits_for_trial_and_onboarding_writes(client):
     saved = await client.patch(
         f"{API}/onboarding",
         headers=headers,
-        json={"step": 6, "draft": {"book": {"customerId": demo.json()["id"]}}},
+        json={"step": 7, "draft": {"book": {"customerId": demo.json()["id"]}}},
     )
     assert saved.status_code == 200, saved.text
-    assert saved.json()["step"] == 6
+    assert saved.json()["step"] == 7
 
     blocked = await client.post(f"{API}/onboarding/complete", headers=headers, json={"acceptedTerms": False})
     assert blocked.status_code == 400, blocked.text
@@ -313,6 +326,115 @@ async def test_onboarding_clears_catalogue_left_from_deleted_super_admin(client)
     assert setup.json()["services"] == []
     services = await client.get(f"{API}/services", headers=headers, params={"salonId": owner["salonId"]})
     assert services.json() == []
+
+
+async def test_onboarding_requires_staff_count_and_named_service_allocation(client):
+    master = await _master(client)
+    owner = await _invite_salon_owner(client, master["accessToken"])
+    headers = auth(owner["token"])
+
+    blocked_count = await client.patch(f"{API}/onboarding", headers=headers, json={"step": 4})
+    assert blocked_count.status_code == 400, blocked_count.text
+    assert blocked_count.json()["error"]["code"] == "staff_count_required"
+
+    saved = await client.patch(
+        f"{API}/onboarding",
+        headers=headers,
+        json={"step": 4, "draft": {"staffCount": 2}},
+    )
+    assert saved.status_code == 200, saved.text
+
+    first = await client.post(
+        f"{API}/users",
+        headers=headers,
+        json={
+            "fullName": "Neha Staff",
+            "phone": "9123456703",
+            "role": "staff",
+            "salonIds": [owner["salonId"]],
+            "onboarding": True,
+            "sendInvite": False,
+        },
+    )
+    assert first.status_code == 201, first.text
+    blocked_staff = await client.patch(f"{API}/onboarding", headers=headers, json={"step": 5})
+    assert blocked_staff.status_code == 400, blocked_staff.text
+    assert blocked_staff.json()["error"]["code"] == "staff_incomplete"
+
+    second = await client.post(
+        f"{API}/users",
+        headers=headers,
+        json={
+            "fullName": "Riya Staff",
+            "phone": "9123456705",
+            "role": "staff",
+            "salonIds": [owner["salonId"]],
+            "onboarding": True,
+            "sendInvite": False,
+        },
+    )
+    assert second.status_code == 201, second.text
+    again = await client.post(
+        f"{API}/users",
+        headers=headers,
+        json={
+            "fullName": "Riya Staff",
+            "phone": "9123456705",
+            "role": "staff",
+            "salonIds": [owner["salonId"]],
+            "onboarding": True,
+        },
+    )
+    assert again.status_code == 201, again.text
+    assert again.json()["id"] == second.json()["id"]
+
+    catalogue = await client.patch(f"{API}/onboarding", headers=headers, json={"step": 5})
+    assert catalogue.status_code == 200, catalogue.text
+
+    waxing = await client.post(
+        f"{API}/services",
+        headers=headers,
+        json={"salonId": owner["salonId"], "name": "Waxing", "category": "Skin", "durationMinutes": 30, "price": 499},
+    )
+    bridal = await client.post(
+        f"{API}/services",
+        headers=headers,
+        json={"salonId": owner["salonId"], "name": "Bridal Makeup", "category": "Makeup", "durationMinutes": 60, "price": 1999},
+    )
+    assert waxing.status_code == 201, waxing.text
+    assert bridal.status_code == 201, bridal.text
+
+    setup = await client.get(f"{API}/onboarding", headers=headers)
+    assert setup.status_code == 200, setup.text
+    assert setup.json()["unassignedServices"] == ["Bridal Makeup", "Waxing"]
+    staff_rows = await client.get(f"{API}/staff", headers=headers, params={"salonId": owner["salonId"]})
+    assert all(row["serviceIds"] == [] for row in staff_rows.json())
+
+    blocked_advance = await client.patch(f"{API}/onboarding", headers=headers, json={"step": 6})
+    assert blocked_advance.status_code == 400, blocked_advance.text
+    assert blocked_advance.json()["error"]["code"] == "services_unassigned"
+    assert "Waxing" in blocked_advance.json()["error"]["message"]
+    assert "Bridal Makeup" in blocked_advance.json()["error"]["message"]
+
+    await grant_skills(client, headers, owner["salonId"], first.json()["id"], [waxing.json()["id"]])
+    still_blocked = await client.post(f"{API}/onboarding/complete", headers=headers, json={"acceptedTerms": True})
+    assert still_blocked.status_code == 400, still_blocked.text
+    assert still_blocked.json()["error"]["code"] == "services_unassigned"
+    assert "Bridal Makeup" in still_blocked.json()["error"]["message"]
+    assert "Waxing" not in still_blocked.json()["error"]["message"]
+
+    await grant_skills(
+        client,
+        headers,
+        owner["salonId"],
+        second.json()["id"],
+        [bridal.json()["id"], waxing.json()["id"]],
+    )
+    ready = await client.patch(f"{API}/onboarding", headers=headers, json={"step": 6})
+    assert ready.status_code == 200, ready.text
+    done = await client.post(f"{API}/onboarding/complete", headers=headers, json={"acceptedTerms": True})
+    assert done.status_code == 200, done.text
+    assert done.json()["trialActivated"] is True
 
 
 async def test_register_owner_still_starts_trial_immediately(client):

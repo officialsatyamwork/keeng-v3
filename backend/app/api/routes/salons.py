@@ -5,10 +5,12 @@ from sqlalchemy import func, select
 
 from app.api.deps import DB, CurrentUser, client_ip
 from app.core.errors import AppError, Forbidden, NotFound
-from app.models import TEAM_ROLES, Membership, Role, Salon, SalonStatus, Service, ServiceCategory, Tenant, User
+from app.models import TEAM_ROLES, Membership, Offer, OfferService, Package, PackageService, Role, Salon, SalonStatus, Service, ServiceCategory, Tenant, User
 from app.schemas import (
     PublicCatalogueCategory,
+    PublicCatalogueOffer,
     PublicCatalogueOut,
+    PublicCataloguePackage,
     PublicCatalogueSalon,
     PublicCatalogueService,
     PublicSalonOut,
@@ -281,6 +283,7 @@ async def _catalogue_payload(db: DB, salons: list[Salon], tenant: Tenant | None,
     from app.services.entitlements import tenant_allows
 
     home_on = await tenant_allows(db, tenant, "homeService") and any(bool(salon.offers_home_service) for salon in salons)
+    packages_on = await tenant_allows(db, tenant, "packages")
     ids = [salon.id for salon in salons]
     categories = list(
         await db.scalars(
@@ -302,6 +305,100 @@ async def _catalogue_payload(db: DB, salons: list[Salon], tenant: Tenant | None,
         cats_by_salon.setdefault(cat.salon_id, []).append(cat)
     for row in services:
         svcs_by_salon.setdefault(row.salon_id, []).append(row)
+
+    packs_by_salon: dict[uuid.UUID, list[PublicCataloguePackage]] = {salon.id: [] for salon in salons}
+    if packages_on and ids:
+        packages = list(
+            await db.scalars(
+                select(Package)
+                .where(
+                    Package.salon_id.in_(ids),
+                    Package.is_active.is_(True),
+                    Package.show_in_catalogue.is_(True),
+                    Package.validity_days >= 1,
+                )
+                .order_by(Package.is_featured.desc(), Package.name)
+            )
+        )
+        package_ids = [row.id for row in packages]
+        links = list(
+            await db.scalars(select(PackageService).where(PackageService.package_id.in_(package_ids)))
+        ) if package_ids else []
+        service_ids_by_package: dict[uuid.UUID, list[uuid.UUID]] = {row.id: [] for row in packages}
+        for link in links:
+            service_ids_by_package.setdefault(link.package_id, []).append(link.service_id)
+        names_by_id = {row.id: row.name for row in services}
+        missing_ids = {
+            service_id
+            for row in packages
+            for service_id in (
+                service_ids_by_package.get(row.id)
+                or ([row.service_id] if row.service_id else [])
+            )
+            if service_id not in names_by_id
+        }
+        if missing_ids:
+            extra = list(await db.scalars(select(Service).where(Service.id.in_(missing_ids))))
+            names_by_id.update({row.id: row.name for row in extra})
+        for row in packages:
+            covered = service_ids_by_package.get(row.id) or ([row.service_id] if row.service_id else [])
+            packs_by_salon.setdefault(row.salon_id, []).append(
+                PublicCataloguePackage(
+                    id=row.id,
+                    name=row.name,
+                    sessions=row.sessions,
+                    price=float(row.price),
+                    validity_days=row.validity_days,
+                    service_ids=covered,
+                    service_names=[names_by_id[service_id] for service_id in covered if service_id in names_by_id],
+                    is_featured=bool(row.is_featured),
+                )
+            )
+
+    offers_by_salon: dict[uuid.UUID, list[PublicCatalogueOffer]] = {salon.id: [] for salon in salons}
+    if ids:
+        from datetime import UTC, datetime
+
+        from app.services.offers import offer_headline, offer_is_live
+
+        now = datetime.now(UTC)
+        offer_rows = list(
+            await db.scalars(
+                select(Offer)
+                .where(
+                    Offer.salon_id.in_(ids),
+                    Offer.is_active.is_(True),
+                    Offer.show_in_catalogue.is_(True),
+                )
+                .order_by(Offer.kind, Offer.name)
+            )
+        )
+        live_offers = [row for row in offer_rows if offer_is_live(row, now)]
+        offer_ids = [row.id for row in live_offers]
+        offer_links = list(
+            await db.scalars(select(OfferService).where(OfferService.offer_id.in_(offer_ids)))
+        ) if offer_ids else []
+        services_by_offer: dict[uuid.UUID, list[uuid.UUID]] = {row.id: [] for row in live_offers}
+        for link in offer_links:
+            services_by_offer.setdefault(link.offer_id, []).append(link.service_id)
+        for row in live_offers:
+            covered = services_by_offer.get(row.id, [])
+            offers_by_salon.setdefault(row.salon_id, []).append(
+                PublicCatalogueOffer(
+                    id=row.id,
+                    name=row.name,
+                    headline=offer_headline(row),
+                    eligibility=row.eligibility or "",
+                    kind=row.kind,
+                    discount_type=row.discount_type,
+                    discount_value=float(row.discount_value),
+                    max_discount=float(row.max_discount) if row.max_discount is not None else None,
+                    min_amount=float(row.min_amount or 0),
+                    service_ids=covered,
+                    service_names=[names_by_id[service_id] for service_id in covered if service_id in names_by_id],
+                    ends_at=row.ends_at,
+                )
+            )
 
     catalogue_salons = []
     for salon in salons:
@@ -341,6 +438,8 @@ async def _catalogue_payload(db: DB, salons: list[Salon], tenant: Tenant | None,
                     )
                     for row in svcs_by_salon.get(salon.id, [])
                 ],
+                packages=packs_by_salon.get(salon.id, []),
+                offers=offers_by_salon.get(salon.id, []),
             )
         )
 

@@ -2,6 +2,7 @@
 
 Inclusive: ₹300 → base ₹285.71 + GST ₹14.29, customer pays ₹300.
 Exclusive: GST is added to the listed price. Tax is never added twice.
+Discounts come off the amount the guest pays.
 """
 
 SERVICE_GST_RATE = 5.0
@@ -21,6 +22,15 @@ def split_inclusive(price, rate) -> tuple[float, float]:
     return money(gross - tax), tax
 
 
+def gross_from_net(net, rate) -> float:
+    """Turn a pre-GST amount back into the payable price."""
+    amount = money(net)
+    rate = float(rate or 0)
+    if not rate:
+        return amount
+    return money(amount + money(amount * rate / 100))
+
+
 def net_unit(price, rate, included: bool) -> float:
     """Bill lines store the price before GST."""
     amount = money(price)
@@ -38,16 +48,30 @@ def payable(price, rate, included: bool) -> float:
     return money(amount + money(amount * rate / 100))
 
 
+def bill_total(subtotal, discount) -> float:
+    """Guest pays the payable subtotal minus the discount. GST is already inside that amount."""
+    return money(money(subtotal) - money(discount))
+
+
+def _line_payable(net, qty, rate, included, listed) -> float:
+    if included and listed is not None:
+        return money(listed)
+    base = money(net * qty)
+    if included or rate:
+        return gross_from_net(base, rate) if rate else base
+    return base
+
+
 def price_lines(
     raw: list[tuple],
     discount_percent: float,
     discount_amount: float | None = None,
 ) -> tuple[float, float, float, list[float]]:
-    """Return subtotal, discount, gst, and each line total including GST.
+    """Return payable subtotal, discount, gst, and each line total.
 
     Each row is (net_unit, qty, rate) or (net_unit, qty, rate, gst_included, listed_gross).
-    When GST is included and there is no discount, the line total stays the listed price
-    so 5% is not added on top and reverse rounding cannot change the payable amount.
+    Subtotal is what the guest would pay before discount. A ₹50 discount on ₹444
+    leaves ₹394, then GST is split out of that remaining payable amount.
     """
     rows = []
     for item in raw:
@@ -56,29 +80,24 @@ def price_lines(
         listed = money(item[4]) if len(item) > 4 and item[4] is not None else None
         rows.append((net, qty, rate, included, listed))
 
-    subtotal = money(sum(net * qty for net, qty, _rate, _included, _listed in rows))
+    pays = [_line_payable(net, qty, rate, included, listed) for net, qty, rate, included, listed in rows]
+    subtotal = money(sum(pays))
     if discount_amount is not None:
         discount = money(min(subtotal, max(0.0, float(discount_amount or 0))))
     else:
         discount = money(subtotal * float(discount_percent or 0) / 100)
-    taxable = money(subtotal - discount)
+    remaining = bill_total(subtotal, discount)
     totals: list[float] = []
     gst = 0.0
     allocated = 0.0
     last = len(rows) - 1
-    for index, (net, qty, rate, included, listed) in enumerate(rows):
-        base = money(net * qty)
+    for index, ((_net, _qty, rate, _included, _listed), pay) in enumerate(zip(rows, pays, strict=True)):
         if index == last:
-            share = money(taxable - allocated)
+            share = money(remaining - allocated)
         else:
-            share = 0.0 if subtotal == 0 else money(base / subtotal * taxable)
+            share = 0.0 if subtotal == 0 else money(pay / subtotal * remaining)
             allocated = money(allocated + share)
-        if included and discount == 0 and listed is not None:
-            line_total = money(listed)
-            tax = money(line_total - base)
-        else:
-            tax = money(share * rate / 100)
-            line_total = money(share + tax)
+        tax = split_inclusive(share, rate)[1] if rate else 0.0
         gst = money(gst + tax)
-        totals.append(line_total)
+        totals.append(share)
     return subtotal, discount, gst, totals

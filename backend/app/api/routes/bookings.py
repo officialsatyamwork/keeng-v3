@@ -31,6 +31,8 @@ from app.models import (
     CustomerPackage,
     Membership,
     Notice,
+    Offer,
+    OfferService,
     Package,
     PackageService,
     PackageStatus,
@@ -73,8 +75,12 @@ from app.schemas import (
     BreaksPut,
     LeaveIn,
     LeaveOut,
+    OfferIn,
+    OfferOut,
+    OfferPatch,
     PackageIn,
     PackageOut,
+    PackagePatch,
     PayoutIn,
     SellPackageIn,
     MembershipPlanIn,
@@ -319,6 +325,79 @@ async def _package_service_ids(db: DB, package: Package) -> list[uuid.UUID]:
     if package.service_id and package.service_id not in rows:
         rows.append(package.service_id)
     return rows
+
+
+def _package_out(row: Package, service_ids: list[uuid.UUID]) -> PackageOut:
+    return PackageOut(
+        id=row.id,
+        salon_id=row.salon_id,
+        name=row.name,
+        sessions=row.sessions,
+        price=_money(row.price),
+        validity_days=row.validity_days,
+        service_id=row.service_id,
+        service_ids=service_ids,
+        is_active=row.is_active,
+        show_in_catalogue=bool(row.show_in_catalogue),
+        is_featured=bool(row.is_featured),
+    )
+
+
+async def _offer_service_ids(db: DB, offer: Offer) -> list[uuid.UUID]:
+    return list(await db.scalars(select(OfferService.service_id).where(OfferService.offer_id == offer.id)))
+
+
+def _offer_out(row: Offer, service_ids: list[uuid.UUID]) -> OfferOut:
+    from app.services.offers import offer_headline
+
+    return OfferOut(
+        id=row.id,
+        salon_id=row.salon_id,
+        name=row.name,
+        headline=offer_headline(row),
+        eligibility=row.eligibility or "",
+        kind=row.kind,
+        discount_type=row.discount_type,
+        discount_value=_money(row.discount_value),
+        max_discount=_money(row.max_discount) if row.max_discount is not None else None,
+        min_amount=_money(row.min_amount),
+        service_ids=service_ids,
+        starts_at=row.starts_at,
+        ends_at=row.ends_at,
+        is_active=bool(row.is_active),
+        show_in_catalogue=bool(row.show_in_catalogue),
+    )
+
+
+async def _chosen_offer_services(db: DB, salon_id: uuid.UUID, service_ids: list[uuid.UUID]) -> list[uuid.UUID]:
+    chosen = list(dict.fromkeys(service_ids or []))
+    if not chosen:
+        return []
+    found = (
+        await db.scalars(select(Service.id).where(Service.salon_id == salon_id, Service.id.in_(chosen), Service.is_active.is_(True)))
+    ).all()
+    if set(found) != set(chosen):
+        raise NotFound("Service not found")
+    return chosen
+
+
+def _assert_offer_values(discount_type: str, discount_value: float, starts_at, ends_at) -> None:
+    if discount_type == "percent" and discount_value > 100:
+        raise Conflict("Percent discount cannot be more than 100", code="offer_percent")
+    if starts_at and ends_at and ends_at < starts_at:
+        raise Conflict("Offer end must be after the start", code="offer_dates")
+
+
+async def _chosen_package_services(db: DB, salon_id: uuid.UUID, service_ids: list[uuid.UUID], service_id: uuid.UUID | None) -> list[uuid.UUID]:
+    chosen = list(dict.fromkeys([*(service_ids or []), *([service_id] if service_id else [])]))
+    if not chosen:
+        raise Conflict("Choose the services this package covers", code="package_services_required")
+    found = (
+        await db.scalars(select(Service.id).where(Service.salon_id == salon_id, Service.id.in_(chosen), Service.is_active.is_(True)))
+    ).all()
+    if set(found) != set(chosen):
+        raise NotFound("Service not found")
+    return chosen
 
 
 async def _customer_for_desk(db: DB, salon: Salon, customer_id: uuid.UUID) -> Customer:
@@ -1804,7 +1883,7 @@ async def replace_skills(user_id: uuid.UUID, body: SkillsPut, user: CurrentUser,
     audience = body.client_audience or infer_client_audience(chosen, salon_services)
     await save_client_audience(db, user_id, audience)
     await db.flush()
-    rows = await list_staff(user, db, salon.id)
+    rows = await list_staff(user, db, salon.id, include_managers=True)
     return next(row for row in rows if row.user_id == user_id)
 
 
@@ -2529,11 +2608,11 @@ async def _save_planned_appointments(
     home_charge_set: bool,
     is_demo: bool,
     notify: bool,
+    offer_id: uuid.UUID | None = None,
+    addon_offer_id: uuid.UUID | None = None,
 ) -> list:
     created_ids: set[uuid.UUID] = set()
     loaded_rows = []
-    from app.services.whatsapp import notify_booked
-
     for index, (service, person, start, end, guest, _parallel) in enumerate(planned):
         if created_ids:
             await _overlap(db, person.id, start, end, place=place, ignore=created_ids)
@@ -2553,6 +2632,8 @@ async def _save_planned_appointments(
             home_charge=home_charge if place == "home" and index == 0 else 0,
             home_charge_set=home_charge_set if place == "home" and index == 0 else False,
             is_demo=is_demo,
+            offer_id=offer_id,
+            addon_offer_id=addon_offer_id,
         )
         db.add(appt)
         await _flush_booking(db)
@@ -2569,7 +2650,6 @@ async def _save_planned_appointments(
                 event="booked",
                 when=loaded[0].starts_at,
             )
-            await notify_booked(db, appointment=loaded[0], customer=loaded[1], service=loaded[2], salon=loaded[3])
     return loaded_rows
 
 
@@ -2731,7 +2811,6 @@ async def create_appointment(body: AppointmentIn, user: CurrentUser, db: DB) -> 
     cursor = starts
     created_ids: set[uuid.UUID] = set()
     first_loaded = None
-    from app.services.whatsapp import notify_booked
 
     for index, row in enumerate(services):
         piece_end = cursor + timedelta(minutes=row.duration_minutes)
@@ -2770,7 +2849,6 @@ async def create_appointment(body: AppointmentIn, user: CurrentUser, db: DB) -> 
                 event="booked",
                 when=loaded[0].starts_at,
             )
-            await notify_booked(db, appointment=loaded[0], customer=loaded[1], service=loaded[2], salon=loaded[3])
         cursor = piece_end
     if walk_in:
         first_loaded = await _load_appt(db, first_loaded[0].id)
@@ -3059,6 +3137,21 @@ async def update_appointment(appointment_id: uuid.UUID, body: AppointmentPatch, 
         from app.services.whatsapp import notify_moved
 
         await notify_moved(db, appointment=loaded[0], customer=loaded[1], service=loaded[2], salon=loaded[3])
+    if (
+        previous != AppointmentStatus.confirmed
+        and loaded[0].status == AppointmentStatus.confirmed
+        and user.role in {Role.platform_admin, Role.super_admin, Role.admin, Role.manager}
+    ):
+        from app.services.whatsapp import notify_confirmed
+
+        await notify_confirmed(
+            db,
+            appointment=loaded[0],
+            customer=loaded[1],
+            service=loaded[2],
+            salon=loaded[3],
+            staff=loaded[4],
+        )
     return _appt_out(*loaded, viewer=user)
 
 
@@ -3210,20 +3303,7 @@ async def list_packages(user: CurrentUser, db: DB, salon_id: uuid.UUID = Query(a
     rows = (await db.scalars(select(Package).where(Package.salon_id == salon.id).order_by(Package.name))).all()
     out = []
     for row in rows:
-        service_ids = await _package_service_ids(db, row)
-        out.append(
-            PackageOut(
-                id=row.id,
-                salon_id=row.salon_id,
-                name=row.name,
-                sessions=row.sessions,
-                price=_money(row.price),
-                validity_days=row.validity_days,
-                service_id=row.service_id,
-                service_ids=service_ids,
-                is_active=row.is_active,
-            )
-        )
+        out.append(_package_out(row, await _package_service_ids(db, row)))
     return out
 
 
@@ -3231,14 +3311,7 @@ async def list_packages(user: CurrentUser, db: DB, salon_id: uuid.UUID = Query(a
 async def create_package(body: PackageIn, user: CurrentUser, db: DB) -> PackageOut:
     require_role(user, *CATALOGUE)
     salon = await ensure_salon_access(db, user, body.salon_id)
-    chosen = list(dict.fromkeys([*(body.service_ids or []), *([body.service_id] if body.service_id else [])]))
-    if not chosen:
-        raise Conflict("Choose the services this package covers", code="package_services_required")
-    found = (
-        await db.scalars(select(Service.id).where(Service.salon_id == salon.id, Service.id.in_(chosen), Service.is_active.is_(True)))
-    ).all()
-    if set(found) != set(chosen):
-        raise NotFound("Service not found")
+    chosen = await _chosen_package_services(db, salon.id, body.service_ids, body.service_id)
     row = Package(
         tenant_id=salon.tenant_id,
         salon_id=salon.id,
@@ -3247,23 +3320,134 @@ async def create_package(body: PackageIn, user: CurrentUser, db: DB) -> PackageO
         price=body.price,
         validity_days=body.validity_days,
         service_id=chosen[0] if len(chosen) == 1 else None,
+        show_in_catalogue=bool(body.show_in_catalogue),
+        is_featured=bool(body.is_featured),
     )
     db.add(row)
     await db.flush()
     for service_id in chosen:
         db.add(PackageService(package_id=row.id, service_id=service_id))
     await db.flush()
-    return PackageOut(
-        id=row.id,
-        salon_id=row.salon_id,
-        name=row.name,
-        sessions=row.sessions,
-        price=_money(row.price),
-        validity_days=row.validity_days,
-        service_id=row.service_id,
-        service_ids=chosen,
-        is_active=row.is_active,
+    return _package_out(row, chosen)
+
+
+@router.patch("/packages/{package_id}", response_model=PackageOut)
+async def update_package(package_id: uuid.UUID, body: PackagePatch, user: CurrentUser, db: DB) -> PackageOut:
+    require_role(user, *CATALOGUE)
+    row = await db.get(Package, package_id)
+    if row is None:
+        raise NotFound("Package not found")
+    salon = await ensure_salon_access(db, user, row.salon_id)
+    data = body.model_dump(exclude_unset=True)
+    if "name" in data and data["name"]:
+        row.name = data["name"]
+    if "sessions" in data and data["sessions"] is not None:
+        row.sessions = data["sessions"]
+    if "price" in data and data["price"] is not None:
+        row.price = data["price"]
+    if "validity_days" in data and data["validity_days"] is not None:
+        row.validity_days = data["validity_days"]
+    if "show_in_catalogue" in data and data["show_in_catalogue"] is not None:
+        row.show_in_catalogue = bool(data["show_in_catalogue"])
+    if "is_featured" in data and data["is_featured"] is not None:
+        row.is_featured = bool(data["is_featured"])
+    chosen = await _package_service_ids(db, row)
+    if "service_ids" in data and data["service_ids"] is not None:
+        chosen = await _chosen_package_services(db, salon.id, data["service_ids"], None)
+        existing = list(await db.scalars(select(PackageService).where(PackageService.package_id == row.id)))
+        for link in existing:
+            await db.delete(link)
+        await db.flush()
+        for service_id in chosen:
+            db.add(PackageService(package_id=row.id, service_id=service_id))
+        row.service_id = chosen[0] if len(chosen) == 1 else None
+    await db.flush()
+    return _package_out(row, chosen)
+
+
+@router.get("/offers", response_model=list[OfferOut])
+async def list_offers(user: CurrentUser, db: DB, salon_id: uuid.UUID = Query(alias="salonId")) -> list[OfferOut]:
+    require_role(user, *DESK)
+    salon = await ensure_salon_access(db, user, salon_id)
+    rows = (await db.scalars(select(Offer).where(Offer.salon_id == salon.id).order_by(Offer.kind, Offer.name))).all()
+    return [_offer_out(row, await _offer_service_ids(db, row)) for row in rows]
+
+
+@router.post("/offers", response_model=OfferOut, status_code=201)
+async def create_offer(body: OfferIn, user: CurrentUser, db: DB) -> OfferOut:
+    require_role(user, *CATALOGUE)
+    salon = await ensure_salon_access(db, user, body.salon_id)
+    _assert_offer_values(body.discount_type, body.discount_value, body.starts_at, body.ends_at)
+    chosen = await _chosen_offer_services(db, salon.id, body.service_ids)
+    from app.services.offers import offer_headline
+
+    row = Offer(
+        tenant_id=salon.tenant_id,
+        salon_id=salon.id,
+        name=body.name,
+        headline=(body.headline or "").strip(),
+        eligibility=body.eligibility or "",
+        kind=body.kind,
+        discount_type=body.discount_type,
+        discount_value=body.discount_value,
+        max_discount=body.max_discount,
+        min_amount=body.min_amount,
+        starts_at=body.starts_at,
+        ends_at=body.ends_at,
+        is_active=bool(body.is_active),
+        show_in_catalogue=bool(body.show_in_catalogue),
     )
+    if not row.headline:
+        row.headline = offer_headline(row)
+    db.add(row)
+    await db.flush()
+    for service_id in chosen:
+        db.add(OfferService(offer_id=row.id, service_id=service_id))
+    await db.flush()
+    return _offer_out(row, chosen)
+
+
+@router.patch("/offers/{offer_id}", response_model=OfferOut)
+async def update_offer(offer_id: uuid.UUID, body: OfferPatch, user: CurrentUser, db: DB) -> OfferOut:
+    require_role(user, *CATALOGUE)
+    row = await db.get(Offer, offer_id)
+    if row is None:
+        raise NotFound("Offer not found")
+    salon = await ensure_salon_access(db, user, row.salon_id)
+    data = body.model_dump(exclude_unset=True)
+    for field in (
+        "name",
+        "eligibility",
+        "kind",
+        "discount_type",
+        "discount_value",
+        "max_discount",
+        "min_amount",
+        "starts_at",
+        "ends_at",
+        "is_active",
+        "show_in_catalogue",
+    ):
+        if field in data:
+            setattr(row, field, data[field] if field not in {"eligibility"} else (data[field] or ""))
+    if "headline" in data:
+        row.headline = (data["headline"] or "").strip()
+    _assert_offer_values(row.discount_type, float(row.discount_value), row.starts_at, row.ends_at)
+    chosen = await _offer_service_ids(db, row)
+    if "service_ids" in data and data["service_ids"] is not None:
+        chosen = await _chosen_offer_services(db, salon.id, data["service_ids"])
+        existing = list(await db.scalars(select(OfferService).where(OfferService.offer_id == row.id)))
+        for link in existing:
+            await db.delete(link)
+        await db.flush()
+        for service_id in chosen:
+            db.add(OfferService(offer_id=row.id, service_id=service_id))
+    from app.services.offers import offer_headline
+
+    if not (row.headline or "").strip():
+        row.headline = offer_headline(row)
+    await db.flush()
+    return _offer_out(row, chosen)
 
 
 @router.get("/customer-packages", response_model=list[CustomerPackageOut])
@@ -3655,6 +3839,15 @@ async def public_catalogue_book(group_hex: str, body: PublicBookingIn, db: DB) -
     starts = _aware(body.starts_at)
     if starts <= datetime.now(UTC):
         raise Conflict("That time has already passed", code="time_passed")
+    from app.services.offers import assert_offer_for_booking, service_lines_for_ids
+
+    offer_lines = await service_lines_for_ids(db, salon.id, [row.id for row in services])
+    await assert_offer_for_booking(
+        db, salon.id, body.offer_id, kind="special", lines=offer_lines, other_offer_id=body.addon_offer_id
+    )
+    await assert_offer_for_booking(
+        db, salon.id, body.addon_offer_id, kind="addon", lines=offer_lines, other_offer_id=body.offer_id
+    )
     await grant_setup_skills(db, salon)
     staff = None
     client_gender = booking_client_gender(
@@ -3726,6 +3919,8 @@ async def public_catalogue_book(group_hex: str, body: PublicBookingIn, db: DB) -
             home_charge_set=False,
             is_demo=False,
             notify=True,
+            offer_id=body.offer_id,
+            addon_offer_id=body.addon_offer_id,
         )
         names = [row[0].name for row in planned]
         staff_names = list(dict.fromkeys(row[1].full_name for row in planned))
@@ -3740,7 +3935,6 @@ async def public_catalogue_book(group_hex: str, body: PublicBookingIn, db: DB) -
     cursor = starts
     names: list[str] = []
     created_ids: set[uuid.UUID] = set()
-    from app.services.whatsapp import notify_booked
 
     for service in services:
         ends = cursor + timedelta(minutes=service.duration_minutes)
@@ -3761,6 +3955,8 @@ async def public_catalogue_book(group_hex: str, body: PublicBookingIn, db: DB) -
             address=(body.address or "").strip() or None,
             home_charge=0,
             home_charge_set=False,
+            offer_id=body.offer_id,
+            addon_offer_id=body.addon_offer_id,
         )
         db.add(appt)
         await _flush_booking(db)
@@ -3775,7 +3971,6 @@ async def public_catalogue_book(group_hex: str, body: PublicBookingIn, db: DB) -
             event="booked",
             when=loaded[0].starts_at,
         )
-        await notify_booked(db, appointment=loaded[0], customer=loaded[1], service=loaded[2], salon=loaded[3])
         names.append(service.name)
         cursor = ends
 

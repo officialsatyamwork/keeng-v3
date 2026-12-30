@@ -83,6 +83,9 @@ function mergeBillParts(parts) {
     lines,
     subtotal: ordered.reduce((sum, p) => sum + Number(p.subtotal || 0), 0),
     discount: ordered.reduce((sum, p) => sum + Number(p.discount || 0), 0),
+    discountPercent: ordered.every(p => Number(p.discountPercent || 0) === Number(primary.discountPercent || 0))
+      ? Number(primary.discountPercent || 0)
+      : 0,
     gst: ordered.reduce((sum, p) => sum + Number(p.gst || 0), 0),
     total: ordered.reduce((sum, p) => sum + Number(p.total || 0), 0),
     status,
@@ -144,7 +147,7 @@ function printBillReceipt(bill, salon = {}) {
   const lines = bill.lines || []
   const rows = lines.map(line => {
     const qty = Number(line.qty || 1)
-    const amount = Number(line.lineTotal ?? (line.price || line.amount || 0) * qty)
+    const amount = listedFromSavedLine(line)
     return `<tr>
       <td>${escapeHtml(line.name)}${qty > 1 ? ` × ${qty}` : ''}</td>
       <td style="text-align:right">${escapeHtml(inrExact.format(amount))}</td>
@@ -153,6 +156,7 @@ function printBillReceipt(bill, salon = {}) {
   const status = bill.status || 'saved'
   const method = bill.payMethod ? ` · ${bill.payMethod}` : ''
   const split = walletSplit(bill)
+  const hideGst = pricesIncludeGst(lines)
   const when = new Date().toLocaleString('en-IN', {
     day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
   })
@@ -191,8 +195,9 @@ function printBillReceipt(bill, salon = {}) {
   <div class="rule"></div>
   <table>
     <tr><td>Subtotal</td><td style="text-align:right">${escapeHtml(inrExact.format(Number(bill.subtotal || 0)))}</td></tr>
-    ${Number(bill.discount || 0) > 0 ? `<tr><td>Discount</td><td style="text-align:right">−${escapeHtml(inrExact.format(Number(bill.discount)))}</td></tr>` : ''}
-    <tr><td>CGST + SGST</td><td style="text-align:right">${escapeHtml(inrExact.format(Number(bill.gst || 0)))}</td></tr>
+    ${Number(bill.discount || 0) > 0 ? `<tr><td>${escapeHtml(discountLabel(shownDiscountPercent(bill, bill.subtotal, bill.discount)))}</td><td style="text-align:right">−${escapeHtml(inrExact.format(Number(bill.discount)))}</td></tr>` : ''}
+    ${hideGst ? '' : `<tr><td>CGST</td><td style="text-align:right">${escapeHtml(inrExact.format(money((Number(bill.gst || 0) / 2))))}</td></tr>
+    <tr><td>SGST</td><td style="text-align:right">${escapeHtml(inrExact.format(money((Number(bill.gst || 0) - money(Number(bill.gst || 0) / 2)))))}</td></tr>`}
     <tr class="total"><td>Total</td><td style="text-align:right">${escapeHtml(inrExact.format(Number(bill.total || 0)))}</td></tr>
     ${split.bonus > 0 ? `<tr><td>Wallet bonus</td><td style="text-align:right">−${escapeHtml(inr.format(split.bonus))}</td></tr>` : ''}
     ${split.actual > 0 ? `<tr><td>Wallet actual amount</td><td style="text-align:right">−${escapeHtml(inr.format(split.actual))}</td></tr>` : ''}
@@ -253,33 +258,86 @@ function priceBeforeGst(row) {
   return money(price - tax)
 }
 
+function grossFromNet(net, rate) {
+  const amount = money(net)
+  const taxRate = Number(rate) || 0
+  if (!taxRate) return amount
+  return money(amount + money(amount * taxRate / 100))
+}
+
+function linePayable(item) {
+  const qty = Number(item.qty) || 1
+  const rate = Number(item.gstRate) || 0
+  const included = Boolean(item.gstIncluded)
+  if (included && item.listed != null) return money((Number(item.listed) || 0) * qty)
+  const net = money((Number(item.price) || 0) * qty)
+  return rate ? grossFromNet(net, rate) : net
+}
+
+function listedFromSavedLine(line) {
+  const qty = Math.max(1, Number(line.qty || 1))
+  const rate = Number(line.gstRate || 0)
+  if (line.unitPrice == null) return money(line.lineTotal || 0)
+  const net = money((Number(line.unitPrice) || 0) * qty)
+  return rate ? grossFromNet(net, rate) : money(line.lineTotal ?? net)
+}
+
+function pricesIncludeGst(lines) {
+  const taxed = (lines || []).filter(line => Number(line.gstRate || 0) > 0)
+  if (!taxed.length) return true
+  return taxed.every(line => line.gstIncluded !== false)
+}
+
+function shownDiscountPercent(bill, subtotal, discount) {
+  const stored = bill?.discountPercent
+  if (stored != null && stored !== '') return Number(stored) || 0
+  const base = Number(subtotal) || 0
+  const off = Number(discount) || 0
+  if (base <= 0 || off <= 0) return 0
+  const percent = money(off / base * 100)
+  return money(base * percent / 100) === money(off) ? percent : 0
+}
+
+function discountLabel(percent) {
+  const value = Number(percent) || 0
+  if (value <= 0) return 'Discount'
+  const text = Number.isInteger(value) ? String(value) : String(money(value))
+  return `Discount ${text}%`
+}
+
+function previewBillTotals(lines, discountPercent, discountAmount) {
+  return cartTotals(
+    (lines || []).map(line => ({
+      price: Number(line.amount) || 0,
+      listed: Number(line.amount) || 0,
+      gstRate: Number(line.gstRate) || 0,
+      gstIncluded: true,
+      qty: 1,
+    })),
+    discountPercent,
+    discountAmount,
+  )
+}
+
 function cartTotals(cart, discountPercent, discountAmount) {
-  const rows = cart.map(item => {
-    const qty = Number(item.qty) || 1
-    const net = money((Number(item.price) || 0) * qty)
-    const rate = Number(item.gstRate) || 0
-    const included = Boolean(item.gstIncluded)
-    const listed = included ? money((Number(item.listed ?? item.price) || 0) * qty) : null
-    return { net, rate, included, listed }
-  })
-  const subtotal = money(rows.reduce((sum, row) => sum + row.net, 0))
+  const pays = cart.map(linePayable)
+  const subtotal = money(pays.reduce((sum, pay) => sum + pay, 0))
   const discount = discountAmount != null && discountAmount !== ''
     ? money(Math.min(subtotal, Math.max(0, Number(discountAmount) || 0)))
     : money(subtotal * Number(discountPercent || 0) / 100)
-  const taxable = money(subtotal - discount)
+  const remaining = money(subtotal - discount)
   let gst = 0
   let allocated = 0
-  rows.forEach((row, index) => {
-    const share = index === rows.length - 1
-      ? money(taxable - allocated)
-      : (subtotal === 0 ? 0 : money(row.net / subtotal * taxable))
-    if (index !== rows.length - 1) allocated = money(allocated + share)
-    const tax = row.included && discount === 0 && row.listed != null
-      ? money(row.listed - row.net)
-      : money(share * row.rate / 100)
+  pays.forEach((pay, index) => {
+    const share = index === pays.length - 1
+      ? money(remaining - allocated)
+      : (subtotal === 0 ? 0 : money(pay / subtotal * remaining))
+    if (index !== pays.length - 1) allocated = money(allocated + share)
+    const rate = Number(cart[index]?.gstRate) || 0
+    const tax = rate ? money(share * rate / (100 + rate)) : 0
     gst = money(gst + tax)
   })
-  return { subtotal, discount, gst, total: money(taxable + gst) }
+  return { subtotal, discount, gst, total: remaining }
 }
 
 export default function BillingPage() {
@@ -292,6 +350,7 @@ export default function BillingPage() {
   const billId = params.get('billId') || ''
   const appointmentId = params.get('appointmentId') || ''
   const openedAppointment = useRef('')
+  const openedBillId = useRef('')
 
   const [tab, setTab] = useState(billId ? 'editor' : 'bills')
   const [services, setServices] = useState([])
@@ -313,6 +372,9 @@ export default function BillingPage() {
   const [filter, setFilter] = useState('unpaid')
   const [savedConfirm, setSavedConfirm] = useState(null)
   const [payConfirm, setPayConfirm] = useState(null)
+  const [sendingWhatsApp, setSendingWhatsApp] = useState(false)
+  const [whatsappNote, setWhatsappNote] = useState('')
+  const [resendConfirm, setResendConfirm] = useState(null)
   const [heldPackages, setHeldPackages] = useState([])
   const [showProducts, setShowProducts] = useState(false)
 
@@ -380,22 +442,34 @@ export default function BillingPage() {
   }, [visits, invoices, form.customerId, assignedStaffId, viewing])
 
   useEffect(() => {
-    if (!billId || !invoices) return
+    if (!billId) {
+      openedBillId.current = ''
+      return
+    }
+    if (!invoices) return
     const found = invoices.find(row => String(row.id) === String(billId))
     if (!found) {
       setError('Bill not found')
       return
     }
+    const sameBill = openedBillId.current === String(found.id)
+    openedBillId.current = String(found.id)
     setViewing(found)
     setOmittedServices([])
     setTab('editor')
+    if (sameBill) return
     setCart([])
+    const percent = shownDiscountPercent(found, found.subtotal, found.discount)
     setForm({
       ...empty,
       customerId: found.customerId || '',
       customerName: found.customerName || '',
       payMethod: found.payMethod || 'upi',
       payNow: found.status !== 'paid',
+      discountKind: percent > 0 ? 'percent' : (Number(found.discount) > 0 ? 'amount' : 'percent'),
+      discountValue: percent > 0 ? String(percent) : (Number(found.discount) > 0 ? String(found.discount) : ''),
+      discount: percent,
+      showDiscount: Number(found.discount) > 0,
     })
   }, [billId, invoices])
 
@@ -601,14 +675,16 @@ export default function BillingPage() {
           name: line.name,
           kind: line.kind,
           qty: line.qty,
-          amount: line.lineTotal,
+          amount: listedFromSavedLine(line),
+          gstRate: line.gstRate,
+          gstIncluded: line.gstIncluded,
         })),
         ...cart.map((item, i) => ({
           id: `cart-${item.kind}-${item.refId}-${i}`,
           name: item.name,
           kind: item.kind,
           qty: item.qty,
-          amount: item.price === '' ? 0 : (Number(item.price) || 0) * item.qty,
+          amount: item.price === '' ? 0 : linePayable(item),
           pending: item.price === '',
           gstRate: item.gstRate,
           gstIncluded: item.gstIncluded,
@@ -621,7 +697,7 @@ export default function BillingPage() {
         name: item.name,
         kind: item.kind,
         qty: item.qty,
-        amount: item.price === '' ? 0 : (Number(item.price) || 0) * item.qty,
+        amount: item.price === '' ? 0 : linePayable(item),
         pending: item.price === '',
         gstRate: item.gstRate,
         gstIncluded: item.gstIncluded,
@@ -629,18 +705,37 @@ export default function BillingPage() {
         onRemove: () => setCart(list => list.filter(row => !(row.kind === item.kind && row.refId === item.refId))),
       }))
 
-  const displayGst = viewing && !cart.length
-    ? Math.max(0, Number(viewing.gst || 0) - omittedGst)
-    : (viewing ? Math.max(0, Number(viewing.gst || 0) - omittedGst) + gst : gst)
-  const displayTotal = viewing && !cart.length
-    ? Math.max(0, Number(viewing.total || 0) - omittedAmount)
-    : (viewing ? Math.max(0, Number(viewing.total || 0) - omittedAmount) + total : total)
-  const displaySubtotal = viewing && !cart.length
-    ? Math.max(0, Number(viewing.subtotal || 0) - omittedAmount)
-    : (viewing ? Math.max(0, Number(viewing.subtotal || 0) - omittedAmount) + subtotal : subtotal)
-  const displayDiscount = viewing && !cart.length
-    ? Number(viewing.discount || 0)
-    : (viewing ? Number(viewing.discount || 0) + discount : discount)
+  const typingDiscount = Boolean(
+    viewing && viewing.status !== 'paid' && !cart.length && String(form.discountValue || '') !== '',
+  )
+  const typedTotals = typingDiscount
+    ? previewBillTotals(billLines, discountPercentInput, discountAmountInput)
+    : null
+  const displayGst = typedTotals
+    ? typedTotals.gst
+    : viewing && !cart.length
+      ? Math.max(0, Number(viewing.gst || 0) - omittedGst)
+      : (viewing ? Math.max(0, Number(viewing.gst || 0) - omittedGst) + gst : gst)
+  const displayTotal = typedTotals
+    ? typedTotals.total
+    : viewing && !cart.length
+      ? Math.max(0, Number(viewing.total || 0) - omittedAmount)
+      : (viewing ? Math.max(0, Number(viewing.total || 0) - omittedAmount) + total : total)
+  const displaySubtotal = typedTotals
+    ? typedTotals.subtotal
+    : viewing && !cart.length
+      ? Math.max(0, Number(viewing.subtotal || 0) - omittedAmount)
+      : (viewing ? Math.max(0, Number(viewing.subtotal || 0) - omittedAmount) + subtotal : subtotal)
+  const displayDiscount = typedTotals
+    ? typedTotals.discount
+    : viewing && !cart.length
+      ? Number(viewing.discount || 0)
+      : (viewing ? Number(viewing.discount || 0) + discount : discount)
+  const displayDiscountPercent = viewing
+    ? (typingDiscount
+      ? (form.discountKind === 'percent' ? Number(form.discountValue || 0) : 0)
+      : shownDiscountPercent(viewing, displaySubtotal, displayDiscount))
+    : (form.discountKind === 'percent' ? Number(form.discountValue || form.discount || 0) : 0)
   const serviceUnits = useMemo(() => {
     const units = []
     for (const line of billLines.filter(row => !row.kind || row.kind === 'service')) {
@@ -774,12 +869,18 @@ export default function BillingPage() {
       setOmittedServices([])
       setTab('editor')
       setCart([])
+      const merged = mergeBillParts(row._parts)
+      const percent = shownDiscountPercent(merged, merged.subtotal, merged.discount)
       setForm({
         ...empty,
         customerId: row.customerId || '',
         customerName: row.customerName || '',
         payMethod: row.payMethod || 'upi',
         payNow: row.status !== 'paid',
+        discountKind: percent > 0 ? 'percent' : (Number(merged.discount) > 0 ? 'amount' : 'percent'),
+        discountValue: percent > 0 ? String(percent) : (Number(merged.discount) > 0 ? String(merged.discount) : ''),
+        discount: percent,
+        showDiscount: Number(merged.discount) > 0,
       })
       navigate(deskTo('/billing'), { replace: true })
       return
@@ -1082,22 +1183,89 @@ export default function BillingPage() {
     }
   }
 
-  const shareWhatsApp = (bill) => {
-    const lines = (bill?.lines || cart).map(line =>
-      `${line.name}${line.qty > 1 ? ` × ${line.qty}` : ''} — ${inr.format(line.lineTotal ?? line.price * (line.qty || 1))}`
-    ).join('\n')
-    const name = bill?.customerName || customerLabel
-    const amount = bill ? bill.total : displayTotal
-    const tax = bill ? bill.gst : displayGst
-    const split = walletSplit(bill)
-    const walletLines = [
-      split.bonus > 0 ? `Wallet bonus ${inr.format(split.bonus)}` : '',
-      split.actual > 0 ? `Wallet actual amount ${inr.format(split.actual)}` : '',
-    ].filter(Boolean).join('\n')
-    const text = encodeURIComponent(
-      `GST invoice for ${name}\n${lines}\nGST ${inrExact.format(tax)}\nTotal ${inrExact.format(amount)}${walletLines ? `\n${walletLines}` : ''}`
-    )
-    window.open(`https://wa.me/?text=${text}`, '_blank', 'noopener,noreferrer')
+  const removeDiscount = async () => {
+    setForm(current => ({
+      ...current,
+      discountKind: 'percent',
+      discountValue: '',
+      discount: 0,
+      showDiscount: false,
+    }))
+    if (!viewing || viewing.status === 'paid') return
+    try {
+      const saved = await patch(`/invoices/${viewing.id}/discount`, { discountAmount: 0 })
+      setViewing(saved)
+      setInvoices(current => (current || []).map(row => String(row.id) === String(saved.id) ? saved : row))
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  const whatsappSent = (bill) => ['sent', 'delivered', 'read'].includes(bill?.whatsappStatus)
+  const whatsappFailed = (bill) => bill?.whatsappStatus === 'failed'
+  const whatsappLabel = (bill) => {
+    if (sendingWhatsApp) return 'Sending invoice…'
+    if (whatsappFailed(bill)) return 'Retry WhatsApp invoice'
+    if (whatsappSent(bill)) return 'Resend Invoice'
+    return 'WhatsApp invoice'
+  }
+  const whatsappStatusText = (bill) => {
+    if (sendingWhatsApp || bill?.whatsappStatus === 'sending') return 'Sending invoice…'
+    if (bill?.whatsappStatus === 'read') return 'WhatsApp invoice read'
+    if (bill?.whatsappStatus === 'delivered') return 'WhatsApp invoice delivered'
+    if (bill?.whatsappStatus === 'sent') return 'WhatsApp invoice sent'
+    if (bill?.whatsappStatus === 'failed') return bill.whatsappError || 'WhatsApp delivery failed'
+    return ''
+  }
+
+  const sendWhatsAppInvoice = async (bill, { resend = false } = {}) => {
+    if (!bill?.id && !(bill?.ids || []).length) {
+      setError('Save and collect payment before sending the WhatsApp invoice')
+      return
+    }
+    if (bill.status !== 'paid' && !(bill._parts || []).every(part => part.status === 'paid')) {
+      setError('Record payment before sending the WhatsApp invoice')
+      return
+    }
+    if (sendingWhatsApp) return
+    if (whatsappSent(bill) && !resend) {
+      setResendConfirm(bill)
+      return
+    }
+    setError('')
+    setNotice('')
+    setWhatsappNote('Sending invoice…')
+    setSendingWhatsApp(true)
+    try {
+      const ids = bill.ids || [bill.id]
+      let last = null
+      for (const id of ids) {
+        last = await post(`/invoices/${id}/whatsapp`, { resend: Boolean(resend || whatsappSent(bill)) })
+      }
+      const status = last?.status
+      if (status === 'sent' || status === 'delivered' || status === 'read') {
+        setWhatsappNote(status === 'sent' ? 'WhatsApp invoice sent' : `WhatsApp invoice ${status}`)
+        setNotice(`Invoice sent to ${last.phone || bill.customerPhone || 'the customer'} on WhatsApp.`)
+      } else {
+        setWhatsappNote(last?.error || 'WhatsApp delivery failed')
+        setError(last?.error || 'WhatsApp delivery failed. The PDF is saved. You can retry.')
+      }
+      if (viewing && ids.some(id => String(id) === String(viewing.id))) {
+        setViewing(current => current ? {
+          ...current,
+          whatsappStatus: last?.status,
+          whatsappSentAt: last?.sentAt,
+          whatsappError: last?.error,
+          whatsappMessageId: last?.messageId,
+        } : current)
+      }
+      load()
+    } catch (err) {
+      setWhatsappNote(err.message)
+      setError(err.message)
+    } finally {
+      setSendingWhatsApp(false)
+    }
   }
 
   const previewBill = () => ({
@@ -1110,9 +1278,12 @@ export default function BillingPage() {
       qty: line.qty,
       lineTotal: Number(line.amount) || 0,
       price: Number(line.amount) || 0,
+      gstRate: line.gstRate,
+      gstIncluded: line.gstIncluded,
     })),
     subtotal: displaySubtotal,
     discount: displayDiscount,
+    discountPercent: displayDiscountPercent,
     gst: displayGst,
     total: displayTotal,
     status: viewing?.status || 'draft',
@@ -1137,6 +1308,7 @@ export default function BillingPage() {
       due = amount,
       walletOff = 0,
       bonusOff = 0,
+      pointsOff = 0,
       membershipOff = null,
       payMethods = null,
       walletPanel = null,
@@ -1144,11 +1316,15 @@ export default function BillingPage() {
       bill,
       subtotalAmount = 0,
       discountAmount = 0,
+      discountPercent = 0,
+      onRemoveDiscount = null,
+      hideGst = false,
     } = opts
     const packageCut = Number(membershipOff?.package || 0)
     const walletCut = Number(membershipOff?.wallet || 0)
     const bonusCut = Number(bonusOff || 0)
-    const anyCut = packageCut > 0 || walletCut > 0 || bonusCut > 0 || walletOff > 0
+    const pointsCut = Number(pointsOff || 0)
+    const anyCut = packageCut > 0 || walletCut > 0 || bonusCut > 0 || walletOff > 0 || pointsCut > 0
     return (
       <div className="space-y-3">
         <div className="flex items-start justify-between gap-2">
@@ -1182,13 +1358,33 @@ export default function BillingPage() {
             <span className="tabular-nums text-fg">{inrExact.format(subtotalAmount)}</span>
           </div>
           <div className="billing-summary-row">
-            <span className="text-fg-muted">Discount</span>
+            <span className="text-fg-muted inline-flex items-center gap-2">
+              {discountLabel(discountPercent)}
+              {onRemoveDiscount && discountAmount > 0 && (
+                <button
+                  type="button"
+                  className="inline-flex items-center justify-center h-6 px-2 rounded-md text-[11px] font-semibold"
+                  style={{ color: 'var(--danger)', background: 'var(--danger-soft)', border: '1px solid var(--danger)' }}
+                  onClick={onRemoveDiscount}
+                >
+                  Remove
+                </button>
+              )}
+            </span>
             <span className="tabular-nums text-fg">{discountAmount > 0 ? `−${inrExact.format(discountAmount)}` : inrExact.format(0)}</span>
           </div>
-          <div className="billing-summary-row">
-            <span className="text-fg-muted">{taxLabel}</span>
-            <span className="tabular-nums text-fg">{inrExact.format(Number(tax) || 0)}</span>
-          </div>
+          {!hideGst && (
+            <>
+              <div className="billing-summary-row">
+                <span className="text-fg-muted">CGST</span>
+                <span className="tabular-nums text-fg">{inrExact.format(money((Number(tax) || 0) / 2))}</span>
+              </div>
+              <div className="billing-summary-row">
+                <span className="text-fg-muted">SGST</span>
+                <span className="tabular-nums text-fg">{inrExact.format(money((Number(tax) || 0) - money((Number(tax) || 0) / 2)))}</span>
+              </div>
+            </>
+          )}
           <div className="flex justify-between gap-3 items-baseline pt-1">
             <span className="text-[14px] font-semibold text-fg">Grand total</span>
             <span className="text-[22px] font-bold text-fg tracking-tight tabular-nums">{inrExact.format(amount)}</span>
@@ -1205,6 +1401,12 @@ export default function BillingPage() {
                 <div className="billing-summary-row">
                   <span className="text-fg-muted">Wallet bonus</span>
                   <span className="tabular-nums" style={{ color: 'var(--success)' }}>−{inr.format(bonusCut)}</span>
+                </div>
+              )}
+              {pointsCut > 0 && (
+                <div className="billing-summary-row">
+                  <span className="text-fg-muted">Loyalty points</span>
+                  <span className="tabular-nums" style={{ color: 'var(--success)' }}>−{inr.format(pointsCut)}</span>
                 </div>
               )}
               {walletCut > 0 && (
@@ -1313,19 +1515,6 @@ export default function BillingPage() {
       </section>
 
       <section className="billing-panel billing-ticket">
-        {(picked || customerId) && (memberPercent > 0 || picked?.membershipName || walletBalance > 0 || loyaltyPoints > 0 || heldPacks.length > 0) && (
-          <div className="rounded-xl px-3 py-2.5 space-y-1.5" style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}>
-            <p className="text-[12px] font-semibold text-fg inline-flex items-center gap-1">
-              {picked?.fullName || form.customerName || 'Customer'}
-              <GuestPerkIcons customer={picked} packs={heldPacks} />
-            </p>
-            <GuestPerks customer={picked} packs={heldPacks} />
-            {loyaltyPoints > 0 && (
-              <p className="text-[12px] text-fg-muted">{loyaltyPoints} loyalty points</p>
-            )}
-          </div>
-        )}
-
         {!viewing && (
           <div className="space-y-2.5">
             <p className="text-[12px] font-medium text-fg-2">Customer</p>
@@ -1428,9 +1617,21 @@ export default function BillingPage() {
         {viewing && (
           <div>
             <p className="text-[12px] font-medium text-fg-2">Customer</p>
-            <p className="text-[13px] font-medium text-fg mt-1">{viewing.customerName || 'Guest'}</p>
-            {viewing.customerPhone && <p className="text-[12px] text-fg-muted">{viewing.customerPhone}</p>}
-            {viewing.customerEmail && <p className="text-[12px] text-fg-muted">{viewing.customerEmail}</p>}
+            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+              <p className="text-[13px] font-medium text-fg inline-flex items-center gap-1">
+                {viewing.customerName || 'Guest'}
+                <GuestPerkIcons customer={picked} packs={heldPacks} />
+              </p>
+              <GuestPerks customer={picked} packs={heldPacks} />
+            </div>
+            {loyaltyPoints > 0 && (
+              <p className="text-[12px] text-fg-muted mt-1">{loyaltyPoints} loyalty points</p>
+            )}
+            {(viewing.customerPhone || viewing.customerEmail) && (
+              <p className="text-[12px] text-fg-muted">
+                {[viewing.customerPhone, viewing.customerEmail].filter(Boolean).join(' · ')}
+              </p>
+            )}
           </div>
         )}
 
@@ -1485,12 +1686,29 @@ export default function BillingPage() {
                         const saved = await patch(`/invoices/${viewing.id}/discount`, body)
                         setViewing(saved)
                         setInvoices(current => (current || []).map(row => String(row.id) === String(saved.id) ? saved : row))
+                        const percent = shownDiscountPercent(saved, saved.subtotal, saved.discount)
+                        setForm(current => ({
+                          ...current,
+                          discountKind: percent > 0 ? 'percent' : 'amount',
+                          discountValue: percent > 0 ? String(percent) : String(saved.discount || ''),
+                          discount: percent,
+                        }))
                       } catch (err) {
                         setError(err.message)
                       }
                     }}
                   >
                     Apply discount
+                  </button>
+                )}
+                {(Number(form.discountValue) > 0 || Number(viewing?.discount) > 0 || displayDiscount > 0) && (
+                  <button
+                    type="button"
+                    className="w-full py-2 rounded-xl text-sm font-semibold"
+                    style={{ color: 'var(--danger)', background: 'var(--danger-soft)', border: '1px solid var(--danger)' }}
+                    onClick={removeDiscount}
+                  >
+                    Remove discount
                   </button>
                 )}
               </div>
@@ -1566,14 +1784,20 @@ export default function BillingPage() {
           lines: billLines,
           tax: displayGst,
           taxLabel: !viewing && discount > 0 ? `GST (after ₹${discount} off)` : 'CGST + SGST',
+          hideGst: pricesIncludeGst(billLines),
           subtotalAmount: displaySubtotal,
           discountAmount: displayDiscount,
+          discountPercent: displayDiscountPercent,
+          onRemoveDiscount: (!viewing || viewing.status !== 'paid') ? removeDiscount : null,
           amount: displayTotal,
           due: viewing?.status === 'paid'
             ? (viewing._parts?.length ? viewing._parts : [viewing]).reduce((sum, part) => sum + Number(part.settlement?.tender || 0), 0)
             : amountDue,
           walletOff: (viewing?.status === 'paid' ? walletSplit(viewing).actual : ((viewing || form.payNow) ? walletUse : 0)) + packageOff,
           bonusOff: viewing?.status === 'paid' ? walletSplit(viewing).bonus : ((viewing || form.payNow) ? bonusUse : 0),
+          pointsOff: viewing?.status === 'paid'
+            ? (viewing._parts?.length ? viewing._parts : [viewing]).reduce((sum, part) => sum + Number(part.settlement?.points || 0), 0)
+            : ((viewing || form.payNow) ? pointsUse * pointValue : 0),
           membershipOff: {
             wallet: viewing?.status === 'paid' ? walletSplit(viewing).actual : ((viewing || form.payNow) ? walletUse : 0),
             package: packageOff,
@@ -1715,9 +1939,6 @@ export default function BillingPage() {
                   />
                 </label>
               )}
-              <p className="text-[12px] text-fg-muted">
-                Prepaid visits {inrExact.format(packageOff)} · Membership {inrExact.format(memberOff)} · Bonus {inrExact.format(bonusUse)} · Points {inrExact.format(pointsUse)} · Wallet {inrExact.format(walletUse)} · Due {inrExact.format(amountDue)}
-              </p>
             </div>
           ) : null,
           payMethods: (viewing ? viewing.status !== 'paid' : form.payNow)
@@ -1728,6 +1949,7 @@ export default function BillingPage() {
               }
             : null,
           footer: (
+            <>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <button
                 type="button"
@@ -1755,14 +1977,18 @@ export default function BillingPage() {
               </button>
               <button
                 type="button"
-                disabled={!billLines.length}
-                onClick={() => shareWhatsApp(viewing || previewBill())}
-                className="w-full py-2.5 rounded-xl text-[13px] font-semibold disabled:cursor-not-allowed"
+                disabled={sendingWhatsApp || viewing?.status !== 'paid'}
+                onClick={() => sendWhatsAppInvoice(viewing)}
+                className="w-full py-2.5 rounded-xl text-[13px] font-semibold disabled:cursor-not-allowed disabled:opacity-40"
                 style={{ background: 'var(--text-primary)', color: 'var(--invert-text, #fff)' }}
               >
-                WhatsApp invoice
+                {whatsappLabel(viewing)}
               </button>
             </div>
+            {(whatsappNote || whatsappStatusText(viewing)) && (
+              <p className="text-[12px] text-fg-muted">{whatsappNote || whatsappStatusText(viewing)}</p>
+            )}
+          </>
           ),
         })}
       </section>
@@ -1771,6 +1997,46 @@ export default function BillingPage() {
 
   return (
     <div className={`billing-page space-y-4 ${tab === 'editor' ? 'is-editor' : ''}`}>
+      {resendConfirm && createPortal(
+        <div
+          className="fixed inset-0 z-[200] bg-black/50 flex items-center justify-center p-4"
+          onClick={() => setResendConfirm(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="resend-invoice-title"
+            className="w-full max-w-sm rounded-2xl p-5 space-y-4"
+            style={{ background: 'var(--card-bg)', border: '1px solid var(--border)' }}
+            onClick={e => e.stopPropagation()}
+          >
+            <div>
+              <h3 id="resend-invoice-title" className="text-[15px] font-semibold text-fg">Resend Invoice</h3>
+              <p className="text-[13px] text-fg-2 mt-1.5">
+                Send {resendConfirm.number || 'this invoice'} to {resendConfirm.customerName || 'the customer'} on WhatsApp again?
+              </p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" className="btn-ghost px-3 py-2 rounded-lg text-[13px] font-medium" onClick={() => setResendConfirm(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn-primary px-4 py-2 rounded-lg text-[13px] font-medium"
+                onClick={() => {
+                  const bill = resendConfirm
+                  setResendConfirm(null)
+                  sendWhatsAppInvoice(bill, { resend: true })
+                }}
+              >
+                Resend Invoice
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )}
+
       {payConfirm && createPortal(
         <div
           className="fixed inset-0 z-[200] bg-black/50 flex items-center justify-center p-4"
@@ -1854,6 +2120,16 @@ export default function BillingPage() {
                   onClick={() => printBill(savedConfirm.bill)}
                 >
                   <Printer size={14} /> Print again
+                </button>
+              )}
+              {savedConfirm.paid && savedConfirm.bill && (
+                <button
+                  type="button"
+                  disabled={sendingWhatsApp}
+                  className="btn-ghost px-3 py-2 rounded-lg text-[13px] font-medium disabled:cursor-not-allowed"
+                  onClick={() => sendWhatsAppInvoice(savedConfirm.bill)}
+                >
+                  {whatsappLabel(savedConfirm.bill)}
                 </button>
               )}
               <button
@@ -1977,8 +2253,13 @@ export default function BillingPage() {
                   const items = [
                     { label: 'Open bill', onClick: () => openBill(row) },
                     { label: 'Print bill', onClick: () => printBill(row) },
-                    { label: 'WhatsApp invoice', onClick: () => shareWhatsApp(row) },
                   ]
+                  if (row.status === 'paid') {
+                    items.push({
+                      label: whatsappFailed(row) ? 'Retry WhatsApp invoice' : whatsappSent(row) ? 'Resend Invoice' : 'WhatsApp invoice',
+                      onClick: () => sendWhatsAppInvoice(row),
+                    })
+                  }
                   if (row.status === 'unpaid') {
                     items.push(
                       { label: 'Pay UPI', onClick: () => askPay(row, 'upi') },

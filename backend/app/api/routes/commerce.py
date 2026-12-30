@@ -11,7 +11,8 @@ from collections import Counter, defaultdict
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
+from fastapi.responses import Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import aliased
 from sqlalchemy.orm.attributes import flag_modified
@@ -28,6 +29,7 @@ from app.models import (
     Invoice,
     InvoiceLine,
     InvoiceStatus,
+    InvoiceWhatsApp,
     Package,
     PackageService,
     PackageStatus,
@@ -45,6 +47,8 @@ from app.schemas import (
     InvoiceLineOut,
     InvoiceLinesIn,
     InvoiceOut,
+    InvoiceWhatsAppIn,
+    InvoiceWhatsAppOut,
     PayInvoiceIn,
     PaymentMethodIn,
     ProductIn,
@@ -57,6 +61,8 @@ from app.schemas import (
 )
 from app.services.access import ensure_salon_access, require_role
 from app.services.customers import attach_login, claim_account, ensure_customer_access, reuse_or_create
+from app.services.gst import bill_total as gst_bill_total
+from app.services.gst import gross_from_net as gst_gross_from_net
 from app.services.gst import money as gst_money
 from app.services.gst import net_unit as gst_net_unit
 from app.services.gst import payable as gst_payable
@@ -64,6 +70,7 @@ from app.services.gst import price_lines as gst_price_lines
 from app.services.money import revenue_by_day
 
 router = APIRouter(tags=["commerce"])
+public_router = APIRouter(prefix="/public", tags=["public"])
 
 KOLKATA = ZoneInfo("Asia/Kolkata")
 # The salon desk raises bills and keeps stock. The website owner does not.
@@ -75,6 +82,23 @@ AUDIENCES = {"all", "birthday", "due", "recent"}
 
 def _money(value) -> float:
     return round(float(value or 0), 2)
+
+
+async def _whatsapp_fields(db: DB, invoice_id: uuid.UUID) -> dict:
+    row = await db.scalar(select(InvoiceWhatsApp).where(InvoiceWhatsApp.invoice_id == invoice_id))
+    if row is None:
+        return {
+            "whatsapp_status": None,
+            "whatsapp_sent_at": None,
+            "whatsapp_error": None,
+            "whatsapp_message_id": None,
+        }
+    return {
+        "whatsapp_status": row.status,
+        "whatsapp_sent_at": row.sent_at,
+        "whatsapp_error": row.error,
+        "whatsapp_message_id": row.provider_message_id,
+    }
 
 
 def _report_pay(name: str, paid, pay_labels: dict) -> ReportPay:
@@ -144,12 +168,18 @@ async def _invoice_out(db: DB, invoice: Invoice) -> InvoiceOut:
     if invoice.appointment_id:
         appt = await db.get(Appointment, invoice.appointment_id)
         source = appt.source.value if appt and appt.source else None
+    service_ids = {line.service_id for line, _staff_name in rows if line.service_id}
+    services = {}
+    if service_ids:
+        found = await db.scalars(select(Service).where(Service.id.in_(service_ids)))
+        services = {row.id: row for row in found}
     return InvoiceOut(
         id=invoice.id,
         salon_id=invoice.salon_id,
         number=invoice.number,
         customer_id=invoice.customer_id,
         customer_name=customer.full_name if customer else "Customer",
+        customer_phone=customer.phone if customer else None,
         customer_email=customer.email if customer else None,
         appointment_id=invoice.appointment_id,
         source=source,
@@ -157,10 +187,12 @@ async def _invoice_out(db: DB, invoice: Invoice) -> InvoiceOut:
         pay_method=invoice.pay_method,
         subtotal=_money(invoice.subtotal),
         discount=_money(invoice.discount),
+        discount_percent=_shown_discount_percent(invoice),
         gst=_money(invoice.gst),
         total=_money(invoice.total),
         paid_at=invoice.paid_at,
         settlement=invoice.settlement,
+        **(await _whatsapp_fields(db, invoice.id)),
         lines=[
             InvoiceLineOut(
                 kind=line.kind,
@@ -168,6 +200,7 @@ async def _invoice_out(db: DB, invoice: Invoice) -> InvoiceOut:
                 qty=line.qty,
                 unit_price=_money(line.unit_price),
                 gst_rate=_money(line.gst_rate),
+                gst_included=bool(line.gst_included) or bool(services.get(line.service_id) and services[line.service_id].gst_included),
                 line_total=_money(line.line_total),
                 staff_name=staff_name,
                 service_id=line.service_id,
@@ -194,6 +227,20 @@ def _price_lines(
     return gst_price_lines(raw, discount_percent, discount_amount)
 
 
+def _shown_discount_percent(invoice: Invoice) -> float:
+    stored = invoice.discount_percent
+    if stored is not None:
+        return _money(stored)
+    subtotal = float(invoice.subtotal or 0)
+    discount = float(invoice.discount or 0)
+    if subtotal <= 0 or discount <= 0:
+        return 0
+    percent = _money(discount / subtotal * 100)
+    if _money(subtotal * percent / 100) == _money(discount):
+        return percent
+    return 0
+
+
 DISCOUNT_ROLES = {Role.super_admin, Role.admin, Role.manager, Role.employee}
 
 
@@ -217,10 +264,13 @@ def _service_price(service: Service, qty: int = 1) -> tuple:
     return (_net_unit(service.price, service.gst_rate, included), qty, float(service.gst_rate), included, listed)
 
 
-def _line_price(line: InvoiceLine, keep_listed: bool) -> tuple:
+def _line_price(line: InvoiceLine, keep_listed: bool = True) -> tuple:
     included = bool(getattr(line, "gst_included", False))
-    listed = float(line.line_total) if included and keep_listed else None
-    return (float(line.unit_price), int(line.qty), float(line.gst_rate), included, listed)
+    qty = int(line.qty)
+    rate = float(line.gst_rate or 0)
+    net = float(line.unit_price)
+    listed = gst_money(gst_gross_from_net(gst_money(net * qty), rate)) if included else None
+    return (net, qty, rate, included, listed)
 
 
 _VISIT_NOTE = re.compile(r"^__visit:([0-9a-f-]{36})__", re.I)
@@ -262,7 +312,7 @@ async def _reprice_invoice(db: DB, invoice: Invoice) -> None:
     invoice.subtotal = subtotal
     invoice.discount = discount
     invoice.gst = gst
-    invoice.total = round(subtotal - discount + gst, 2)
+    invoice.total = gst_bill_total(subtotal, discount)
 
 
 async def raise_visit_bill(db: DB, appt: Appointment) -> Invoice | None:
@@ -337,7 +387,7 @@ async def raise_visit_bill(db: DB, appt: Appointment) -> Invoice | None:
             subtotal=subtotal,
             discount=discount,
             gst=gst,
-            total=round(subtotal - discount + gst, 2),
+            total=gst_bill_total(subtotal, discount),
         )
         db.add(invoice)
         await db.flush()
@@ -371,7 +421,7 @@ async def raise_visit_bill(db: DB, appt: Appointment) -> Invoice | None:
         subtotal=subtotal,
         discount=discount,
         gst=gst,
-        total=round(subtotal - discount + gst, 2),
+        total=gst_bill_total(subtotal, discount),
     )
     db.add(invoice)
     await db.flush()
@@ -391,7 +441,39 @@ async def raise_visit_bill(db: DB, appt: Appointment) -> Invoice | None:
             )
         )
     await db.flush()
+    await _apply_visit_offers(db, invoice, priced)
     return invoice
+
+
+async def _apply_visit_offers(db: DB, invoice: Invoice, priced: list[tuple[Appointment, Service]]) -> None:
+    from app.services.gst import payable as gst_payable
+    from app.services.offers import visit_offer_discount
+
+    primary = priced[0][0]
+    lines = [
+        (service.id, gst_payable(service.price, service.gst_rate, bool(service.gst_included)))
+        for _row, service in priced
+    ]
+    amount = await visit_offer_discount(
+        db,
+        invoice.salon_id,
+        primary.offer_id,
+        primary.addon_offer_id,
+        lines,
+        booked_at=primary.created_at,
+    )
+    if amount <= 0:
+        return
+    raw = [_line_price(line, True) for line in await db.scalars(select(InvoiceLine).where(InvoiceLine.invoice_id == invoice.id))]
+    subtotal, discount, gst, totals = _price_lines(raw, 0, amount)
+    invoice_lines = list(await db.scalars(select(InvoiceLine).where(InvoiceLine.invoice_id == invoice.id)))
+    for line, total in zip(invoice_lines, totals, strict=False):
+        line.line_total = total
+    invoice.subtotal = subtotal
+    invoice.discount = discount
+    invoice.gst = gst
+    invoice.total = gst_bill_total(subtotal, discount)
+    await db.flush()
 
 
 async def _package_balance(db: DB, customer: Customer) -> tuple[list[CustomerPackage], int]:
@@ -587,7 +669,6 @@ async def _mark_paid(
         return
 
     from app.services.notices import announce_payment
-    from app.services.whatsapp import notify_invoice
 
     tenant = await db.get(Tenant, invoice.tenant_id)
     packages_on = await tenant_allows(db, tenant, "packages")
@@ -645,9 +726,6 @@ async def _mark_paid(
     invoice.pay_method = method
     invoice.paid_at = datetime.now(UTC)
     await announce_payment(db, invoice, customer)
-    salon = await db.get(Salon, invoice.salon_id)
-    if salon is not None:
-        await notify_invoice(db, invoice=invoice, customer=customer, salon=salon)
 
 
 # ---------- Stock ----------
@@ -823,7 +901,32 @@ async def create_invoice(body: InvoiceIn, user: CurrentUser, db: DB) -> InvoiceO
             )
         )
 
-    subtotal, discount, gst, totals = _price_lines(priced, body.discount_percent, body.discount_amount)
+    offer_discount = 0.0
+    if appointment is not None:
+        from app.services.gst import payable as gst_payable
+        from app.services.offers import visit_offer_discount
+
+        offer_lines = []
+        for item in body.lines:
+            if item.kind != "service":
+                continue
+            service = await db.get(Service, item.ref_id)
+            if service is not None:
+                offer_lines.append(
+                    (service.id, gst_payable(service.price, service.gst_rate, bool(service.gst_included)) * item.qty)
+                )
+        offer_discount = await visit_offer_discount(
+            db,
+            salon.id,
+            appointment.offer_id,
+            appointment.addon_offer_id,
+            offer_lines,
+            booked_at=appointment.created_at,
+        )
+    combined_amount = body.discount_amount
+    if offer_discount:
+        combined_amount = round(float(body.discount_amount or 0) + offer_discount, 2)
+    subtotal, discount, gst, totals = _price_lines(priced, body.discount_percent, combined_amount)
     for line, total in zip(built, totals, strict=True):
         line.line_total = total
     invoice = Invoice(
@@ -835,8 +938,9 @@ async def create_invoice(body: InvoiceIn, user: CurrentUser, db: DB) -> InvoiceO
         status=InvoiceStatus.unpaid,
         subtotal=subtotal,
         discount=discount,
+        discount_percent=0 if combined_amount is not None else float(body.discount_percent or 0),
         gst=gst,
-        total=round(subtotal - discount + gst, 2),
+        total=gst_bill_total(subtotal, discount),
     )
     db.add(invoice)
     await db.flush()
@@ -901,6 +1005,69 @@ async def pay_invoice(invoice_id: uuid.UUID, body: PayInvoiceIn, user: CurrentUs
     return await _invoice_out(db, invoice)
 
 
+@router.get("/invoices/{invoice_id}/whatsapp", response_model=InvoiceWhatsAppOut)
+async def invoice_whatsapp_status(invoice_id: uuid.UUID, user: CurrentUser, db: DB) -> InvoiceWhatsAppOut:
+    require_role(user, *BILLING)
+    invoice = await db.get(Invoice, invoice_id)
+    if invoice is None:
+        raise NotFound("Invoice not found")
+    await ensure_salon_access(db, user, invoice.salon_id)
+    from app.services.invoice_whatsapp import load_send, send_out
+
+    customer = await db.get(Customer, invoice.customer_id)
+    row = await load_send(db, invoice.id)
+    return InvoiceWhatsAppOut(**send_out(invoice, row, customer.phone if customer else None))
+
+
+@router.post("/invoices/{invoice_id}/whatsapp", response_model=InvoiceWhatsAppOut)
+async def send_invoice_whatsapp(
+    invoice_id: uuid.UUID,
+    user: CurrentUser,
+    db: DB,
+    request: Request,
+    body: InvoiceWhatsAppIn | None = None,
+) -> InvoiceWhatsAppOut:
+    require_role(user, *BILLING)
+    invoice = await db.scalar(select(Invoice).where(Invoice.id == invoice_id).with_for_update())
+    if invoice is None:
+        raise NotFound("Invoice not found")
+    await ensure_salon_access(db, user, invoice.salon_id)
+    from app.services.invoice_whatsapp import send_invoice_whatsapp as deliver_invoice
+    from app.services.invoice_whatsapp import send_out
+
+    payload = body or InvoiceWhatsAppIn()
+    row = await deliver_invoice(
+        db,
+        invoice=invoice,
+        request_base=str(request.base_url),
+        resend=payload.resend,
+    )
+    customer = await db.get(Customer, invoice.customer_id)
+    return InvoiceWhatsAppOut(**send_out(invoice, row, customer.phone if customer else None))
+
+
+@public_router.get("/invoice-pdf/{invoice_id}")
+async def public_invoice_pdf(
+    invoice_id: uuid.UUID,
+    db: DB,
+    exp: int = Query(),
+    token: str = Query(),
+) -> Response:
+    from app.services.invoice_whatsapp import load_send, pdf_token_ok
+
+    if not pdf_token_ok(invoice_id, exp, token):
+        raise NotFound("Invoice not found")
+    row = await load_send(db, invoice_id)
+    if row is None or not row.pdf_bytes:
+        raise NotFound("Invoice not found")
+    filename = row.pdf_filename or "invoice.pdf"
+    return Response(
+        content=row.pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @router.patch("/invoices/{invoice_id}/discount", response_model=InvoiceOut)
 async def update_invoice_discount(invoice_id: uuid.UUID, body: InvoiceDiscountIn, user: CurrentUser, db: DB) -> InvoiceOut:
     require_role(user, *BILLING)
@@ -917,14 +1084,16 @@ async def update_invoice_discount(invoice_id: uuid.UUID, body: InvoiceDiscountIn
     raw = [_line_price(line, True) for line in lines]
     if body.discount_amount is not None:
         subtotal, discount, gst, totals = _price_lines(raw, 0, body.discount_amount)
+        invoice.discount_percent = 0
     else:
         subtotal, discount, gst, totals = _price_lines(raw, body.discount_percent or 0)
+        invoice.discount_percent = float(body.discount_percent or 0)
     for line, total in zip(lines, totals, strict=False):
         line.line_total = total
     invoice.subtotal = subtotal
     invoice.discount = discount
     invoice.gst = gst
-    invoice.total = round(subtotal - discount + gst, 2)
+    invoice.total = gst_bill_total(subtotal, discount)
     await db.flush()
     return await _invoice_out(db, invoice)
 
@@ -1009,7 +1178,7 @@ async def add_invoice_lines(invoice_id: uuid.UUID, body: InvoiceLinesIn, user: C
     invoice.subtotal = subtotal
     invoice.discount = discount
     invoice.gst = gst
-    invoice.total = round(subtotal - discount + gst, 2)
+    invoice.total = gst_bill_total(subtotal, discount)
     for line, total in zip(existing, totals, strict=True):
         line.line_total = total
     await db.flush()

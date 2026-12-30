@@ -367,6 +367,7 @@ export default function SettingsPage() {
                 <input type="time" value={closesAt} onChange={e => setClosesAt(e.target.value)} className="input-field text-sm mt-1" />
               </label>
             </div>
+            <p className="text-fg-muted text-xs">Select the days your salon is closed.</p>
             <div className="flex flex-wrap gap-2">
               {weekdays.map(([id, label]) => {
                 const closed = closedWeekdays.includes(id)

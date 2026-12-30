@@ -45,6 +45,7 @@ FEATURE_DEFS: list[tuple[str, str, str, str, int]] = [
     ("inventory", "Inventory", "business", "Products and stock", 110),
     ("membership", "Membership", "business", "Memberships, packages, loyalty", 120),
     ("marketing", "Marketing", "business", "Reminders and campaigns", 130),
+    ("whatsapp", "WhatsApp", "business", "Booking confirmation and WhatsApp messages", 135),
     ("reports", "Reports", "business", "Sales, staff and customer reports", 140),
     ("branches", "Branches", "business", "Salons and Super Admin access", 150),
     ("settings", "Settings", "business", "Team access, login invites, and password resets", 160),
@@ -94,12 +95,13 @@ _PATH_FEATURES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"^/api/v1/invoices"), "operations"),
     (re.compile(r"^/api/v1/products"), "inventory"),
     (re.compile(r"^/api/v1/packages"), "business"),
+    (re.compile(r"^/api/v1/offers"), "business"),
     (re.compile(r"^/api/v1/customer-packages"), "business"),
     (re.compile(r"^/api/v1/membership-plans"), "business"),
     (re.compile(r"^/api/v1/customer-memberships"), "business"),
     (re.compile(r"^/api/v1/campaigns"), "business"),
     (re.compile(r"^/api/v1/reports"), "business"),
-    (re.compile(r"^/api/v1/whatsapp"), "business"),
+    (re.compile(r"^/api/v1/whatsapp"), "whatsapp"),
     (re.compile(r"^/api/v1/settings"), "business"),
     (re.compile(r"^/api/v1/users"), "users"),
     (re.compile(r"^/api/v1/dashboard"), "dashboard"),
@@ -504,7 +506,7 @@ async def decide(db: AsyncSession, user: User, feature: str) -> AccessDecision:
             f"Operations is locked after the {days}-day trial. Upgrade to the Pro Plan to restore it.",
         )
     if group == "business":
-        label = "Inventory" if feature == "inventory" else "Business"
+        label = {"inventory": "Inventory", "whatsapp": "WhatsApp"}.get(feature, "Business")
         return blocked(
             "pro_required",
             f"{label} is available on the Pro Plan.",

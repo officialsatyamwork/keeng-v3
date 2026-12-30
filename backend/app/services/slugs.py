@@ -34,10 +34,20 @@ def slugify_salon(name: str) -> str:
     return text
 
 
-async def allocate_salon_slug(db, name: str, *, exclude_id=None) -> str:
+def catalogue_place_slug(address: str | None = None, city: str | None = None) -> str:
+    """Short location piece for a branch catalogue URL, such as fc-road-pune."""
+    return slugify_salon(" ".join(part for part in (address, city) if part)) if (address or city) else ""
+
+
+def salon_slug_source(name: str, address: str | None = None, city: str | None = None) -> str:
+    place = " ".join(part for part in (address, city) if part)
+    return f"{name} {place}".strip() if place else name
+
+
+async def allocate_salon_slug(db, name: str, *, address: str | None = None, city: str | None = None, exclude_id=None) -> str:
     from app.models import Salon
 
-    base = slugify_salon(name)
+    base = slugify_salon(salon_slug_source(name, address, city))
     candidate = base
     n = 2
     while True:
@@ -55,4 +65,10 @@ async def allocate_salon_slug(db, name: str, *, exclude_id=None) -> str:
 async def assign_salon_slug(db, salon) -> None:
     if getattr(salon, "slug", None):
         return
-    salon.slug = await allocate_salon_slug(db, salon.name, exclude_id=getattr(salon, "id", None))
+    salon.slug = await allocate_salon_slug(
+        db,
+        salon.name,
+        address=getattr(salon, "address", None),
+        city=getattr(salon, "city", None),
+        exclude_id=getattr(salon, "id", None),
+    )

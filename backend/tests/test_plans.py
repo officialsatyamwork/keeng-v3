@@ -60,6 +60,7 @@ async def test_catalogue_stays_open_and_business_is_locked_on_day_one(client):
     assert me["featureAccess"]["operations"]["allowed"] is True
     assert me["featureAccess"]["business"]["allowed"] is False
     assert me["featureAccess"]["inventory"]["allowed"] is False
+    assert me["featureAccess"]["whatsapp"]["allowed"] is False
 
 
 async def test_operations_lock_after_trial(client):

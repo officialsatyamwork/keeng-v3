@@ -340,8 +340,8 @@ export default function ServicesPage() {
   const role = user?.role
   const desk = useDeskSalon()
   const salon = desk.salons.find(item => item.id === desk.salonId) || desk.salons[0]
-  const publicUrl = cataloguePublicUrl(salon?.slug)
-  const openUrl = catalogueOpenUrl(salon?.slug)
+  const publicUrl = cataloguePublicUrl(salon?.slug, salon)
+  const openUrl = catalogueOpenUrl(salon?.slug, salon)
   const [qr, setQr] = useState('')
   const [copied, setCopied] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)

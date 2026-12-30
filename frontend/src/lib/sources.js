@@ -1,16 +1,23 @@
 export const SOURCE_FILTERS = [
   { id: 'all', label: 'All Sources' },
   { id: 'desk', label: 'Desk Booking' },
-  { id: 'online', label: 'Catalogue' },
+  { id: 'online', label: 'QR Catalogue' },
   { id: 'phone', label: 'Phone' },
   { id: 'whatsapp', label: 'WhatsApp' },
   { id: 'walk_in', label: 'Walk-in' },
   { id: 'online_platform', label: 'Online Platform' },
 ]
 
+export const BOOKING_SOURCES = [
+  { id: 'desk', label: 'Desk Booking' },
+  { id: 'phone', label: 'Phone' },
+  { id: 'whatsapp', label: 'WhatsApp' },
+  { id: 'online_platform', label: 'Online Platform' },
+]
+
 export function sourceLabel(source) {
   if (source === 'walk_in') return 'Walk-in'
-  if (source === 'online') return 'Catalogue'
+  if (source === 'online') return 'QR Catalogue'
   if (source === 'whatsapp') return 'WhatsApp'
   if (source === 'online_platform') return 'Online Platform'
   if (source === 'phone') return 'Phone'

@@ -3,12 +3,13 @@ import { Link, useLocation } from 'react-router-dom'
 import { get } from '../../lib/api'
 import { deskPath, stripGroupHex } from '../../lib/paths'
 import { useAuth, ROLES } from '../../store/auth'
+import { ELITE_MODULES, isElitePlan } from '../../lib/plan'
 import { useTheme } from '../../context/ThemeContext'
 import logoBlack from '../../assets/logo-blacks.png'
 import logoWhite from '../../assets/logo-whites.png'
 import {
   LayoutDashboard, Calendar, Users, CreditCard,
-  UserCheck, Scissors, Package, Star, Megaphone, BarChart3,
+  UserCheck, Scissors, Package, Truck, Star, Megaphone, BarChart3,
   GitBranch, Settings, ChevronLeft, ChevronRight, LogOut, X, CalendarDays, Lock, SlidersHorizontal, BadgeIndianRupee,
 } from 'lucide-react'
 
@@ -26,17 +27,18 @@ const NAV = [
   { group: 'Catalogue', items: [
     { icon: Scissors, label: 'Catalogue', module: 'services', suffix: '/catalogue' },
     { icon: Package, label: 'Inventory', module: 'inventory', suffix: '/inventory' },
+    { icon: Truck, label: 'Supplier', module: 'suppliers', suffix: '/suppliers' },
   ]},
   { group: 'Platform', items: [
     { icon: BadgeIndianRupee, label: 'Subscriptions', module: 'subscriptions', suffix: '/subscriptions' },
     { icon: SlidersHorizontal, label: 'Plans & flags', module: 'plans', suffix: '/plans' },
   ]},
-  { group: 'Business', items: [
-    { icon: BadgeIndianRupee, label: 'Plan', module: 'plan', suffix: '/plan' },
-    { icon: Star, label: 'Membership', module: 'membership', suffix: '/membership' },
+  { group: 'Growth', items: [
+    { icon: Star, label: 'Retention', module: 'membership', suffix: '/membership' },
     { icon: Megaphone, label: 'Marketing', module: 'marketing', suffix: '/marketing' },
     { icon: BarChart3, label: 'Reports', module: 'reports', suffix: '/reports' },
     { icon: GitBranch, label: 'Branches', module: 'branches', suffix: '/branches' },
+    { icon: BadgeIndianRupee, label: 'Plan', module: 'plan', suffix: '/plan' },
     { icon: Settings, label: 'Settings', module: 'settings', suffix: '/settings' },
   ]},
 ]
@@ -62,6 +64,7 @@ function subscriptionUnlocks(module, sub) {
 }
 
 function navLocked(module, user, featureState) {
+  if (ELITE_MODULES.has(module)) return !isElitePlan(user)
   if (user?.isMasterAdmin) return false
   const state = featureState(module)
   if (!state || state.allowed !== false) return false

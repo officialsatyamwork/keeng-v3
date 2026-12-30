@@ -1,4 +1,4 @@
-"""Staff service skills. First-time setup can skip expertise and still book."""
+"""Staff service skills. Owners assign services; empty expertise cannot be booked."""
 
 from __future__ import annotations
 
@@ -33,45 +33,8 @@ async def salon_setup_open(db: AsyncSession, salon: Salon) -> bool:
 
 
 async def grant_setup_skills(db: AsyncSession, salon: Salon) -> None:
-    """Give onboarding staff every current service so demo booking can assign them."""
-    if not await salon_setup_open(db, salon):
-        return
-    service_ids = list(
-        await db.scalars(select(Service.id).where(Service.salon_id == salon.id, Service.is_active.is_(True)))
-    )
-    if not service_ids:
-        return
-    people = list(
-        await db.scalars(
-            select(User.id)
-            .join(Membership, Membership.user_id == User.id)
-            .where(
-                Membership.salon_id == salon.id,
-                User.is_active.is_(True),
-                User.role.in_([Role.staff, Role.employee]),
-            )
-        )
-    )
-    if not people:
-        return
-    existing_rows = (
-        await db.execute(
-            select(StaffService.user_id, StaffService.service_id).where(
-                StaffService.user_id.in_(people),
-                StaffService.service_id.in_(service_ids),
-            )
-        )
-    ).all()
-    owned: dict[uuid.UUID, set[uuid.UUID]] = {user_id: set() for user_id in people}
-    for user_id, service_id in existing_rows:
-        owned[user_id].add(service_id)
-    # Empty expertise still means they can do every current service. A chosen subset stays as picked.
-    for user_id, skills in owned.items():
-        if skills:
-            continue
-        for service_id in service_ids:
-            db.add(StaffService(user_id=user_id, service_id=service_id))
-    await db.flush()
+    """Onboarding no longer auto-assigns every service. Owners allocate staff themselves."""
+    return
 
 
 async def grant_setup_skills_for_salon_id(db: AsyncSession, salon_id: uuid.UUID) -> None:
@@ -88,7 +51,7 @@ async def _salon_staff_ids(db: AsyncSession, salon_id: uuid.UUID) -> list[uuid.U
             .where(
                 Membership.salon_id == salon_id,
                 User.is_active.is_(True),
-                User.role.in_([Role.staff, Role.employee]),
+                User.role.in_([Role.staff, Role.employee, Role.manager]),
             )
         )
     )

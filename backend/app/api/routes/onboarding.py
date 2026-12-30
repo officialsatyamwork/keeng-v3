@@ -17,7 +17,7 @@ from app.services.access import accessible_salon_ids, require_role
 from app.services.audit import audit
 from app.services.entitlements import ensure_subscription, refresh_status
 from app.services.salon_reset import reset_salon_setup, salon_has_setup_before
-from app.services.staff_skills import grant_setup_skills, infer_client_audience
+from app.services.staff_skills import infer_client_audience
 from app.services.subscriptions import activate_trial_for_tenant
 
 router = APIRouter(prefix="/onboarding", tags=["onboarding"])
@@ -26,8 +26,15 @@ DEMO_CUSTOMER_NAME = "Demo Customer"
 DEMO_CUSTOMER_NOTE = "Demo customer — sample profile for onboarding. Not a real client."
 
 
+FIRST_STEP = 3
+LAST_STEP = 8
+STAFF_STEP = 4
+CATALOGUE_STEP = 5
+MAX_STAFF_COUNT = 50
+
+
 class OnboardingDraftIn(Camel):
-    step: int | None = Field(default=None, ge=3, le=7)
+    step: int | None = Field(default=None, ge=3, le=8)
     draft: dict | None = None
 
 
@@ -216,13 +223,90 @@ async def _has_demo_data(db: DB, salon: Salon) -> bool:
     return bool((demo_customer or 0) + (demo_appt or 0))
 
 
+def _staff_count(draft: dict | None) -> int:
+    raw = (draft or {}).get("staffCount")
+    try:
+        count = int(raw)
+    except (TypeError, ValueError):
+        return 0
+    if count < 1:
+        return 0
+    return min(count, MAX_STAFF_COUNT)
+
+
+async def _unassigned_services(db: DB, salon: Salon) -> list[str]:
+    services = list(
+        await db.scalars(
+            select(Service)
+            .where(Service.salon_id == salon.id, Service.is_active.is_(True))
+            .order_by(Service.name)
+        )
+    )
+    if not services:
+        return []
+    assigned = set(
+        await db.scalars(
+            select(StaffService.service_id)
+            .join(Service, Service.id == StaffService.service_id)
+            .join(User, User.id == StaffService.user_id)
+            .join(Membership, Membership.user_id == User.id)
+            .where(
+                Service.salon_id == salon.id,
+                Membership.salon_id == salon.id,
+                User.is_active.is_(True),
+                User.role.in_([Role.staff, Role.employee, Role.manager]),
+            )
+        )
+    )
+    return [row.name for row in services if row.id not in assigned]
+
+
+async def _setup_issues(db: DB, user: User, salon: Salon) -> dict:
+    staff = await _staff_rows(db, salon)
+    services = await _service_rows(db, salon)
+    count = _staff_count(user.onboarding_draft)
+    unassigned = await _unassigned_services(db, salon)
+    return {
+        "staffCount": count,
+        "staffAdded": len(staff),
+        "serviceCount": len(services),
+        "unassignedServices": unassigned,
+    }
+
+
+def _assert_staff_ready(issues: dict) -> None:
+    count = issues["staffCount"]
+    if count < 1:
+        raise AppError("Enter how many staff members work at your salon", code="staff_count_required")
+    if issues["staffAdded"] < count:
+        missing = count - issues["staffAdded"]
+        raise AppError(
+            f"Add all {count} staff members before continuing. {missing} still needed.",
+            code="staff_incomplete",
+        )
+
+
+def _assert_services_assigned(issues: dict) -> None:
+    if issues["serviceCount"] < 1:
+        raise AppError("Add at least one service before continuing", code="services_required")
+    names = issues["unassignedServices"]
+    if names:
+        raise AppError(
+            "Some services are not assigned to any staff member. Please assign at least one staff member to the following services: "
+            + ", ".join(names)
+            + ".",
+            code="services_unassigned",
+            details={"unassignedServices": names, "step": CATALOGUE_STEP},
+        )
+
+
 async def _payload(db: DB, user: User) -> dict:
     salon = await _salon_for(db, user)
-    await grant_setup_skills(db, salon)
     tenant = await db.get(Tenant, user.tenant_id)
     sub = await ensure_subscription(db, tenant) if tenant else None
     status = refresh_status(sub) if sub else None
-    step = user.onboarding_step or 3
+    step = user.onboarding_step or FIRST_STEP
+    issues = await _setup_issues(db, user, salon)
     return {
         "step": step,
         "draft": user.onboarding_draft or {},
@@ -239,6 +323,7 @@ async def _payload(db: DB, user: User) -> dict:
         "trialStatus": status,
         "trialStartedAt": sub.trial_started_at.isoformat() if sub and sub.trial_activated else None,
         "trialExpiresAt": sub.trial_expires_at.isoformat() if sub and sub.trial_activated else None,
+        **issues,
     }
 
 
@@ -249,7 +334,7 @@ async def get_onboarding(user: CurrentUser, db: DB) -> dict:
         salon = await _salon_for(db, user)
         if await salon_has_setup_before(db, salon.id, user.created_at):
             await reset_salon_setup(db, [salon.id])
-            user.onboarding_step = 3
+            user.onboarding_step = FIRST_STEP
             user.onboarding_draft = None
             await db.flush()
     return await _payload(db, user)
@@ -258,12 +343,25 @@ async def get_onboarding(user: CurrentUser, db: DB) -> dict:
 @router.patch("")
 async def save_onboarding(body: OnboardingDraftIn, user: CurrentUser, db: DB) -> dict:
     _require_owner(user)
-    if body.step is not None:
-        user.onboarding_step = body.step
     if body.draft is not None:
         current = dict(user.onboarding_draft or {})
         current.update(body.draft)
+        if "staffCount" in current:
+            current["staffCount"] = _staff_count(current)
         user.onboarding_draft = current
+    salon = await _salon_for(db, user)
+    issues = await _setup_issues(db, user, salon)
+    if body.step is not None:
+        next_step = body.step
+        current_step = user.onboarding_step or FIRST_STEP
+        if next_step > current_step:
+            if next_step > FIRST_STEP and issues["staffCount"] < 1:
+                raise AppError("Enter how many staff members work at your salon", code="staff_count_required")
+            if next_step > STAFF_STEP:
+                _assert_staff_ready(issues)
+            if next_step > CATALOGUE_STEP:
+                _assert_services_assigned(issues)
+        user.onboarding_step = next_step
     await db.flush()
     return await _payload(db, user)
 
@@ -344,14 +442,17 @@ async def complete_onboarding(body: OnboardingCompleteIn, user: CurrentUser, req
         raise NotFound("Subscription not found")
     if user.terms_accepted_at is None and not body.accepted_terms:
         raise AppError("Please accept the Keeng terms to continue", code="terms_required")
+    salon = await _salon_for(db, user)
+    issues = await _setup_issues(db, user, salon)
+    _assert_staff_ready(issues)
+    _assert_services_assigned(issues)
     if user.terms_accepted_at is None:
         user.terms_accepted_at = datetime.now(UTC)
         audit(db, actor=user, action="auth.accept_terms", target_type="user", target_id=user.id, ip=client_ip(request))
     sub = await ensure_subscription(db, tenant)
     already_active = bool(sub.trial_activated)
     await activate_trial_for_tenant(db, tenant)
-    user.onboarding_step = 7
-    salon = await _salon_for(db, user)
+    user.onboarding_step = LAST_STEP
     existing_notice = await db.scalar(
         select(Notice.id).where(
             Notice.user_id == user.id,

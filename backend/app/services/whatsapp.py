@@ -22,7 +22,8 @@ The webhook (topic message.sender.user, message.status.updated, contact.created)
 is documented at
 https://aisensy.stoplight.io/docs/project-api/56ea5a8f1cc9a-project-webhook
 
-Transactional messages go through SandeshAI when SANDESH_API_KEY is set.
+The approved booking_confirmation template goes through SandeshAI when SANDESH_API_KEY is set.
+Other transactional kinds stay on the existing WhatsApp backend until those templates are approved.
 Offer, winback, and birthday campaigns stay on the log until marketing is connected.
 WHATSAPP_BACKEND=console stores the text in whatsapp_messages and does not call a provider.
 WHATSAPP_BACKEND=meta sends through graph.facebook.com using the phone number id.
@@ -288,6 +289,8 @@ TRANSACTIONAL = frozenset({"confirmation", "reminder", "reschedule", "invoice", 
 
 def _sandesh_campaign(kind: str) -> str:
     settings = get_settings()
+    if kind == "confirmation":
+        return (settings.sandesh_booking_campaign or "booking_confirmation").strip()
     named = (settings.sandesh_campaign or "").strip()
     return named or kind
 
@@ -490,12 +493,18 @@ async def _deliver_sandesh(
     settings = get_settings()
     campaign = _sandesh_campaign(kind)
     number = e164(local)
+    variables = [_clean(part) for part in params]
+    if kind == "confirmation" and len(variables) != 6:
+        row.status = "failed"
+        row.error = "booking_confirmation needs 6 template variables"
+        log.warning("sandesh %s failed: %s", kind, row.error)
+        return row
     payload = {
         "apiKey": settings.sandesh_api_key,
         "campaignName": campaign,
         "whatsappNumber": number,
         "contactName": (contact_name or "Customer")[:80],
-        "templateVariables": [_clean(part) for part in params] or [_clean(row.body)],
+        "templateVariables": variables or [_clean(row.body)],
     }
     url = f"{settings.sandesh_base_url.rstrip('/')}/whatsapp/campaign/api/"
     try:
@@ -507,14 +516,20 @@ async def _deliver_sandesh(
                 data = response.json()
             except json.JSONDecodeError:
                 data = response.text
-        if response.status_code >= 400:
-            detail = data.get("msg") if isinstance(data, dict) else None
+        detail = data.get("msg") if isinstance(data, dict) else None
+        accepted = (
+            response.status_code == 200
+            and isinstance(detail, str)
+            and "success" in detail.lower()
+        )
+        if not accepted:
             row.status = "failed"
-            row.error = str(detail or data)[:500]
+            row.error = str(detail or data or f"HTTP {response.status_code}")[:500]
             log.warning("sandesh %s failed: %s", kind, row.error)
             return row
         row.provider_message_id = _provider_id(data)
         row.status = "sent"
+        log.info("sandesh %s sent to %s campaign %s", kind, local, campaign)
     except Exception as exc:
         row.status = "failed"
         row.error = str(exc)[:500]
@@ -556,7 +571,7 @@ async def deliver(
         row.status = "skipped"
         return row
     settings = get_settings()
-    if settings.sandesh_api_key and kind in TRANSACTIONAL and not session:
+    if settings.sandesh_api_key and kind == "confirmation" and not session:
         return await _deliver_sandesh(
             row,
             local=local,
@@ -655,6 +670,15 @@ def _toggle(messaging: SalonMessaging, kind: str) -> bool:
     return bool(getattr(messaging, f"send_{kind}", True))
 
 
+async def salon_whatsapp_allowed(db: AsyncSession, salon: Salon) -> bool:
+    """WhatsApp sending and inbox replies are Pro-only."""
+    from app.models import Tenant
+    from app.services.entitlements import tenant_allows
+
+    tenant = await db.get(Tenant, salon.tenant_id)
+    return await tenant_allows(db, tenant, "whatsapp")
+
+
 async def _send_kind(
     db: AsyncSession,
     *,
@@ -667,6 +691,8 @@ async def _send_kind(
     invoice: Invoice | None = None,
 ) -> None:
     if not customer.phone:
+        return
+    if not await salon_whatsapp_allowed(db, salon):
         return
     messaging = await ensure_messaging(db, salon.id)
     if not _toggle(messaging, kind):
@@ -689,20 +715,94 @@ async def _send_kind(
     )
 
 
-async def notify_booked(db: AsyncSession, *, appointment: Appointment, customer: Customer, service: Service, salon: Salon) -> None:
+def _visit_date(moment: datetime, zone: ZoneInfo) -> str:
+    return moment.astimezone(zone).strftime("%d %b %Y")
+
+
+def _visit_time(moment: datetime, zone: ZoneInfo) -> str:
+    local = moment.astimezone(zone)
+    hour = local.strftime("%I").lstrip("0") or "12"
+    return f"{hour}:{local.strftime('%M %p')}"
+
+
+async def _visit_lines(db: AsyncSession, appointment: Appointment) -> list[Appointment]:
+    notes = appointment.notes or ""
+    marker = re.match(r"^__visit:([0-9a-f-]{36})__", notes, re.I)
+    if marker is None:
+        return [appointment]
+    rows = (
+        await db.scalars(
+            select(Appointment)
+            .where(
+                Appointment.salon_id == appointment.salon_id,
+                Appointment.customer_id == appointment.customer_id,
+                Appointment.removed_at.is_(None),
+                Appointment.notes.is_not(None),
+                Appointment.notes.like(f"__visit:{marker.group(1)}__%"),
+            )
+            .order_by(Appointment.starts_at)
+        )
+    ).all()
+    return list(rows) or [appointment]
+
+
+async def notify_confirmed(
+    db: AsyncSession,
+    *,
+    appointment: Appointment,
+    customer: Customer,
+    service: Service,
+    salon: Salon,
+    staff: User | None = None,
+) -> None:
+    """Send booking_confirmation after a manager or owner confirms. Never raises to the caller."""
     try:
-        when = when_label(appointment.starts_at)
+        from app.services.hours import salon_zone
+
+        rows = await _visit_lines(db, appointment)
+        names: list[str] = []
+        staff_names: list[str] = []
+        for row in rows:
+            line = await db.get(Service, row.service_id)
+            if line is not None and line.name not in names:
+                names.append(line.name)
+            person = staff if row.id == appointment.id and staff is not None else None
+            if person is None and row.staff_user_id:
+                person = await db.get(User, row.staff_user_id)
+            if person is not None and person.full_name not in staff_names:
+                staff_names.append(person.full_name)
+        zone = await salon_zone(db, salon)
+        start = rows[0].starts_at
+        service_name = ", ".join(names) or service.name
+        staff_name = ", ".join(staff_names) or (staff.full_name if staff is not None else "Salon team")
+        date_label = _visit_date(start, zone)
+        time_label = _visit_time(start, zone)
         await _send_kind(
             db,
             salon=salon,
             customer=customer,
             kind="confirmation",
             appointment=appointment,
-            body=f"Hi {customer.full_name}, your {service.name} at {salon.name} is booked for {when}.",
-            params=[customer.full_name, salon.name, service.name, when],
+            body=(
+                f"Hello {customer.full_name}, your appointment at {salon.name} is confirmed "
+                f"for {date_label} at {time_label}. Service: {service_name}. Staff: {staff_name}."
+            ),
+            params=[
+                customer.full_name,
+                salon.name,
+                date_label,
+                time_label,
+                service_name,
+                staff_name,
+            ],
         )
     except Exception:
-        log.exception("whatsapp confirmation failed")
+        log.exception("whatsapp booking confirmation failed")
+
+
+async def notify_booked(db: AsyncSession, *, appointment: Appointment, customer: Customer, service: Service, salon: Salon) -> None:
+    """Booking create no longer sends WhatsApp. Confirmation waits for manager or owner Confirm."""
+    return
 
 
 async def notify_moved(db: AsyncSession, *, appointment: Appointment, customer: Customer, service: Service, salon: Salon) -> None:
@@ -1088,6 +1188,9 @@ async def handle_inbound(db: AsyncSession, message: dict, project_id: str | None
     if salon is None or salon.status != SalonStatus.active:
         log.info("whatsapp inbound from %s has no salon", phone)
         return
+    if not await salon_whatsapp_allowed(db, salon):
+        log.info("whatsapp inbound skipped; salon %s is not on Pro", salon.id)
+        return
     messaging = await ensure_messaging(db, salon.id)
     db.add(
         WhatsAppMessage(
@@ -1183,6 +1286,14 @@ async def handle_status(db: AsyncSession, message: dict) -> None:
     row.status = status
     if status == "failed":
         row.error = str(message.get("failure_reason") or message.get("error") or "failed")[:500]
+    if row.invoice_id and row.kind == "invoice_receipt":
+        from app.models import InvoiceWhatsApp
+
+        send = await db.scalar(select(InvoiceWhatsApp).where(InvoiceWhatsApp.invoice_id == row.invoice_id))
+        if send is not None and send.provider_message_id == row.provider_message_id:
+            send.status = status
+            if status == "failed":
+                send.error = row.error
 
 
 async def claim_event(db: AsyncSession, event_id: str) -> bool:
@@ -1291,6 +1402,8 @@ async def dispatch_due(db: AsyncSession, *, salon_id: uuid.UUID | None = None) -
     now = datetime.now(UTC)
     today = now.astimezone(KOLKATA).date()
     for salon in salons:
+        if not await salon_whatsapp_allowed(db, salon):
+            continue
         messaging = await ensure_messaging(db, salon.id)
         if not messaging.enabled:
             continue

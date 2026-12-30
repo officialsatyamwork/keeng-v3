@@ -13,6 +13,7 @@ import BillingPage from './pages/dashboard/BillingPage'
 import StaffPage from './pages/dashboard/StaffPage'
 import ServicesPage from './pages/dashboard/ServicesPage'
 import InventoryPage from './pages/dashboard/InventoryPage'
+import SuppliersPage from './pages/dashboard/SuppliersPage'
 import MembershipPage from './pages/dashboard/MembershipPage'
 import MarketingPage from './pages/dashboard/MarketingPage'
 import ReportsPage from './pages/dashboard/ReportsPage'
@@ -41,6 +42,7 @@ const modulePages = [
   ['staff', 'staff', StaffPage, 'V2'],
   ['catalogue', 'services', ServicesPage, 'V2'],
   ['inventory', 'inventory', InventoryPage, 'V3'],
+  ['suppliers', 'suppliers', SuppliersPage, 'V3'],
   ['membership', 'membership', MembershipPage, 'V2'],
   ['marketing', 'marketing', MarketingPage, 'V3'],
   ['reports', 'reports', ReportsPage, 'V3'],
@@ -150,6 +152,7 @@ export default function App() {
         <Route path="/reset-password" element={<SetPasswordPage mode="reset" />} />
         <Route path="/accept-invite" element={<SetPasswordPage mode="invite" />} />
         <Route path="/:groupHex/catalogue" element={<CustomerCataloguePage />} />
+        <Route path="/:groupHex/catalogue/:place" element={<CustomerCataloguePage />} />
         <Route element={<RequireAuth />}>
           <Route path="/onboarding" element={<OnboardingPage />} />
           <Route path="/dashboard" element={<DeskGate mode="plain" />}>

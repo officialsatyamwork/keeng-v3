@@ -17,7 +17,7 @@ import GuestPerks, { GuestPerkIcons, activePacks, perkSummary } from '../../comp
 import { StylistNow, nextSoon, stylistNowFromRows } from '../../components/dashboard/LiveDesk'
 import { SalonPicker, inr, linePayable, useDeskSalon, visitAmount } from './useDeskSalon.jsx'
 import { hasOpenSlot, nextDayWithHours, slotClosedLabel, slotClosedReason, slotIsClosed } from '../../lib/slots'
-import { SOURCE_FILTERS, guestLabel, isGenericWalkIn, sourceCountLabel, sourceMatches, walkInNumberMap } from '../../lib/sources'
+import { BOOKING_SOURCES, SOURCE_FILTERS, guestLabel, isGenericWalkIn, sourceCountLabel, sourceLabel, sourceMatches, walkInNumberMap } from '../../lib/sources'
 import { bookingClientGender, staffServesClient } from '../../lib/clientAudience'
 
 const STATUS_FILTERS = [
@@ -258,6 +258,7 @@ const matchesDayFilter = (row, filter) => {
   return true
 }
 const timeLabel = iso => new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
+const dateLabel = iso => new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
 const dayOptions = () => Array.from({ length: 14 }, (_, i) => {
   const day = new Date()
   day.setDate(day.getDate() + i)
@@ -758,12 +759,21 @@ export default function AppointmentsPage() {
     return { staffUserId: person.id, staffName: person.name }
   }
 
+  const fillCustomerNotes = () => {
+    if (isCustomer || !form.customerId) return
+    const person = options.customers.find(row => String(row.id) === String(form.customerId))
+    const notes = String(person?.notes || '').trim()
+    if (!notes) return
+    setForm(f => f.notes.trim() ? f : { ...f, notes })
+  }
+
   const continueDetails = async () => {
     const message = detailsError()
     if (message) { setFormError(message); return }
     setFormError('')
     setChosen(null)
     skipFullDay.current = true
+    fillCustomerNotes()
     if (bookKind === 'walk_in') {
       const picked = await pickWalkInStaff()
       if (picked?.busy) { setFormError('That stylist is busy right now'); return }
@@ -810,7 +820,7 @@ export default function AppointmentsPage() {
           guestName: (guestNames[row.id] || '').trim() || null,
         })) : null,
         notes,
-        source: isCustomer ? 'online_platform' : (bookKind === 'walk_in' ? 'walk_in' : 'desk'),
+        source: isCustomer ? 'online_platform' : (bookKind === 'walk_in' ? 'walk_in' : (form.source || 'desk')),
         place: form.place || 'salon',
         address: form.place === 'home' ? form.address.trim() : null,
       }
@@ -1125,7 +1135,18 @@ export default function AppointmentsPage() {
         </span>
       ),
     },
-    { key: 'when', label: 'When', render: row => <span className="tabular-nums">{timeLabel(row.startsAt)}</span> },
+    {
+      key: 'when',
+      label: 'When',
+      minWidth: 118,
+      render: row => (
+        <span className="tabular-nums leading-tight whitespace-nowrap">
+          <span className="block text-[12px] text-fg-muted">{dayTitle(dayKey(row.startsAt))}</span>
+          <span className="block">{timeLabel(row.startsAt)}</span>
+          <span className="block text-[12px] text-fg-muted">{dateLabel(row.startsAt)}</span>
+        </span>
+      ),
+    },
     { key: 'staff', label: 'Staff', render: row => row.staffName || 'Unassigned' },
     {
       key: 'price',
@@ -1482,7 +1503,7 @@ export default function AppointmentsPage() {
         >
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 px-4 sm:px-5 py-2.5" style={{ borderBottom: '1px solid var(--border)' }}>
             <div className="min-w-0 flex-shrink-0">
-              <h2 className="text-[14px] font-semibold text-fg tracking-tight">{bookKind === 'walk_in' ? 'Walk-in' : 'Desk Booking'}</h2>
+              <h2 className="text-[14px] font-semibold text-fg tracking-tight">{bookKind === 'walk_in' ? 'Walk-in' : sourceLabel(form.source)}</h2>
               <p className="text-[11px] text-fg-muted">
                 {step === 1 ? 'Service and guest details' : step === 2 ? 'Pick an available time' : 'Review and confirm'}
               </p>
@@ -1561,7 +1582,7 @@ export default function AppointmentsPage() {
                         />
                       </label>
                     )}
-                    <div className={`grid grid-cols-1 gap-3.5 ${isCustomer ? '' : 'sm:grid-cols-2'}`}>
+                    <div className={`grid grid-cols-1 gap-3.5 ${isCustomer ? '' : 'sm:grid-cols-[minmax(0,0.9fr)_minmax(260px,1.3fr)]'}`}>
                       {!splitVisit && (
                       <label className="block min-w-0">
                         <span className="text-[12px] font-medium text-fg-2">Stylist</span>
@@ -1608,29 +1629,47 @@ export default function AppointmentsPage() {
                         <div className="min-w-0">
                           <span className="text-[12px] font-medium text-fg-2">Type</span>
                           <div className="grid grid-cols-2 gap-2 mt-1.5">
-                            {[['appointment', 'Desk Booking'], ['walk_in', 'Walk-in']].map(([key, label]) => (
-                              <button
-                                key={key}
-                                type="button"
-                                onClick={() => {
-                                  setBookKind(key)
-                                  setForm(f => ({ ...f, source: key === 'walk_in' ? 'walk_in' : 'desk', staffUserId: key === 'walk_in' ? 'any' : f.staffUserId }))
-                                  if (key === 'walk_in' && form.salonId) {
-                                    setLiveReady(false)
-                                    get(`/appointments/availability?salonId=${form.salonId}`).then(data => {
-                                      setFreeStaff((data.stylists || []).filter(person => person.status === 'free'))
-                                      setLiveReady(true)
-                                    }).catch(() => { setFreeStaff([]); setLiveReady(true) })
-                                  }
-                                }}
-                                className="h-11 px-1.5 text-[12px] font-semibold whitespace-nowrap"
-                                style={bookKind === key
-                                  ? { background: 'var(--brand)', color: 'var(--invert-text, #fff)', border: '1px solid var(--brand)', borderRadius: 12 }
-                                  : { background: 'var(--surface)', color: 'var(--text-secondary)', border: '1px solid var(--border)', borderRadius: 12 }}
-                              >
-                                {label}
-                              </button>
-                            ))}
+                            <select
+                              className="input-field text-[12.5px] py-2 w-full min-w-0"
+                              value={bookKind === 'walk_in' ? '' : (form.source || 'desk')}
+                              onChange={e => {
+                                const source = e.target.value
+                                if (!source) return
+                                setBookKind('appointment')
+                                setForm(f => ({ ...f, source }))
+                              }}
+                              aria-label="Booking source"
+                              style={bookKind === 'walk_in'
+                                ? { color: 'var(--text-secondary)' }
+                                : {
+                                    backgroundColor: '#111',
+                                    color: '#fff',
+                                    border: '1px solid #111',
+                                    backgroundImage: 'linear-gradient(45deg, transparent 50%, #fff 50%), linear-gradient(135deg, #fff 50%, transparent 50%)',
+                                  }}
+                            >
+                              {bookKind === 'walk_in' && <option value="" style={{ color: '#111', background: '#fff' }}>{sourceLabel(form.source)}</option>}
+                              {BOOKING_SOURCES.map(item => (
+                                <option key={item.id} value={item.id} style={{ color: '#111', background: '#fff' }}>{item.label}</option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (bookKind === 'walk_in') {
+                                  setBookKind('appointment')
+                                  return
+                                }
+                                setBookKind('walk_in')
+                                setForm(f => ({ ...f, staffUserId: 'any' }))
+                              }}
+                              className="h-11 w-full px-1.5 text-[12px] font-semibold whitespace-nowrap"
+                              style={bookKind === 'walk_in'
+                                ? { background: '#111', color: '#fff', border: '1px solid #111', borderRadius: 12 }
+                                : { background: 'var(--surface)', color: 'var(--text-secondary)', border: '1px solid var(--border)', borderRadius: 12 }}
+                            >
+                              Walk-in
+                            </button>
                           </div>
                         </div>
                       )}
@@ -1785,7 +1824,7 @@ export default function AppointmentsPage() {
                               key={key}
                               onClick={() => {
                                 setCustomerMode(key)
-                                setForm(f => ({ ...f, customerId: '', customerName: '', customerPhone: '', customerEmail: '', customerGender: '' }))
+                                setForm(f => ({ ...f, customerId: '', customerName: '', customerPhone: '', customerEmail: '', customerGender: '', notes: '' }))
                               }}
                               className="h-11 px-1.5 text-[12px] font-semibold whitespace-nowrap"
                               style={customerMode === key
@@ -1805,7 +1844,7 @@ export default function AppointmentsPage() {
                               placeholder="Search customer"
                               onChange={customerId => {
                                 const person = options.customers.find(row => String(row.id) === String(customerId))
-                                setForm(f => ({ ...f, customerId, customerName: '', customerPhone: '', customerEmail: '', customerGender: person?.gender || '', staffUserId: 'any' }))
+                                setForm(f => ({ ...f, customerId, customerName: '', customerPhone: '', customerEmail: '', customerGender: person?.gender || '', staffUserId: 'any', notes: String(person?.notes || '').trim() }))
                               }}
                               options={options.customers
                                 .filter(c => c.phone || c.email || !isGenericWalkIn(c.fullName))
@@ -1831,6 +1870,12 @@ export default function AppointmentsPage() {
                                 />
                               </div>
                             )}
+                            {(() => {
+                              const note = String(options.customers.find(person => String(person.id) === String(form.customerId))?.notes || '').trim()
+                              return note ? (
+                                <p className="mt-2 text-[12px] text-fg-2 whitespace-pre-wrap">Notes: {note}</p>
+                              ) : null
+                            })()}
                           </label>
                         )}
                         {customerMode === 'new' && (
@@ -2037,7 +2082,7 @@ export default function AppointmentsPage() {
                   <button
                     type="button"
                     className="btn-primary px-6 py-2.5 rounded-xl text-sm"
-                    onClick={() => { if (!chosen || slotIsClosed(chosen)) { setFormError('Pick an open time'); return } setFormError(''); setStep(3) }}
+                    onClick={() => { if (!chosen || slotIsClosed(chosen)) { setFormError('Pick an open time'); return } setFormError(''); fillCustomerNotes(); setStep(3) }}
                   >
                     Review booking
                   </button>
@@ -2074,8 +2119,8 @@ export default function AppointmentsPage() {
 
                 <label className="block">
                   <span className="text-[12px] font-medium text-fg-2">Notes <span className="text-fg-muted font-normal">(optional)</span></span>
-                  <input
-                    className="input-field text-sm mt-1.5"
+                  <textarea
+                    className="input-field text-sm mt-1.5 min-h-[72px] resize-y"
                     placeholder="Any special request"
                     value={form.notes}
                     onChange={e => setForm(f => ({ ...f, notes: e.target.value }))}

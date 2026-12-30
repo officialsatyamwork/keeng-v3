@@ -25,7 +25,7 @@ export const ROLES = {
 export const LIVE_MODULES = new Set([
   'dashboard', 'branches', 'settings',
   'appointments', 'calendar', 'customers', 'staff', 'services', 'membership',
-  'billing', 'inventory', 'marketing', 'reports', 'plans', 'subscriptions', 'plan',
+  'billing', 'inventory', 'suppliers', 'marketing', 'reports', 'plans', 'subscriptions', 'plan',
 ])
 
 export const DEMO_PASSWORD = 'Keeng@123'
@@ -132,7 +132,7 @@ export const useAuth = create((set, get) => ({
       if (module === 'billing' && ['super_admin', 'admin', 'manager', 'employee'].includes(role)) return true
       if ((module === 'services' || module === 'staff') && ['super_admin', 'admin', 'manager', 'employee'].includes(role)) return true
     }
-    if (module === 'inventory' && ['super_admin', 'admin', 'manager', 'employee'].includes(get().user?.role)) {
+    if ((module === 'inventory' || module === 'suppliers') && ['super_admin', 'admin', 'manager', 'employee'].includes(get().user?.role)) {
       return true
     }
     return get().user?.modules?.includes(module) ?? false

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, FolderPlus, Pencil, Plus, Search, Trash2 } from 'lucide-react'
+import { ArrowLeft, FolderPlus, Pencil, Plus, Search, Trash2, Users, X } from 'lucide-react'
 import { del, get, patch, post, put } from '../../lib/api'
 import { categoryIcon, categoryShortName, inferForWhom } from '../../data/serviceCatalogue'
 import { inr } from '../../pages/dashboard/useDeskSalon.jsx'
@@ -51,7 +51,7 @@ function Field({ label, hint, children }) {
   )
 }
 
-export default function CatalogueSetup({ salonId, canEdit = true, compact = false }) {
+export default function CatalogueSetup({ salonId, canEdit = true, compact = false, includeManagers = false, onChange, showAllocationWarnings = true }) {
   const [suggestions, setSuggestions] = useState([])
   const [categories, setCategories] = useState(null)
   const [services, setServices] = useState(null)
@@ -71,6 +71,8 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
   const [staffError, setStaffError] = useState('')
   const [staffSaving, setStaffSaving] = useState('')
   const priceRef = useRef(null)
+  const onChangeRef = useRef(onChange)
+  onChangeRef.current = onChange
 
   const load = useCallback(async () => {
     if (!salonId) return
@@ -80,17 +82,18 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
         get('/catalogue-suggestions').catch(() => []),
         get(`/service-categories?${q}`).catch(() => []),
         get(`/services?${q}`),
-        get(`/staff?${q}`).catch(() => []),
+        get(`/staff?${q}${includeManagers ? '&includeManagers=true' : ''}`).catch(() => []),
       ])
       setSuggestions(packs || [])
       setCategories(cats || [])
       setServices(rows || [])
       setStaff(people || [])
       setError('')
+      onChangeRef.current?.()
     } catch (err) {
       setError(err.message)
     }
-  }, [salonId])
+  }, [salonId, includeManagers])
 
   useEffect(() => { load() }, [load])
 
@@ -349,6 +352,43 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
     setStaffSaving('')
   }
 
+  const openBulkStaff = (title, rows) => {
+    const active = (rows || []).filter(row => row && row.isActive !== false && row.id)
+    if (!active.length) return
+    setStaffFor({ bulk: true, name: title, services: active })
+    setStaffError('')
+    setStaffSaving('')
+  }
+
+  const assignServices = async (person, rows) => {
+    if (!salonId || !person?.userId) return
+    const takeable = (rows || []).filter(row => row?.id && staffCanTake(person, row))
+    if (!takeable.length) {
+      setStaffError('This person cannot take these services')
+      return
+    }
+    const alreadyAdded = takeable.every(row => staffHasService(person, row.id))
+    const drop = new Set(takeable.map(row => String(row.id)))
+    const nextIds = alreadyAdded
+      ? (person.serviceIds || []).filter(id => !drop.has(String(id)))
+      : [...new Set([...(person.serviceIds || []).map(String), ...takeable.map(row => String(row.id))])]
+    setStaffSaving(String(person.userId))
+    setStaffError('')
+    try {
+      await put(`/staff/${person.userId}/skills`, {
+        salonId,
+        serviceIds: nextIds,
+        skillTags: person.skillTags || [],
+        clientAudience: person.clientAudience || 'all',
+      })
+      await load()
+    } catch (err) {
+      setStaffError(err.message)
+    } finally {
+      setStaffSaving('')
+    }
+  }
+
   const toggleStaffService = async (person, row) => {
     if (!salonId || !person?.userId || !row?.id) return
     const assigned = staffHasService(person, row.id)
@@ -410,12 +450,21 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
         </div>
       )}
 
-      {unallocated.length > 0 && (
+      {showAllocationWarnings && unallocated.length > 0 && (
         <div className="rounded-2xl px-4 py-3" style={{ background: 'var(--danger-soft, #FDECEC)', border: '1px solid var(--danger)' }}>
-          <p className="text-[13px] font-medium" style={{ color: 'var(--danger)' }}>Service not allocated</p>
-          <p className="text-[12px] mt-0.5" style={{ color: 'var(--danger)' }}>
-            {unallocated.map(row => row.name).join(', ')}. Open the service and use Add staff.
-          </p>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <p className="text-[13px] font-medium" style={{ color: 'var(--danger)' }}>Service not allocated</p>
+              <p className="text-[12px] mt-0.5" style={{ color: 'var(--danger)' }}>
+                {unallocated.map(row => row.name).join(', ')}. Assign each service, or give all of them to one staff member.
+              </p>
+            </div>
+            {canEdit && (
+              <button type="button" onClick={() => openBulkStaff('All services', unallocated)} className="btn-ghost px-3 py-1.5 rounded-lg text-[12px] whitespace-nowrap shrink-0">
+                Assign all to one staff
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -501,6 +550,11 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
               <p className="text-[16px] sm:text-[18px] font-semibold text-fg leading-tight truncate">{openTile.label}</p>
               <p className="text-[12px] text-fg-muted whitespace-nowrap">{categoryServices.length} service{categoryServices.length === 1 ? '' : 's'} in this salon</p>
             </div>
+            {canEdit && categoryServices.some(row => row.isActive !== false) && (
+              <button type="button" onClick={() => openBulkStaff(openTile.label, categoryServices)} className="btn-ghost px-3 py-2 rounded-xl text-sm whitespace-nowrap">
+                Assign all to one staff
+              </button>
+            )}
           </div>
 
           {categoryServices.length > 0 && (
@@ -518,7 +572,7 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
                     {holders.length > 0 && (
                       <p className="text-[12px] text-fg-muted mt-0.5">Staff: {holders.map(person => person.fullName).join(', ')}</p>
                     )}
-                    {row.isActive !== false && unallocatedIds.has(String(row.id)) && (
+                    {showAllocationWarnings && row.isActive !== false && unallocatedIds.has(String(row.id)) && (
                       <p className="text-[12px] mt-0.5" style={{ color: 'var(--danger)' }}>Service not allocated</p>
                     )}
                   </div>
@@ -575,28 +629,41 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
         <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3">
           {tiles.map(tile => {
             const Icon = categoryIcon(tile.icon)
-            const missing = tile.id
+            const missing = showAllocationWarnings && tile.id
               ? (services || []).some(row => String(row.categoryId) === String(tile.id) && unallocatedIds.has(String(row.id)))
               : false
+            const categoryRows = tile.id
+              ? (services || []).filter(row => String(row.categoryId) === String(tile.id) && row.isActive !== false)
+              : []
             return (
-              <button
+              <div
                 key={tile.key}
-                type="button"
-                onClick={() => openCategory(tile)}
                 className="text-left rounded-2xl p-4 min-h-[112px]"
                 style={{
                   background: 'var(--card-bg)',
                   border: missing ? '1px solid var(--danger)' : tile.selected ? '1px solid var(--brand)' : '1px solid var(--card-border)',
                 }}
               >
-                <span className="inline-flex items-center justify-center w-9 h-9 rounded-xl mb-3" style={{ background: 'var(--surface)' }}>
-                  <Icon size={16} />
-                </span>
-                <p className="text-[15px] font-semibold text-fg">{tile.label}</p>
-                <p className="text-[12px] mt-1" style={{ color: missing ? 'var(--danger)' : 'var(--text-muted)' }}>
-                  {missing ? 'Service not allocated' : tile.selected ? `${tile.count} service${tile.count === 1 ? '' : 's'}` : 'Tap to set up'}
-                </p>
-              </button>
+                <button type="button" onClick={() => openCategory(tile)} className="w-full text-left">
+                  <span className="inline-flex items-center justify-center w-9 h-9 rounded-xl mb-3" style={{ background: 'var(--surface)' }}>
+                    <Icon size={16} />
+                  </span>
+                  <p className="text-[15px] font-semibold text-fg">{tile.label}</p>
+                  <p className="text-[12px] mt-1" style={{ color: missing ? 'var(--danger)' : 'var(--text-muted)' }}>
+                    {missing ? 'Service not allocated' : tile.selected ? `${tile.count} service${tile.count === 1 ? '' : 's'}` : 'Tap to set up'}
+                  </p>
+                </button>
+                {canEdit && categoryRows.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => openBulkStaff(tile.label, categoryRows)}
+                    className="mt-3 w-full btn-ghost px-2.5 py-1.5 rounded-lg text-[12px] font-medium inline-flex items-center justify-center gap-1.5"
+                  >
+                    <Users size={13} />
+                    Assign all to one staff
+                  </button>
+                )}
+              </div>
             )
           })}
         </div>
@@ -704,23 +771,41 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
       {staffFor && (
         <div className="fixed inset-0 z-40 flex items-start sm:items-center justify-center px-2 pt-2 pb-2 sm:p-4" style={{ background: 'rgba(10,10,10,0.35)' }}>
           <div className="w-full max-w-md max-h-[calc(100dvh-1rem-env(safe-area-inset-bottom,0px))] overflow-y-auto rounded-2xl p-4 sm:p-5 space-y-3" style={{ background: 'var(--card-bg)' }}>
-            <p className="text-[16px] font-semibold text-fg">Add staff</p>
-            <p className="text-[13px] text-fg-muted">{staffFor.name} needs at least 1 staff member.</p>
+            <div className="flex items-start justify-between gap-3">
+              <p className="text-[16px] font-semibold text-fg">{staffFor.bulk ? 'Assign all to one staff' : 'Add staff'}</p>
+              <button
+                type="button"
+                onClick={() => { setStaffFor(null); setStaffError('') }}
+                className="shrink-0 w-8 h-8 rounded-lg inline-flex items-center justify-center"
+                style={{ background: 'var(--surface)', color: 'var(--text-primary)' }}
+                aria-label="Close"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <p className="text-[13px] text-fg-muted">
+              {staffFor.bulk
+                ? `Choose one person for ${staffFor.services.length} service${staffFor.services.length === 1 ? '' : 's'} in ${staffFor.name}. Tap Remove to take those services off. Their other services stay assigned.`
+                : `${staffFor.name} needs at least 1 staff member.`}
+            </p>
             {staffError && <p className="text-sm" style={{ color: 'var(--danger)' }}>{staffError}</p>}
             {(staff || []).length === 0 ? (
-              <p className="text-sm text-fg-muted">No staff yet. Add people on Staff & Commission first.</p>
+              <p className="text-sm text-fg-muted">No staff yet. Add your staff first, then assign them to this service.</p>
             ) : (
               <div className="rounded-2xl overflow-hidden" style={{ border: '1px solid var(--border)' }}>
                 {(staff || []).map(person => {
-                  const assigned = staffHasService(person, staffFor.id)
-                  const allowed = staffCanTake(person, staffFor)
+                  const bulkRows = staffFor.bulk ? (staffFor.services || []).filter(row => staffCanTake(person, row)) : []
+                  const assigned = staffFor.bulk
+                    ? bulkRows.length > 0 && bulkRows.every(row => staffHasService(person, row.id))
+                    : staffHasService(person, staffFor.id)
+                  const allowed = staffFor.bulk ? bulkRows.length > 0 : staffCanTake(person, staffFor)
                   const busy = staffSaving === String(person.userId)
                   return (
                     <button
                       key={person.userId}
                       type="button"
                       disabled={!allowed || Boolean(staffSaving)}
-                      onClick={() => toggleStaffService(person, staffFor)}
+                      onClick={() => (staffFor.bulk ? assignServices(person, staffFor.services) : toggleStaffService(person, staffFor))}
                       className="w-full flex items-center justify-between gap-3 px-3 py-2.5 text-left"
                       style={{ borderBottom: '1px solid var(--border)', opacity: allowed ? 1 : 0.55 }}
                     >
@@ -728,11 +813,16 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
                         <span className="block text-[13px] font-medium text-fg">{person.fullName}</span>
                         <span className="block text-[12px] text-fg-muted">
                           {person.clientAudience === 'women' ? 'Women' : person.clientAudience === 'men' ? 'Men' : 'Both'}
-                          {!allowed ? ' · Cannot take this service' : ''}
+                          {!allowed ? ' · Cannot take these services' : staffFor.bulk ? ` · ${bulkRows.length} service${bulkRows.length === 1 ? '' : 's'}` : ''}
                         </span>
                       </span>
-                      <span className="text-[12px] font-medium" style={{ color: assigned ? 'var(--text-primary)' : 'var(--text-muted)' }}>
-                        {busy ? 'Saving…' : assigned ? 'Added' : 'Add'}
+                      <span
+                        className="shrink-0 px-2.5 py-1 rounded-lg text-[12px] font-medium whitespace-nowrap"
+                        style={assigned
+                          ? { background: 'var(--surface)', color: 'var(--text-primary)', border: '1px solid var(--border)' }
+                          : { background: '#1A1A1A', color: '#FFFFFF' }}
+                      >
+                        {busy ? 'Saving…' : assigned ? (staffFor.bulk ? 'Remove' : 'Added') : staffFor.bulk ? 'Assign all' : 'Add'}
                       </span>
                     </button>
                   )

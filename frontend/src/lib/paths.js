@@ -68,10 +68,30 @@ export function isDeskAuthPath(pathname) {
     || stripped.startsWith('/dashboard/')
 }
 
-/** salonname.keeng.app — the label customers see and share. */
-export function cataloguePublicUrl(slug) {
+/** Short address piece for a branch catalogue URL, such as fc-road-pune. */
+export function cataloguePlaceSlug(salon) {
+  const raw = [salon?.address, salon?.city].filter(Boolean).join(' ')
+  const text = String(raw || '')
+    .normalize('NFKD')
+    .replace(/[^\w\s-]/g, '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40)
+    .replace(/-+$/g, '')
+  return text
+}
+
+function cataloguePathFor(place) {
+  const piece = String(place || '').trim().toLowerCase()
+  return piece ? `/catalogue/${piece}` : '/catalogue'
+}
+
+/** salonname.keeng.app/catalogue/fc-road-pune — the label customers see and share. */
+export function cataloguePublicUrl(slug, salon) {
   const name = String(slug || '').trim().toLowerCase()
-  return name ? `https://${name}.${CATALOGUE_DOMAIN}/catalogue` : ''
+  return name ? `https://${name}.${CATALOGUE_DOMAIN}${cataloguePathFor(cataloguePlaceSlug(salon))}` : ''
 }
 
 /** Host label when this browser is already on a salon subdomain. */
@@ -89,17 +109,24 @@ export function catalogueSlugFromHost(hostname) {
 }
 
 /** Open link. On this machine it uses name.localhost so the page loads without DNS. */
-export function catalogueOpenUrl(slug) {
+export function catalogueOpenUrl(slug, salon) {
   const name = String(slug || '').trim().toLowerCase()
   if (!name) return ''
-  if (typeof window === 'undefined') return cataloguePublicUrl(name)
+  if (typeof window === 'undefined') return cataloguePublicUrl(name, salon)
   const host = window.location.hostname
   if (host === 'localhost' || host === '127.0.0.1' || host.endsWith('.localhost')) {
     const port = window.location.port || '5173'
-    return `http://${name}.localhost:${port}/catalogue`
+    return `http://${name}.localhost:${port}${cataloguePathFor(cataloguePlaceSlug(salon))}`
   }
   // On manage.keeng.app, keeng.app, or any other non-salon host, use the public subdomain URL.
-  return cataloguePublicUrl(name)
+  return cataloguePublicUrl(name, salon)
+}
+
+/** Location piece after /catalogue, if the guest opened a branch URL. */
+export function cataloguePlaceFromPath(pathname) {
+  const parts = String(pathname || '').split('/').filter(Boolean)
+  const at = parts.lastIndexOf('catalogue')
+  return at >= 0 ? String(parts[at + 1] || '').toLowerCase() : ''
 }
 
 /** Catalogue key for API calls: subdomain first, then the path segment. */

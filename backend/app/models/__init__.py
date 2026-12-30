@@ -23,6 +23,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     Numeric,
     String,
     Text,
@@ -491,6 +492,8 @@ class Appointment(UUIDPk, Timestamps, Base):
     removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     closed_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    offer_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("offers.id", ondelete="SET NULL"))
+    addon_offer_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("offers.id", ondelete="SET NULL"))
 
 
 class AppointmentStatusEvent(UUIDPk, Base):
@@ -519,6 +522,38 @@ class Notice(UUIDPk, Timestamps, Base):
     body: Mapped[str] = mapped_column(Text)
 
 
+class Offer(UUIDPk, Timestamps, Base):
+    """A catalogue coupon. Service list prices stay unchanged."""
+
+    __tablename__ = "offers"
+    __table_args__ = (Index("ix_offers_salon", "salon_id", "kind"),)
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    salon_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("salons.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(120))
+    headline: Mapped[str] = mapped_column(String(160))
+    eligibility: Mapped[str] = mapped_column(String(240), default="")
+    kind: Mapped[str] = mapped_column(String(20), default="special")
+    discount_type: Mapped[str] = mapped_column(String(20), default="percent")
+    discount_value: Mapped[float] = mapped_column(Numeric(12, 2))
+    max_discount: Mapped[float | None] = mapped_column(Numeric(12, 2))
+    min_amount: Mapped[float] = mapped_column(Numeric(12, 2), default=0, server_default="0")
+    starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    show_in_catalogue: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+
+
+class OfferService(UUIDPk, Base):
+    """A service this offer can discount. No rows means every service."""
+
+    __tablename__ = "offer_services"
+    __table_args__ = (Index("uq_offer_services_offer_svc", "offer_id", "service_id", unique=True),)
+
+    offer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("offers.id", ondelete="CASCADE"))
+    service_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("services.id", ondelete="CASCADE"))
+
+
 class Package(UUIDPk, Timestamps, Base):
     """A prepaid bundle of sessions sold by one salon."""
 
@@ -532,6 +567,8 @@ class Package(UUIDPk, Timestamps, Base):
     validity_days: Mapped[int] = mapped_column(Integer, default=180)
     service_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("services.id", ondelete="SET NULL"))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    show_in_catalogue: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    is_featured: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
 
 
 class PackageService(UUIDPk, Base):
@@ -598,11 +635,29 @@ class Invoice(UUIDPk, Timestamps, Base):
     pay_method: Mapped[str | None] = mapped_column(String(20))
     subtotal: Mapped[float] = mapped_column(Numeric(12, 2))
     discount: Mapped[float] = mapped_column(Numeric(12, 2), default=0)
+    discount_percent: Mapped[float | None] = mapped_column(Numeric(5, 2))
     gst: Mapped[float] = mapped_column(Numeric(12, 2), default=0)
     total: Mapped[float] = mapped_column(Numeric(12, 2))
     paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # package, membershipDiscount, bonus, points, realWallet, tender. Must sum to gross.
     settlement: Mapped[dict | None] = mapped_column(JSONB)
+
+
+class InvoiceWhatsApp(UUIDPk, Timestamps, Base):
+    """WhatsApp invoice send for one bill. The PDF stays here if delivery fails."""
+
+    __tablename__ = "invoice_whatsapp"
+    __table_args__ = (Index("uq_invoice_whatsapp_invoice", "invoice_id", unique=True),)
+
+    invoice_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("invoices.id", ondelete="CASCADE"))
+    salon_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("salons.id", ondelete="CASCADE"))
+    pdf_bytes: Mapped[bytes | None] = mapped_column(LargeBinary)
+    pdf_filename: Mapped[str | None] = mapped_column(String(80))
+    status: Mapped[str] = mapped_column(String(20), default="idle", server_default="idle")
+    provider_message_id: Mapped[str | None] = mapped_column(String(120))
+    whatsapp_message_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("whatsapp_messages.id", ondelete="SET NULL"))
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error: Mapped[str | None] = mapped_column(Text)
 
 
 class MembershipPlan(UUIDPk, Timestamps, Base):

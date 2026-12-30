@@ -169,6 +169,36 @@ async def test_catalogue_opens_on_the_salon_subdomain_slug(client):
     assert body["salons"][0]["catalogueBg"] == "classic"
 
 
+async def test_new_branch_slug_includes_the_address(client):
+    owner = await register_owner(client, email="branch-slug-owner@example.com", business="Branch Studio")
+    first = await client.post(
+        f"{API}/salons",
+        headers=auth(owner["accessToken"]),
+        json={"name": "Branch Studio", "city": "Pune", "address": "FC Road", "phone": "9123456701"},
+    )
+    second = await client.post(
+        f"{API}/salons",
+        headers=auth(owner["accessToken"]),
+        json={"name": "Branch Studio", "city": "Pune", "address": "Baner", "phone": "9123456702"},
+    )
+    assert first.status_code == 201, first.text
+    assert second.status_code == 201, second.text
+    first_slug = first.json().get("slug")
+    second_slug = second.json().get("slug")
+    if not first_slug:
+        first_slug = (await client.get(f"{API}/salons/{first.json()['id']}", headers=auth(owner["accessToken"]))).json().get("slug")
+    if not second_slug:
+        me = await client.get(f"{API}/auth/me", headers=auth(owner["accessToken"]))
+        found = {row["id"]: row.get("slug") for row in me.json()["salons"]}
+        first_slug = first_slug or found.get(first.json()["id"])
+        second_slug = found.get(second.json()["id"])
+    assert first_slug == "branch-studio-fc-road-pune"
+    assert second_slug == "branch-studio-baner-pune"
+    opened = await client.get(f"{API}/public/catalogue/{first_slug}")
+    assert opened.status_code == 200, opened.text
+    assert opened.json()["salons"][0]["address"] == "FC Road"
+
+
 async def test_catalogue_uses_the_super_admin_phone_when_salon_still_has_the_platform_number(client):
     owner = await register_owner(
         client,

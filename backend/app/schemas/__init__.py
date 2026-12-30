@@ -210,6 +210,7 @@ class SalonBrief(Camel):
     name: str
     slug: str | None = None
     city: str | None = None
+    address: str | None = None
     phone: str | None = None
     status: SalonStatus
     logo_url: str | None = None
@@ -432,6 +433,32 @@ class PublicCatalogueService(Camel):
     allow_home_service: bool = False
 
 
+class PublicCatalogueOffer(Camel):
+    id: uuid.UUID
+    name: str
+    headline: str
+    eligibility: str = ""
+    kind: str = "special"
+    discount_type: str = "percent"
+    discount_value: float
+    max_discount: float | None = None
+    min_amount: float = 0
+    service_ids: list[uuid.UUID] = []
+    service_names: list[str] = []
+    ends_at: datetime | None = None
+
+
+class PublicCataloguePackage(Camel):
+    id: uuid.UUID
+    name: str
+    sessions: int
+    price: float
+    validity_days: int
+    service_ids: list[uuid.UUID] = []
+    service_names: list[str] = []
+    is_featured: bool = False
+
+
 class PublicCatalogueSalon(Camel):
     id: uuid.UUID
     name: str
@@ -447,6 +474,8 @@ class PublicCatalogueSalon(Camel):
     offers_home_service: bool = True
     categories: list[PublicCatalogueCategory]
     services: list[PublicCatalogueService]
+    packages: list[PublicCataloguePackage] = []
+    offers: list[PublicCatalogueOffer] = []
 
 
 class PublicCatalogueOut(Camel):
@@ -488,6 +517,8 @@ class PublicBookingIn(Camel):
     place: Literal["salon", "home"] = "salon"
     address: Annotated[str | None, StringConstraints(strip_whitespace=True, max_length=500)] = None
     notes: Annotated[str | None, StringConstraints(strip_whitespace=True, max_length=2000)] = None
+    offer_id: uuid.UUID | None = None
+    addon_offer_id: uuid.UUID | None = None
 
 
 class CatalogueEventIn(Camel):
@@ -1106,6 +1137,18 @@ class PackageIn(Camel):
     validity_days: Annotated[int, Field(ge=1, le=730)] = 180
     service_id: uuid.UUID | None = None
     service_ids: list[uuid.UUID] = Field(default_factory=list, max_length=40)
+    show_in_catalogue: bool = False
+    is_featured: bool = False
+
+
+class PackagePatch(Camel):
+    name: Name | None = None
+    sessions: Annotated[int, Field(ge=1, le=100)] | None = None
+    price: Annotated[float, Field(ge=0, le=10_000_000)] | None = None
+    validity_days: Annotated[int, Field(ge=1, le=730)] | None = None
+    service_ids: list[uuid.UUID] | None = Field(default=None, max_length=40)
+    show_in_catalogue: bool | None = None
+    is_featured: bool | None = None
 
 
 class PackageOut(Camel):
@@ -1118,6 +1161,59 @@ class PackageOut(Camel):
     service_id: uuid.UUID | None = None
     service_ids: list[uuid.UUID] = []
     is_active: bool
+    show_in_catalogue: bool = False
+    is_featured: bool = False
+
+
+class OfferIn(Camel):
+    salon_id: uuid.UUID
+    name: Name
+    headline: Annotated[str | None, StringConstraints(strip_whitespace=True, max_length=160)] = None
+    eligibility: Annotated[str, StringConstraints(strip_whitespace=True, max_length=240)] = ""
+    kind: Literal["special", "addon"] = "special"
+    discount_type: Literal["percent", "amount"] = "percent"
+    discount_value: Annotated[float, Field(gt=0, le=10_000_000)]
+    max_discount: Annotated[float | None, Field(ge=0, le=10_000_000)] = None
+    min_amount: Annotated[float, Field(ge=0, le=10_000_000)] = 0
+    service_ids: list[uuid.UUID] = Field(default_factory=list, max_length=40)
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+    is_active: bool = True
+    show_in_catalogue: bool = False
+
+
+class OfferPatch(Camel):
+    name: Name | None = None
+    headline: Annotated[str | None, StringConstraints(strip_whitespace=True, max_length=160)] = None
+    eligibility: Annotated[str | None, StringConstraints(strip_whitespace=True, max_length=240)] = None
+    kind: Literal["special", "addon"] | None = None
+    discount_type: Literal["percent", "amount"] | None = None
+    discount_value: Annotated[float | None, Field(gt=0, le=10_000_000)] = None
+    max_discount: Annotated[float | None, Field(ge=0, le=10_000_000)] = None
+    min_amount: Annotated[float | None, Field(ge=0, le=10_000_000)] = None
+    service_ids: list[uuid.UUID] | None = Field(default=None, max_length=40)
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+    is_active: bool | None = None
+    show_in_catalogue: bool | None = None
+
+
+class OfferOut(Camel):
+    id: uuid.UUID
+    salon_id: uuid.UUID
+    name: str
+    headline: str
+    eligibility: str
+    kind: str
+    discount_type: str
+    discount_value: float
+    max_discount: float | None = None
+    min_amount: float
+    service_ids: list[uuid.UUID] = []
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+    is_active: bool
+    show_in_catalogue: bool
 
 
 class SellPackageIn(Camel):
@@ -1248,6 +1344,7 @@ class InvoiceLineOut(Camel):
     qty: int
     unit_price: float
     gst_rate: float
+    gst_included: bool = False
     line_total: float
     staff_name: str | None = None
     service_id: uuid.UUID | None = None
@@ -1259,6 +1356,7 @@ class InvoiceOut(Camel):
     number: str
     customer_id: uuid.UUID
     customer_name: str
+    customer_phone: str | None = None
     customer_email: str | None = None
     appointment_id: uuid.UUID | None
     source: str | None = None
@@ -1266,11 +1364,29 @@ class InvoiceOut(Camel):
     pay_method: str | None
     subtotal: float
     discount: float
+    discount_percent: float = 0
     gst: float
     total: float
     paid_at: datetime | None
     settlement: dict | None = None
     lines: list[InvoiceLineOut]
+    whatsapp_status: str | None = None
+    whatsapp_sent_at: datetime | None = None
+    whatsapp_error: str | None = None
+    whatsapp_message_id: str | None = None
+
+
+class InvoiceWhatsAppIn(Camel):
+    resend: bool = False
+
+
+class InvoiceWhatsAppOut(Camel):
+    invoice_id: uuid.UUID
+    status: str
+    sent_at: datetime | None = None
+    error: str | None = None
+    message_id: str | None = None
+    phone: str | None = None
 
 
 class CampaignIn(Camel):

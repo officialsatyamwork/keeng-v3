@@ -8,15 +8,16 @@ import SearchSelect from '../../components/ui/SearchSelect'
 import useDismiss from '../../hooks/useDismiss'
 import { ROLE_LABELS, useAuth } from '../../store/auth'
 import { categoryShortName } from '../../data/serviceCatalogue'
+import { isElitePlan } from '../../lib/plan'
 import { SalonPicker, inr, useDeskSalon } from './useDeskSalon.jsx'
 
-function ProLock({ message }) {
+function ProLock({ message, upgradeTo = 'Pro' }) {
   const [tip, setTip] = useState(false)
   return (
     <span className="relative inline-flex items-center">
       <button
         type="button"
-        aria-label="Pro feature"
+        aria-label={upgradeTo ? `${upgradeTo} feature` : 'Locked feature'}
         onClick={() => setTip(t => !t)}
         className="inline-flex items-center justify-center w-5 h-5 rounded-full ml-1"
         style={{ background: 'var(--surface-2)', color: 'var(--text-muted)' }}
@@ -29,14 +30,13 @@ function ProLock({ message }) {
           style={{ background: 'var(--card-bg)', border: '1px solid var(--border)', color: 'var(--text-secondary)' }}
         >
           {message || 'Available on the Pro Plan.'}
-          <Link to="/pricing" className="block mt-1 font-semibold" style={{ color: 'var(--brand)' }}>Upgrade to Pro →</Link>
+          {upgradeTo && <Link to="/pricing" className="block mt-1 font-semibold" style={{ color: 'var(--brand)' }}>Upgrade to {upgradeTo} →</Link>}
         </span>
       )}
     </span>
   )
 }
 
-const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const SKILL_EXTRAS = [
   { value: 'expert', label: 'Expert' },
   { value: 'other', label: 'Other' },
@@ -493,8 +493,9 @@ export default function StaffPage() {
   // Staff name and role stay on the trial. Payroll columns need a paid Pro plan.
   const paid = user?.subscription?.status === 'active' || Boolean(user?.subscription?.prepaid)
   const payrollLocked = !user?.isMasterAdmin && !paid
+  const loginLocked = !isElitePlan(user)
   const lockMsg = 'Payroll and commission are available on the Pro Plan.'
-  const loginLockMsg = 'App login is available on the Pro Plan.'
+  const loginLockMsg = 'App login is available on the Elite Plan.'
   const desk = useDeskSalon()
   const [rows, setRows] = useState(null)
   const [services, setServices] = useState([])
@@ -524,30 +525,6 @@ export default function StaffPage() {
   const savePlan = async (person, extra) => {
     try {
       await patch(`/staff/${person.userId}?salonId=${desk.salonId}`, extra)
-      load()
-    } catch (err) {
-      setError(err.message)
-    }
-  }
-
-  const saveShift = async (person, weekday, startTime, endTime) => {
-    const clip = value => String(value).slice(0, 5)
-    const shifts = (person.shifts || []).filter(s => s.weekday !== weekday)
-    if (startTime && endTime) shifts.push({ weekday, startTime: clip(startTime), endTime: clip(endTime) })
-    try {
-      await put(`/staff/${person.userId}/shifts`, { salonId: desk.salonId, shifts })
-      load()
-    } catch (err) {
-      setError(err.message)
-    }
-  }
-
-  const saveBreak = async (person, weekday, startTime, endTime) => {
-    const clip = value => String(value).slice(0, 5)
-    const breaks = (person.breaks || []).filter(s => s.weekday !== weekday)
-    if (startTime && endTime) breaks.push({ weekday, startTime: clip(startTime), endTime: clip(endTime) })
-    try {
-      await put(`/staff/${person.userId}/breaks`, { salonId: desk.salonId, breaks })
       load()
     } catch (err) {
       setError(err.message)
@@ -620,7 +597,7 @@ export default function StaffPage() {
     if (!form.fullName.trim()) errs.fullName = 'Required'
     if (!/^\d{10}$/.test(form.phone)) errs.phone = 'Enter a 10-digit number'
     if (!(form.skills || []).length) errs.skills = 'Pick at least one category'
-    const wantsLogin = (!payrollLocked && Boolean(form.giveLogin)) || form.role === 'manager'
+    const wantsLogin = (!loginLocked && Boolean(form.giveLogin)) || form.role === 'manager'
     if (wantsLogin && !/\S+@\S+\.\S+/.test(form.email)) errs.email = 'Enter a valid email'
     if (!wantsLogin && form.email.trim() && !/\S+@\S+\.\S+/.test(form.email)) errs.email = 'Enter a valid email'
     if (!desk.salonId) errs.salon = 'Pick a salon first'
@@ -629,7 +606,7 @@ export default function StaffPage() {
     setSaving(true)
     setError('')
     try {
-      const wantsLogin = (!payrollLocked && Boolean(form.giveLogin)) || form.role === 'manager'
+      const wantsLogin = (!loginLocked && Boolean(form.giveLogin)) || form.role === 'manager'
       const created = await post('/users', {
         fullName: form.fullName.trim(),
         email: wantsLogin ? form.email.trim() : null,
@@ -887,10 +864,10 @@ export default function StaffPage() {
               <section className="space-y-2">
                 <p className="text-[12px] font-semibold uppercase tracking-wide text-fg-muted inline-flex items-center">
                   App login
-                  {payrollLocked && <ProLock message={loginLockMsg} />}
+                  {loginLocked && <ProLock message={loginLockMsg} upgradeTo="" />}
                 </p>
-                {payrollLocked ? (
-                  <p className="text-[12px] text-fg-muted">Available on the Pro Plan.</p>
+                {loginLocked ? (
+                  <p className="text-[12px] text-fg-muted">Available on the Elite Plan.</p>
                 ) : person.email && !localStaffEmail(person.email) ? (
                   <p className="text-[13px] text-fg">{person.email}</p>
                 ) : (
@@ -930,7 +907,7 @@ export default function StaffPage() {
                     </button>
                   </div>
                 )}
-                {!payrollLocked && !person.email && <p className="text-[12px] text-fg-muted">Optional. Add this later if they need to use the app.</p>}
+                {!loginLocked && !person.email && <p className="text-[12px] text-fg-muted">Optional. Add this later if they need to use the app.</p>}
               </section>
             )}
             {person.monthPay != null && (
@@ -1110,53 +1087,6 @@ export default function StaffPage() {
             )}
             {canEdit && (
               <section className="space-y-3 pt-1" style={{ borderTop: '1px solid var(--border)' }}>
-                <p className="text-[12px] font-semibold uppercase tracking-wide text-fg-muted pt-4">Shifts and breaks</p>
-                <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-3">
-                  {DAYS.map((day, weekday) => {
-                    const shift = (person.shifts || []).find(s => s.weekday === weekday)
-                    const brk = (person.breaks || []).find(s => s.weekday === weekday)
-                    return (
-                      <div key={day} className="rounded-xl p-3 text-[12px]" style={{ border: '1px solid var(--border)' }}>
-                        <p className="text-fg font-medium mb-2">{day}</p>
-                        <p className="text-fg-muted mb-1">Shift</p>
-                        <div className="grid grid-cols-2 gap-1.5">
-                          <input type="time" defaultValue={shift?.startTime || ''} key={`${person.userId}-ss-${weekday}-${shift?.startTime || ''}`} className="input-field text-xs py-1.5 min-w-0"
-                            onBlur={e => {
-                              const end = e.target.parentElement.querySelector('[data-end]').value
-                              if (e.target.value && end) saveShift(person, weekday, e.target.value, end)
-                            }} />
-                          <input type="time" data-end defaultValue={shift?.endTime || ''} key={`${person.userId}-se-${weekday}-${shift?.endTime || ''}`} className="input-field text-xs py-1.5 min-w-0"
-                            onBlur={e => {
-                              const start = e.target.parentElement.querySelector('input').value
-                              if (start && e.target.value) saveShift(person, weekday, start, e.target.value)
-                            }} />
-                        </div>
-                        <p className="text-fg-muted mt-2.5 mb-1">Break</p>
-                        <div className="grid grid-cols-2 gap-1.5">
-                          <input type="time" defaultValue={brk?.startTime || ''} key={`${person.userId}-bs-${weekday}-${brk?.startTime || ''}`} className="input-field text-xs py-1.5 min-w-0"
-                            onBlur={e => {
-                              const end = e.target.parentElement.querySelector('[data-bend]').value
-                              saveBreak(person, weekday, e.target.value, end)
-                            }} />
-                          <input type="time" data-bend defaultValue={brk?.endTime || ''} key={`${person.userId}-be-${weekday}-${brk?.endTime || ''}`} className="input-field text-xs py-1.5 min-w-0"
-                            onBlur={e => {
-                              const start = e.target.parentElement.querySelector('input').value
-                              saveBreak(person, weekday, start, e.target.value)
-                            }} />
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
-              </section>
-            )}
-            {!canEdit && person.shifts?.length > 0 && (
-              <p className="text-[12.5px] text-fg-muted">
-                {person.shifts.map(s => `${DAYS[s.weekday]} ${s.startTime}–${s.endTime}`).join(' · ')}
-              </p>
-            )}
-            {canEdit && (
-              <section className="space-y-3 pt-1" style={{ borderTop: '1px solid var(--border)' }}>
                 <p className="text-[12px] font-semibold uppercase tracking-wide text-fg-muted pt-4">Leave</p>
                 {(person.leave || []).length > 0 && (
                   <div className="flex flex-wrap gap-2 text-[12.5px]">
@@ -1287,7 +1217,7 @@ export default function StaffPage() {
             <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-3" style={{ borderBottom: '1px solid var(--border)' }}>
               <div>
                 <p className="text-[16px] font-semibold text-fg leading-tight">Add staff</p>
-                <p className="text-[12px] text-fg-muted mt-1">Name, phone, role, categories, and whether they take Women, Men, or Both. Email and login are optional. Shift, salary, and commission can be added later.</p>
+                <p className="text-[12px] text-fg-muted mt-1">Name, phone, role, categories, and whether they take Women, Men, or Both. Email and login are optional. Salary and commission can be added later.</p>
               </div>
               <button
                 type="button"
@@ -1359,26 +1289,26 @@ export default function StaffPage() {
                 {fieldErrors.skills && <p className="text-[11px] mt-1" style={{ color: 'var(--danger)' }}>{fieldErrors.skills}</p>}
               </label>
               {form.role !== 'manager' && (
-                <label className={`flex items-start gap-2.5 text-[12.5px] ${payrollLocked ? 'text-fg-muted' : 'text-fg'}`}>
+                <label className={`flex items-start gap-2.5 text-[12.5px] ${loginLocked ? 'text-fg-muted' : 'text-fg'}`}>
                   <input
                     type="checkbox"
                     className="mt-0.5"
-                    checked={!payrollLocked && Boolean(form.giveLogin)}
-                    disabled={payrollLocked}
+                    checked={!loginLocked && Boolean(form.giveLogin)}
+                    disabled={loginLocked}
                     onChange={e => setForm(f => ({ ...f, giveLogin: e.target.checked, email: e.target.checked ? f.email : '' }))}
                   />
                   <span>
                     <span className="inline-flex items-center">
                       Give app login
-                      {payrollLocked && <ProLock message={loginLockMsg} />}
+                      {loginLocked && <ProLock message={loginLockMsg} upgradeTo="" />}
                     </span>
                     <span className="block text-[11px] text-fg-muted mt-0.5">
-                      {payrollLocked ? 'Available on the Pro Plan.' : 'Optional. Many stylists never use the app themselves.'}
+                      {loginLocked ? 'Available on the Elite Plan.' : 'Optional. Many stylists never use the app themselves.'}
                     </span>
                   </span>
                 </label>
               )}
-              {((!payrollLocked && form.giveLogin) || form.role === 'manager') && (
+              {((!loginLocked && form.giveLogin) || form.role === 'manager') && (
                 <label className="block">
                   <span className="text-[12px] font-medium text-fg">Email</span>
                   <input

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Lock } from 'lucide-react'
 import { get, post, put } from '../../lib/api'
 import DataTable from '../../components/ui/DataTable'
 import SearchSelect from '../../components/ui/SearchSelect'
+import { isElitePlan } from '../../lib/plan'
 import { useAuth } from '../../store/auth'
 import { SalonPicker, useDeskSalon } from './useDeskSalon.jsx'
 
@@ -13,10 +15,11 @@ const audienceLabel = {
   recent: 'Seen this week',
 }
 const TABS = [
-  { id: 'messages', label: 'Messages' },
-  { id: 'campaigns', label: 'Campaigns' },
+  { id: 'messages', label: 'Messages', elite: true },
+  { id: 'campaigns', label: 'Campaigns', elite: true },
   { id: 'whatsapp', label: 'WhatsApp' },
 ]
+const ELITE_TABS = new Set(['messages', 'campaigns'])
 const toggles = [
   ['sendConfirmation', 'Confirmation', 'When a visit is booked'],
   ['sendReminder', 'Reminder', 'Before the appointment'],
@@ -29,8 +32,10 @@ const toggles = [
 ]
 
 export default function MarketingPage() {
-  const role = useAuth(s => s.user?.role)
+  const user = useAuth(s => s.user)
+  const role = user?.role
   const canKey = ['platform_admin', 'super_admin', 'admin'].includes(role)
+  const eliteLocked = !isElitePlan(user)
   const desk = useDeskSalon()
   const [rows, setRows] = useState([])
   const [messages, setMessages] = useState([])
@@ -41,7 +46,7 @@ export default function MarketingPage() {
   const [sendingId, setSendingId] = useState('')
   const [rowError, setRowError] = useState({})
   const [notice, setNotice] = useState('')
-  const [tab, setTab] = useState('campaigns')
+  const [tab, setTab] = useState(eliteLocked ? 'whatsapp' : 'campaigns')
 
   const load = useCallback(() => {
     if (!desk.salonId) return
@@ -155,7 +160,7 @@ export default function MarketingPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <SalonPicker {...desk} />
-          {tab !== 'campaigns' && (
+          {tab !== 'campaigns' && !(eliteLocked && ELITE_TABS.has(tab)) && (
             <button type="button" className="btn-primary text-sm px-3 py-2 rounded-xl" onClick={runDue}>Send due messages</button>
           )}
         </div>
@@ -167,17 +172,18 @@ export default function MarketingPage() {
             key={item.id}
             type="button"
             onClick={() => { setTab(item.id); setError(''); setNotice('') }}
-            className="px-3 py-1.5 rounded-lg text-[13px] font-medium whitespace-nowrap"
+            className="px-3 py-1.5 rounded-lg text-[13px] font-medium whitespace-nowrap inline-flex items-center gap-1.5"
             style={tab === item.id
               ? { background: 'var(--brand)', color: 'var(--invert-text, #fff)' }
               : { color: 'var(--text-secondary)' }}
           >
             {item.label}
+            {eliteLocked && item.elite && <Lock size={12} strokeWidth={2.25} />}
           </button>
         ))}
       </div>
 
-      {settings && tab !== 'campaigns' && (
+      {settings && tab !== 'campaigns' && !(eliteLocked && ELITE_TABS.has(tab)) && (
         <p className="text-[12.5px] rounded-xl px-3 py-2 text-fg-2" style={{ background: 'var(--bg-2)', border: '1px solid var(--border)' }}>
           {modeText}
         </p>
@@ -185,11 +191,19 @@ export default function MarketingPage() {
       {error && <p className="text-sm rounded-xl px-3 py-2" style={{ color: 'var(--danger)', background: 'var(--danger-soft)' }}>{error}</p>}
       {notice && <p className="text-sm text-fg-2">{notice}</p>}
 
-      {tab === 'messages' && !settings && (
+      {eliteLocked && ELITE_TABS.has(tab) && (
+        <div className="glass-card rounded-2xl p-10 text-center max-w-md mx-auto mt-4">
+          <Lock size={28} className="mx-auto mb-3 text-fg-muted" />
+          <p className="text-fg font-semibold mb-1">This feature is locked</p>
+          <p className="text-fg-muted text-sm">Available on the Elite Plan.</p>
+        </div>
+      )}
+
+      {tab === 'messages' && !settings && !eliteLocked && (
         <p className="text-sm text-fg-2">WhatsApp settings are not available for this salon. Use Campaigns for email and SMS.</p>
       )}
 
-      {tab === 'messages' && settings && (
+      {tab === 'messages' && settings && !eliteLocked && (
         <form onSubmit={saveSettings} className="grid lg:grid-cols-[minmax(0,1.35fr)_minmax(280px,0.75fr)] gap-4 items-start">
           <section className="rounded-2xl p-5 space-y-4" style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}>
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -255,7 +269,7 @@ export default function MarketingPage() {
         </form>
       )}
 
-      {tab === 'campaigns' && (
+      {tab === 'campaigns' && !eliteLocked && (
       <section className="rounded-2xl p-5 space-y-4" style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}>
         <div>
           <p className="text-[15px] font-semibold text-fg">Campaigns</p>

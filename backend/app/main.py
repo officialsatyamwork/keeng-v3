@@ -171,7 +171,7 @@ def create_app() -> FastAPI:
 
     register_error_handlers(app)
 
-    for r in (auth.router, users.router, salons.router, salons.public_router, settings.router, dashboard.router, bookings.router, bookings.public_router, commerce.router, whatsapp.router, platform.router, subscriptions.router, onboarding.router):
+    for r in (auth.router, users.router, salons.router, salons.public_router, settings.router, dashboard.router, bookings.router, bookings.public_router, commerce.router, commerce.public_router, whatsapp.router, platform.router, subscriptions.router, onboarding.router):
         app.include_router(r, prefix=s.api_prefix)
 
     uploads_dir = uploads_root()

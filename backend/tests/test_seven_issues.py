@@ -396,6 +396,7 @@ async def test_discount_percent_and_amount_reprice_gst(client):
     )
     assert bill.status_code == 201, bill.text
     assert bill.json()["discount"] > 0
+    assert bill.json()["discountPercent"] == 10
     assert bill.json()["total"] < 300
     amount = await client.patch(
         f"{API}/invoices/{bill.json()['id']}/discount",
@@ -404,7 +405,17 @@ async def test_discount_percent_and_amount_reprice_gst(client):
     )
     assert amount.status_code == 200, amount.text
     assert amount.json()["discount"] == 50
+    assert amount.json()["discountPercent"] == 0
     assert amount.json()["status"] == "unpaid"
+    cleared = await client.patch(
+        f"{API}/invoices/{bill.json()['id']}/discount",
+        headers=desk,
+        json={"discountAmount": 0},
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["discount"] == 0
+    assert cleared.json()["discountPercent"] == 0
+    assert cleared.json()["total"] == 300
     staff = await invite_and_accept(
         client, owner["accessToken"], email="disc-staff@glow.in", role="staff", salon_ids=[salon["id"]]
     )

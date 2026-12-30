@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useParams, useSearchParams } from 'react-router-dom'
-import { ArrowRight, ChevronDown, Clock, Heart, MapPin, Menu, Navigation, Phone, Scissors, Search, Share2, ShieldCheck, ShoppingCart, X } from 'lucide-react'
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { ArrowRight, ChevronDown, ChevronLeft, ChevronRight, Clock, Gift, Heart, MapPin, Menu, Navigation, Phone, Scissors, Search, Share2, ShieldCheck, ShoppingCart, X } from 'lucide-react'
 import { get, post } from '../lib/api'
 import { categoryIcon, categoryShortName, matchesAudience } from '../data/serviceCatalogue'
 import { catalogueBackground } from '../data/catalogueBackgrounds'
-import { catalogueKey } from '../lib/paths'
+import { catalogueKey, cataloguePlaceFromPath, cataloguePlaceSlug, catalogueSlugFromHost } from '../lib/paths'
 import { hasOpenSlot, nextDayWithHours, slotClosedLabel, slotClosedReason, slotIsClosed } from '../lib/slots'
 import { bookingClientGender, staffServesClient } from '../lib/clientAudience'
 import haircutImg from '../assets/catalogue/haircut.jpg'
@@ -153,6 +153,295 @@ function linePayable(row) {
   const rate = Number(row?.gstRate) || 0
   if (!rate) return price
   return Math.round(price * (1 + rate / 100) * 100) / 100
+}
+
+function offerEligibleTotal(offer, services) {
+  const allowed = new Set((offer?.serviceIds || []).map(String))
+  return (services || []).reduce((sum, row) => {
+    if (allowed.size && !allowed.has(String(row.id))) return sum
+    return sum + linePayable(row)
+  }, 0)
+}
+
+function offerDiscountAmount(offer, services) {
+  if (!offer) return 0
+  const base = offerEligibleTotal(offer, services)
+  if (base <= 0 || base + 0.001 < Number(offer.minAmount || 0)) return 0
+  if (offer.discountType === 'amount') return Math.min(Number(offer.discountValue) || 0, base)
+  let amount = base * (Number(offer.discountValue) || 0) / 100
+  if (offer.maxDiscount != null && offer.maxDiscount !== '') amount = Math.min(amount, Number(offer.maxDiscount) || 0)
+  return Math.round(Math.min(amount, base) * 100) / 100
+}
+
+function stackedOfferDiscount(offer, addonOffer, services) {
+  const remaining = (services || []).map(row => ({ ...row, price: linePayable(row), gstIncluded: true }))
+  let total = 0
+  for (const current of [offer, addonOffer]) {
+    if (!current) continue
+    const amount = offerDiscountAmount(current, remaining)
+    total += amount
+    if (amount <= 0) continue
+    const allowed = new Set((current.serviceIds || []).map(String))
+    const base = remaining.reduce((sum, row) => {
+      if (allowed.size && !allowed.has(String(row.id))) return sum
+      return sum + (Number(row.price) || 0)
+    }, 0)
+    if (base <= 0) continue
+    const share = amount / base
+    remaining.forEach(row => {
+      if (allowed.size && !allowed.has(String(row.id))) return
+      row.price = Math.max(0, Math.round((Number(row.price) || 0) * (1 - share) * 100) / 100)
+    })
+  }
+  const bill = (services || []).reduce((sum, row) => sum + linePayable(row), 0)
+  return Math.round(Math.min(total, bill) * 100) / 100
+}
+
+function offerMark(offer) {
+  return offer?.discountType === 'amount' ? '₹' : '%'
+}
+
+function offerCopy(offer) {
+  return offer?.eligibility || (offer?.serviceNames || []).join(', ') || 'On selected services'
+}
+
+function sealPath(points = 12, outer = 18.6, inner = 15.1, cx = 20, cy = 20) {
+  const step = Math.PI / points
+  let d = ''
+  for (let i = 0; i < points * 2; i += 1) {
+    const radius = i % 2 === 0 ? outer : inner
+    const angle = -Math.PI / 2 + i * step
+    const x = cx + radius * Math.cos(angle)
+    const y = cy + radius * Math.sin(angle)
+    d += `${i === 0 ? 'M' : 'L'}${x.toFixed(2)} ${y.toFixed(2)}`
+  }
+  return `${d}Z`
+}
+
+function OfferSeal({ offer, size = 36 }) {
+  return (
+    <span className="relative inline-flex items-center justify-center flex-shrink-0" style={{ width: size, height: size }}>
+      <svg viewBox="0 0 40 40" className="absolute inset-0 w-full h-full" aria-hidden="true">
+        <path fill="#1FA34A" d={sealPath()} />
+      </svg>
+      <span className="relative text-white font-bold leading-none" style={{ fontSize: size > 34 ? 15 : 13 }}>
+        {offerMark(offer)}
+      </span>
+    </span>
+  )
+}
+
+function OfferCouponCard({ offer, index, total, selected, onSelect }) {
+  const copy = offerCopy(offer)
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect?.(offer)}
+      className="flex-shrink-0 text-left rounded-xl overflow-hidden flex items-stretch min-w-[292px] sm:min-w-[340px] max-w-[380px]"
+      style={{
+        background: '#fff',
+        border: selected ? '1px solid #111' : '1px solid #E6E6E6',
+      }}
+    >
+      <span className="min-w-0 flex-1 flex items-center gap-3 px-3.5 py-3">
+        <OfferSeal offer={offer} />
+        <span className="min-w-0 flex-1">
+          <span className="block text-[15px] font-semibold leading-snug tracking-tight" style={{ color: '#111' }}>{offer.headline}</span>
+          <span className="block text-[13px] mt-0.5 leading-snug" style={{ color: '#6B6B69' }}>{copy}</span>
+        </span>
+      </span>
+      {total > 1 && (
+        <span className="flex items-stretch flex-shrink-0">
+          <span
+            className="w-px self-stretch my-2"
+            style={{ background: 'repeating-linear-gradient(to bottom, #C8C8C6 0 2px, transparent 2px 5px)' }}
+          />
+          <span className="w-[52px] flex flex-col items-center justify-center gap-1.5">
+            <span className="text-[12px] font-medium tabular-nums" style={{ color: '#8A8A87' }}>
+              {index + 1}/{total}
+            </span>
+            <span className="w-1.5 h-1.5 rounded-full" style={{ background: '#111' }} />
+          </span>
+        </span>
+      )}
+    </button>
+  )
+}
+
+function packageDetailPoints(pack) {
+  const services = (pack.serviceNames || []).join(', ')
+  return [
+    services ? `Includes ${services}` : 'Prepaid salon visits',
+    `${pack.sessions} ${pack.sessions === 1 ? 'visit' : 'visits'} included`,
+    `Valid for ${pack.validityDays} days`,
+    `Package price ${inr.format(pack.price)}`,
+  ]
+}
+
+function offerDetailPoints(offer) {
+  const points = []
+  if (offer.eligibility) points.push(offer.eligibility)
+  else if ((offer.serviceNames || []).length) points.push(`Valid on ${(offer.serviceNames || []).join(', ')}`)
+  else points.push('Valid on selected services')
+  if (Number(offer.minAmount) > 0) points.push(`Minimum bill ${inr.format(offer.minAmount)}`)
+  if (offer.maxDiscount != null && offer.maxDiscount !== '') points.push(`Maximum discount ${inr.format(offer.maxDiscount)}`)
+  points.push('Offer applies on the booking bill. Service prices stay the same.')
+  points.push('Salon terms apply.')
+  return points
+}
+
+function CatalogueDetailModal({ title, headline, points, actionLabel, onAction, onClose }) {
+  return createPortal(
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      style={{ background: 'rgba(17,17,17,0.45)' }}
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="catalogue-offer-detail-title"
+        className="w-full max-w-[520px] rounded-[22px] overflow-hidden"
+        style={{ background: '#fff', color: '#111' }}
+        onClick={e => e.stopPropagation()}
+      >
+        <div className="px-5 pt-5 pb-3 flex items-start justify-between gap-3">
+          <h2 id="catalogue-offer-detail-title" className="text-[18px] font-semibold tracking-tight">{title}</h2>
+          <button type="button" aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-full inline-flex items-center justify-center" style={{ color: '#5C5C5A' }}>
+            <X size={16} />
+          </button>
+        </div>
+        <div className="h-px" style={{ background: '#EEEEEE' }} />
+        <div className="p-4">
+          <div className="rounded-2xl px-4 py-4" style={{ background: '#F5F5F5' }}>
+            <p className="text-[16px] font-semibold leading-snug">{headline}</p>
+            <ul className="mt-3 space-y-2">
+              {points.map(point => (
+                <li key={point} className="flex items-start gap-2 text-[13px] leading-snug" style={{ color: '#6B6B69' }}>
+                  <span className="mt-[6px] w-1 h-1 rounded-full flex-shrink-0" style={{ background: '#8A8A87' }} />
+                  <span>{point}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+          {actionLabel && (
+            <button
+              type="button"
+              onClick={onAction}
+              className="mt-3 w-full h-11 rounded-full text-[14px] font-semibold"
+              style={{ background: '#111', color: '#fff' }}
+            >
+              {actionLabel}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>,
+    document.body,
+  )
+}
+
+function PackageCouponCard({ pack, index, total, onSelect }) {
+  const services = (pack.serviceNames || []).join(', ') || 'Prepaid visits'
+  const copy = `${services} · ${pack.sessions} ${pack.sessions === 1 ? 'visit' : 'visits'}`
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect?.(pack)}
+      className="flex-shrink-0 text-left rounded-xl overflow-hidden flex items-stretch min-w-[292px] sm:min-w-[340px] max-w-[380px]"
+      style={{ background: '#fff', border: '1px solid #E6E6E6' }}
+    >
+      <span className="min-w-0 flex-1 flex items-center gap-3 px-3.5 py-3">
+        <span className="relative inline-flex items-center justify-center flex-shrink-0" style={{ width: 36, height: 36 }}>
+          <svg viewBox="0 0 40 40" className="absolute inset-0 w-full h-full" aria-hidden="true">
+            <path fill="#1FA34A" d={sealPath()} />
+          </svg>
+          <Gift size={15} className="relative text-white" strokeWidth={2.4} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-[15px] font-semibold leading-snug tracking-tight" style={{ color: '#111' }}>
+            {pack.name} · {inr.format(pack.price)}
+          </span>
+          <span className="block text-[13px] mt-0.5 leading-snug" style={{ color: '#6B6B69' }}>{copy}</span>
+        </span>
+      </span>
+      {total > 1 && (
+        <span className="flex items-stretch flex-shrink-0">
+          <span
+            className="w-px self-stretch my-2"
+            style={{ background: 'repeating-linear-gradient(to bottom, #C8C8C6 0 2px, transparent 2px 5px)' }}
+          />
+          <span className="w-[52px] flex flex-col items-center justify-center gap-1.5">
+            <span className="text-[12px] font-medium tabular-nums" style={{ color: '#8A8A87' }}>
+              {index + 1}/{total}
+            </span>
+            <span className="w-1.5 h-1.5 rounded-full" style={{ background: '#111' }} />
+          </span>
+        </span>
+      )}
+    </button>
+  )
+}
+
+function OfferCarousel({ children, count }) {
+  const scroller = useRef(null)
+  const [canLeft, setCanLeft] = useState(false)
+  const [canRight, setCanRight] = useState(false)
+
+  const updateArrows = () => {
+    const el = scroller.current
+    if (!el) return
+    setCanLeft(el.scrollLeft > 4)
+    setCanRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4)
+  }
+
+  useEffect(() => {
+    updateArrows()
+    const el = scroller.current
+    if (!el) return undefined
+    el.addEventListener('scroll', updateArrows, { passive: true })
+    window.addEventListener('resize', updateArrows)
+    return () => {
+      el.removeEventListener('scroll', updateArrows)
+      window.removeEventListener('resize', updateArrows)
+    }
+  }, [count])
+
+  const move = (direction) => {
+    const el = scroller.current
+    if (!el) return
+    const card = el.querySelector(':scope > div')
+    const step = (card?.getBoundingClientRect().width || 320) + 12
+    el.scrollBy({ left: direction * step, behavior: 'smooth' })
+  }
+
+  return (
+    <div className="flex items-center gap-2">
+      <button
+        type="button"
+        aria-label="Previous offers"
+        disabled={!canLeft}
+        onClick={() => move(-1)}
+        className="w-9 h-9 rounded-full inline-flex items-center justify-center flex-shrink-0 disabled:opacity-35"
+        style={{ background: '#fff', border: '1px solid #E5E5E4', color: '#111' }}
+      >
+        <ChevronLeft size={18} />
+      </button>
+      <div ref={scroller} className="flex gap-3 overflow-x-auto no-scrollbar pb-1 snap-x snap-mandatory min-w-0 flex-1">
+        {children}
+      </div>
+      <button
+        type="button"
+        aria-label="Next offers"
+        disabled={!canRight}
+        onClick={() => move(1)}
+        className="w-9 h-9 rounded-full inline-flex items-center justify-center flex-shrink-0 disabled:opacity-35"
+        style={{ background: '#fff', border: '1px solid #E5E5E4', color: '#111' }}
+      >
+        <ChevronRight size={18} />
+      </button>
+    </div>
+  )
 }
 
 const CATEGORY_PHOTOS = {
@@ -315,7 +604,7 @@ const dayOptions = () => Array.from({ length: 14 }, (_, i) => {
   return { key, label: day.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }) }
 })
 
-function CatalogueBooking({ token, salon, homeService, services, audience, onClose, onBooked, onRemove }) {
+function CatalogueBooking({ token, salon, homeService, services, audience, offer, addonOffer, onClose, onBooked, onRemove }) {
   const [step, setStep] = useState(1)
   const [staff, setStaff] = useState([])
   const serviceIds = services.map(row => row.id)
@@ -343,6 +632,8 @@ function CatalogueBooking({ token, salon, homeService, services, audience, onClo
 
   const totalMinutes = services.reduce((sum, row) => sum + (row.durationMinutes || 0), 0)
   const totalPayable = services.reduce((sum, row) => sum + linePayable(row), 0)
+  const offerOff = stackedOfferDiscount(offer, addonOffer, services)
+  const payableAfterOffer = Math.max(0, Math.round((totalPayable - offerOff) * 100) / 100)
   const homeAllowed = homeService && services.length > 0 && services.every(row => row.allowHomeService)
   const clientGender = bookingClientGender({ explicit: audience, services })
   const canDoService = (person, serviceId) => {
@@ -471,6 +762,8 @@ function CatalogueBooking({ token, salon, homeService, services, audience, onClo
         address: place === 'home' ? address.trim() : null,
         notes: notes.trim() || null,
         customerGender: clientGender || null,
+        offerId: offer && offerDiscountAmount(offer, services) > 0 ? offer.id : null,
+        addonOfferId: addonOffer && stackedOfferDiscount(offer, addonOffer, services) > offerDiscountAmount(offer, services) ? addonOffer.id : null,
       }, { auth: false })
       setDone(saved)
       trackCatalogue(token, salon.id, 'booking', services.map(row => row.name).join(', '))
@@ -518,6 +811,17 @@ function CatalogueBooking({ token, salon, homeService, services, audience, onClo
                     )}
                   </div>
                 ))}
+                {(offer || addonOffer) && (
+                  <div className="rounded-xl px-3 py-2" style={{ background: '#F7F7F6', border: '1px solid #E5E5E4' }}>
+                    {offer && <p className="text-[12px] font-medium">{offer.headline}</p>}
+                    {addonOffer && <p className="text-[12px] font-medium">{addonOffer.headline}</p>}
+                    <p className="text-[12px] mt-0.5" style={{ color: '#5C5C5A' }}>
+                      {offerOff > 0
+                        ? `Offer saves ${inr.format(offerOff)}. Pay ${inr.format(payableAfterOffer)} at the salon. Service prices stay the same.`
+                        : 'This offer does not apply to the selected services.'}
+                    </p>
+                  </div>
+                )}
               </div>
             ) : (
               <p className="text-[12px] mt-0.5" style={{ color: '#5C5C5A' }}>
@@ -739,6 +1043,8 @@ function CatalogueBooking({ token, salon, homeService, services, audience, onClo
 
 export default function CustomerCataloguePage() {
   const { groupHex } = useParams()
+  const location = useLocation()
+  const navigate = useNavigate()
   const catalogueId = catalogueKey(groupHex)
   const [params, setParams] = useSearchParams()
   const [data, setData] = useState(null)
@@ -774,7 +1080,16 @@ export default function CustomerCataloguePage() {
     get(`/public/catalogue/${encodeURIComponent(catalogueId || '')}`, { auth: false, signal: ctrl.signal })
       .then(setData)
       .catch(err => { if (err.name !== 'AbortError') setError(err.message || 'Catalogue not found') })
-    return () => ctrl.abort()
+    const refresh = () => {
+      get(`/public/catalogue/${encodeURIComponent(catalogueId || '')}`, { auth: false })
+        .then(setData)
+        .catch(() => {})
+    }
+    window.addEventListener('focus', refresh)
+    return () => {
+      ctrl.abort()
+      window.removeEventListener('focus', refresh)
+    }
   }, [catalogueId])
 
   const salon = useMemo(() => {
@@ -794,6 +1109,20 @@ export default function CustomerCataloguePage() {
     trackCatalogue(catalogueId, salon.id, 'scan')
     return () => { document.title = previous }
   }, [salon?.id, salon?.name, salon?.address, salon?.city, salon?.phone, catalogueId])
+
+  useEffect(() => {
+    if (!salon) return
+    const wanted = cataloguePlaceSlug(salon)
+    if (!wanted) return
+    const current = cataloguePlaceFromPath(location.pathname)
+    if (current === wanted) return
+    const search = location.search || ''
+    if (catalogueSlugFromHost()) {
+      navigate(`/catalogue/${wanted}${search}`, { replace: true })
+      return
+    }
+    if (groupHex) navigate(`/${groupHex}/catalogue/${wanted}${search}`, { replace: true })
+  }, [salon, location.pathname, location.search, groupHex, navigate])
 
   useEffect(() => {
     const scroller = document.scrollingElement || document.documentElement
@@ -862,6 +1191,28 @@ export default function CustomerCataloguePage() {
     }
     return [...map.values()].filter(section => section.items.length)
   }, [salon, query, filter, showSaved, liked])
+
+  const cataloguePackages = useMemo(() => {
+    if (!salon || showSaved) return []
+    const q = query.trim().toLowerCase()
+    const rows = [...(salon.packages || [])]
+    rows.sort((a, b) => Number(Boolean(b.isFeatured)) - Number(Boolean(a.isFeatured)) || String(a.name).localeCompare(String(b.name)))
+    if (!q) return rows
+    return rows.filter(row => `${row.name} ${(row.serviceNames || []).join(' ')}`.toLowerCase().includes(q))
+  }, [salon, query, showSaved])
+
+  const catalogueOffers = useMemo(() => {
+    if (!salon || showSaved) return []
+    return [...(salon.offers || [])]
+  }, [salon, showSaved])
+  const specialOffers = useMemo(() => catalogueOffers.filter(row => row.kind !== 'addon'), [catalogueOffers])
+  const addonOffers = useMemo(() => catalogueOffers.filter(row => row.kind === 'addon'), [catalogueOffers])
+  const [selectedOfferId, setSelectedOfferId] = useState('')
+  const [selectedAddonId, setSelectedAddonId] = useState('')
+  const [detailPackage, setDetailPackage] = useState(null)
+  const [detailOffer, setDetailOffer] = useState(null)
+  const selectedOffer = specialOffers.find(row => String(row.id) === String(selectedOfferId)) || null
+  const selectedAddon = addonOffers.find(row => String(row.id) === String(selectedAddonId)) || null
 
   if (error) {
     return (
@@ -1149,7 +1500,7 @@ export default function CustomerCataloguePage() {
                   ? { background: '#111', color: '#fff' }
                   : { background: '#fff', border: '1px solid #E5E5E4' }}
               >
-                {item.name}
+                {item.address || item.city ? `${item.name} · ${[item.address, item.city].filter(Boolean).join(', ')}` : item.name}
               </button>
             ))}
           </div>
@@ -1242,6 +1593,39 @@ export default function CustomerCataloguePage() {
               <X size={15} /> Close
             </button>
           </div>
+        )}
+
+        {(catalogueOffers.length > 0 || cataloguePackages.length > 0) && (
+          <section className="mt-5">
+            <h2 className="text-[22px] font-semibold tracking-tight mb-3">Offers</h2>
+            <OfferCarousel count={cataloguePackages.length + catalogueOffers.length}>
+              {cataloguePackages.map((pack, index) => (
+                <div key={`package-${pack.id}`} className="snap-start">
+                  <PackageCouponCard
+                    pack={pack}
+                    index={index}
+                    total={cataloguePackages.length + catalogueOffers.length}
+                    onSelect={setDetailPackage}
+                  />
+                </div>
+              ))}
+              {catalogueOffers.map((offer, index) => {
+                const addon = offer.kind === 'addon'
+                const selectedId = addon ? selectedAddonId : selectedOfferId
+                return (
+                  <div key={offer.id} className="snap-start">
+                    <OfferCouponCard
+                      offer={offer}
+                      index={cataloguePackages.length + index}
+                      total={cataloguePackages.length + catalogueOffers.length}
+                      selected={String(selectedId) === String(offer.id)}
+                      onSelect={setDetailOffer}
+                    />
+                  </div>
+                )
+              })}
+            </OfferCarousel>
+          </section>
         )}
 
         {sections.length === 0 ? (
@@ -1420,12 +1804,43 @@ export default function CustomerCataloguePage() {
           homeService={data.homeService !== false && salon?.offersHomeService !== false && cart.every(row => row.allowHomeService)}
           services={cart}
           audience={audience}
+          offer={selectedOffer}
+          addonOffer={selectedAddon}
           onClose={() => setBooking(false)}
           onBooked={() => { setCart([]); setCartOpen(false) }}
           onRemove={row => {
             toggleCart(row)
             if (cart.length === 1) setBooking(false)
           }}
+        />
+      )}
+      {detailPackage && (
+        <CatalogueDetailModal
+          title="Package"
+          headline={`${detailPackage.name} · ${inr.format(detailPackage.price)}`}
+          points={packageDetailPoints(detailPackage)}
+          onClose={() => setDetailPackage(null)}
+        />
+      )}
+      {detailOffer && (
+        <CatalogueDetailModal
+          title={detailOffer.kind === 'addon' ? 'Add on Offer' : 'Offer'}
+          headline={detailOffer.headline}
+          points={offerDetailPoints(detailOffer)}
+          actionLabel={
+            String(detailOffer.kind === 'addon' ? selectedAddonId : selectedOfferId) === String(detailOffer.id)
+              ? 'Remove offer'
+              : 'Apply offer'
+          }
+          onAction={() => {
+            if (detailOffer.kind === 'addon') {
+              setSelectedAddonId(current => String(current) === String(detailOffer.id) ? '' : detailOffer.id)
+            } else {
+              setSelectedOfferId(current => String(current) === String(detailOffer.id) ? '' : detailOffer.id)
+            }
+            setDetailOffer(null)
+          }}
+          onClose={() => setDetailOffer(null)}
         />
       )}
     </div>
