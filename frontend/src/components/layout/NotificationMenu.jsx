@@ -103,7 +103,7 @@ export default function NotificationMenu({ open, onToggle, onClose }) {
             <button
               type="button"
               aria-label="Close notifications backdrop"
-              className="fixed inset-0 z-40 bg-black/40 sm:hidden"
+              className="fixed inset-0 z-[45] bg-black/40 sm:hidden"
               onClick={onClose}
             />
             <motion.div

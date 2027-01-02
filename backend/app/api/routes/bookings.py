@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
 from app.api.deps import DB, CurrentUser
-from app.core.errors import Conflict, Forbidden, NotFound
+from app.core.errors import AppError, Conflict, Forbidden, NotFound
 from app.data.service_catalogue import SAMPLE_CATALOGUE, catalogue_suggestions, infer_for_whom
 from app.models import (
     FINISHED,
@@ -191,6 +191,15 @@ CATALOGUE = {Role.platform_admin, Role.super_admin, Role.admin, Role.manager, Ro
 
 def _money(value) -> float:
     return float(value or 0)
+
+
+def _compare_at_price(price, compare_at) -> float | None:
+    if compare_at is None or compare_at == "":
+        return None
+    value = float(compare_at)
+    if value <= float(price):
+        raise AppError("Original price must be higher than the selling price")
+    return value
 
 
 def _payable(service: Service) -> float:
@@ -518,6 +527,7 @@ async def _service_out(row: Service, *, for_customer: bool = False) -> ServiceOu
         category=row.category,
         duration_minutes=row.duration_minutes,
         price=_money(row.price),
+        compare_at_price=_money(row.compare_at_price) if row.compare_at_price is not None else None,
         description=row.description,
         gst_rate=_money(row.gst_rate),
         gst_included=bool(row.gst_included),
@@ -1205,6 +1215,7 @@ async def create_service(body: ServiceIn, user: CurrentUser, db: DB) -> ServiceO
         db, salon, category_id=body.category_id, category_name=body.category
     )
     await _ensure_unique_service_name(db, salon.id, body.name)
+    compare_at = _compare_at_price(body.price, body.compare_at_price)
     row = Service(
         tenant_id=salon.tenant_id,
         salon_id=salon.id,
@@ -1213,6 +1224,7 @@ async def create_service(body: ServiceIn, user: CurrentUser, db: DB) -> ServiceO
         category=category_name,
         duration_minutes=body.duration_minutes,
         price=body.price,
+        compare_at_price=compare_at,
         description=body.description,
         gst_rate=SERVICE_GST_RATE,
         gst_included=body.gst_included,
@@ -1266,6 +1278,10 @@ async def update_service(service_id: uuid.UUID, body: ServicePatch, user: Curren
     for field in ("name", "duration_minutes", "price", "gst_included", "for_whom", "is_active", "allow_home_service", "home_charge"):
         if field in data and data[field] is not None:
             setattr(row, field, data[field])
+    if "compare_at_price" in data:
+        row.compare_at_price = _compare_at_price(row.price, data["compare_at_price"])
+    elif row.compare_at_price is not None:
+        row.compare_at_price = _compare_at_price(row.price, row.compare_at_price)
     row.gst_rate = SERVICE_GST_RATE
     await db.flush()
     return await _service_out(row)

@@ -426,6 +426,7 @@ class PublicCatalogueService(Camel):
     category: str
     duration_minutes: int
     price: float
+    compare_at_price: float | None = None
     description: str | None = None
     gst_rate: float
     gst_included: bool = False
@@ -605,6 +606,9 @@ class BillingConfigIn(Camel):
     reminder_days: list[int] | None = None
     reminder_after_expiry_days: Annotated[int, Field(ge=1, le=30)] | None = None
     paid_period_days: Annotated[int, Field(ge=1, le=3650)] | None = None
+    sales_whatsapp: Annotated[str, Field(max_length=20)] | None = None
+    sales_email: Annotated[str, Field(max_length=255)] | None = None
+    pricing_cta_mode: Literal["form", "whatsapp", "both"] | None = None
 
 
 class BillingConfigOut(Camel):
@@ -613,6 +617,15 @@ class BillingConfigOut(Camel):
     reminder_days: list[int] = [7, 3, 1, 0]
     reminder_after_expiry_days: int = 1
     paid_period_days: int = 365
+    sales_whatsapp: str = ""
+    sales_email: str = "hello@keeng.in"
+    pricing_cta_mode: Literal["form", "whatsapp", "both"] = "both"
+
+
+class PricingContactOut(Camel):
+    sales_whatsapp: str = ""
+    sales_email: str = "hello@keeng.in"
+    pricing_cta_mode: Literal["form", "whatsapp", "both"] = "both"
 
 
 class PlatformClientSalonOut(Camel):
@@ -789,6 +802,7 @@ class ServiceIn(Camel):
     category: CategoryName = "General"
     duration_minutes: Annotated[int, Field(ge=5, le=480)]
     price: Annotated[float, Field(ge=0, le=10_000_000)]
+    compare_at_price: Annotated[float, Field(ge=0, le=10_000_000)] | None = None
     description: LongText = None
     gst_rate: Annotated[float, Field(ge=0, le=28)] = 5
     gst_included: bool = True
@@ -808,6 +822,7 @@ class ServicePatch(Camel):
     category: CategoryName | None = None
     duration_minutes: Annotated[int, Field(ge=5, le=480)] | None = None
     price: Annotated[float, Field(ge=0, le=10_000_000)] | None = None
+    compare_at_price: Annotated[float, Field(ge=0, le=10_000_000)] | None = None
     description: LongText = None
     gst_rate: Annotated[float, Field(ge=0, le=28)] | None = None
     gst_included: bool | None = None
@@ -825,6 +840,7 @@ class ServiceOut(Camel):
     category: str
     duration_minutes: int
     price: float
+    compare_at_price: float | None = None
     description: str | None = None
     gst_rate: float
     gst_included: bool = False

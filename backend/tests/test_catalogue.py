@@ -153,6 +153,50 @@ async def test_catalogue_suggestions_are_templates_and_duplicate_services_are_re
     assert duplicate.status_code == 409, duplicate.text
 
 
+async def test_service_keeps_original_price_for_catalogue_strikethrough(client):
+    owner = await register_owner(client, email="compare-price-owner@example.com", business="Compare Price Salon")
+    token = owner["accessToken"]
+    salon = owner["user"]["salons"][0]
+    headers = auth(token)
+
+    created = await client.post(
+        f"{API}/services",
+        headers=headers,
+        json={
+            "salonId": salon["id"],
+            "name": "Hair Deal Cut",
+            "category": "Haircuts",
+            "durationMinutes": 30,
+            "price": 374,
+            "compareAtPrice": 429,
+        },
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["price"] == 374
+    assert created.json()["compareAtPrice"] == 429
+
+    blocked = await client.post(
+        f"{API}/services",
+        headers=headers,
+        json={
+            "salonId": salon["id"],
+            "name": "Bad Deal Cut",
+            "category": "Haircuts",
+            "durationMinutes": 30,
+            "price": 374,
+            "compareAtPrice": 300,
+        },
+    )
+    assert blocked.status_code == 400, blocked.text
+
+    opened = await client.get(f"{API}/public/catalogue/{salon['slug']}")
+    assert opened.status_code == 200, opened.text
+    services = opened.json()["salons"][0]["services"]
+    deal = next(row for row in services if row["name"] == "Hair Deal Cut")
+    assert deal["price"] == 374
+    assert deal["compareAtPrice"] == 429
+
+
 async def test_catalogue_opens_on_the_salon_subdomain_slug(client):
     owner = await register_owner(client, email="slug-owner@example.com", business="Kingsman Studio")
     slug = owner["user"]["salons"][0]["slug"]

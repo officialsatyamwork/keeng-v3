@@ -7,6 +7,7 @@ import { useAuth } from '../../store/auth'
 import { passwordError } from '../../lib/password'
 import DataTable from '../../components/ui/DataTable'
 import TeamAccess from './TeamAccess'
+import useOverlayLock from '../../hooks/useOverlayLock'
 
 const allTabs = [
   { id: 'profile', label: 'My details', icon: UserRound, roles: ['customer'] },
@@ -102,6 +103,7 @@ export default function SettingsPage() {
   const [closedWeekdays, setClosedWeekdays] = useState([])
   const [hoursSaving, setHoursSaving] = useState(false)
   const [hoursPop, setHoursPop] = useState(null)
+  useOverlayLock(Boolean(hoursPop))
   const canEditHours = ['platform_admin', 'super_admin', 'admin'].includes(user?.role)
   const weekdays = [['0', 'Mon'], ['1', 'Tue'], ['2', 'Wed'], ['3', 'Thu'], ['4', 'Fri'], ['5', 'Sat'], ['6', 'Sun']]
   const [logoBroken, setLogoBroken] = useState(false)

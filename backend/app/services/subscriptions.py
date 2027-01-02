@@ -104,6 +104,21 @@ async def activate_paid(
     return sub
 
 
+async def activate_growth(
+    db: AsyncSession,
+    tenant: Tenant,
+    *,
+    actor_id: uuid.UUID | None,
+) -> TenantSubscription:
+    sub = await ensure_subscription(db, tenant)
+    refresh_status(sub)
+    if not paid_active(sub):
+        sub = await activate_paid(db, tenant, actor_id=actor_id, kind="activate", note="Growth")
+    tenant.license_plan = "plus"
+    await db.flush()
+    return sub
+
+
 async def renew_paid(db: AsyncSession, tenant: Tenant, *, actor_id: uuid.UUID | None) -> TenantSubscription:
     config = await get_config(db)
     sub = await ensure_subscription(db, tenant, config=config)

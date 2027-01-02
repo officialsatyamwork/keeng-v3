@@ -204,6 +204,31 @@ async def test_master_admin_adds_salon_to_client_business(client):
     assert deactivated.json()["plan"] == "free"
 
 
+async def test_master_admin_can_mark_growth(client):
+    salon = await register_owner(client, email="growth-salon@glow.in", phone="9000007777", grant_pro_plan=False)
+    master = await _master(client)
+    tenant_id = salon["user"]["tenant"]["id"]
+    activated = await client.post(
+        f"{API}/platform/clients/{tenant_id}/activate-growth",
+        headers=auth(master["accessToken"]),
+    )
+    assert activated.status_code == 200, activated.text
+    assert activated.json()["plan"] == "plus"
+    flags = await client.get(f"{API}/platform/clients/{tenant_id}/flags", headers=auth(master["accessToken"]))
+    assert flags.status_code == 200
+    assert flags.json()["plan"] == "plus"
+    me = await client.get(f"{API}/auth/me", headers=auth(salon["accessToken"]))
+    assert me.status_code == 200
+    assert me.json()["subscription"]["plan"] == "pro"
+    assert me.json()["subscription"]["licensePlan"] == "plus"
+    deactivated = await client.post(
+        f"{API}/platform/clients/{tenant_id}/deactivate-pro",
+        headers=auth(master["accessToken"]),
+    )
+    assert deactivated.status_code == 200
+    assert deactivated.json()["plan"] == "free"
+
+
 async def test_payroll_is_locked_on_the_trial_and_open_on_pro(client):
     from tests.conftest import grant_pro
 
@@ -253,3 +278,29 @@ async def test_payroll_is_locked_on_the_trial_and_open_on_pro(client):
     assert paid_row["monthPay"] is not None
     assert paid_row["commissionPercent"] is not None
     assert paid_row["payoutStatus"] == "unpaid"
+
+
+async def test_public_pricing_contact_and_master_update(client):
+    public = await client.get(f"{API}/public/pricing-contact")
+    assert public.status_code == 200, public.text
+    assert public.json()["pricingCtaMode"] in {"form", "whatsapp", "both"}
+
+    master = await _master(client)
+    saved = await client.put(
+        f"{API}/platform/billing-config",
+        headers=auth(master["accessToken"]),
+        json={
+            "trialDaysX": 14,
+            "proPlanAmountY": 4999,
+            "salesWhatsapp": "919876543210",
+            "salesEmail": "sales@keeng.in",
+            "pricingCtaMode": "whatsapp",
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["salesWhatsapp"] == "919876543210"
+    assert saved.json()["pricingCtaMode"] == "whatsapp"
+
+    public = await client.get(f"{API}/public/pricing-contact")
+    assert public.json()["salesWhatsapp"] == "919876543210"
+    assert public.json()["salesEmail"] == "sales@keeng.in"

@@ -8,6 +8,7 @@ import { CATALOGUE_BACKGROUNDS, catalogueBackground } from '../../data/catalogue
 import { buildCatalogueQrImage, downloadCatalogueQrPoster } from '../../lib/catalogueQrPoster'
 import { catalogueOpenUrl, cataloguePublicUrl } from '../../lib/paths'
 import { useAuth } from '../../store/auth'
+import useOverlayLock from '../../hooks/useOverlayLock'
 import { SalonPicker, useDeskSalon } from './useDeskSalon.jsx'
 
 const REPORT_KINDS = {
@@ -74,9 +75,9 @@ function ShareMark({ kind }) {
 
 function CatalogueShareSheet({ url, title, copied, onCopy, onClose }) {
   return createPortal(
-    <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.45)' }} onClick={onClose}>
+    <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4" style={{ background: 'rgba(0,0,0,0.45)' }} onClick={onClose}>
       <div
-        className="w-full max-w-md rounded-2xl p-4"
+        className="w-full max-w-md rounded-t-2xl sm:rounded-2xl p-4 pb-[max(1rem,env(safe-area-inset-bottom,0px))] max-h-[min(92dvh,100%)] overflow-y-auto"
         style={{ background: 'var(--panel)', border: '1px solid var(--border)' }}
         onClick={e => e.stopPropagation()}
         role="dialog"
@@ -239,17 +240,17 @@ function CatalogueReport({ report, error, days, onDays }) {
           </div>
 
           <div className="grid lg:grid-cols-2 gap-4">
-            <div className="rounded-2xl p-5" style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}>
+            <div className="rounded-2xl p-5 min-w-0" style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}>
               <p className="text-[15px] font-semibold text-fg">Services people opened</p>
               {top.length === 0 ? (
                 <p className="text-sm text-fg-muted py-8">No service opens in this range.</p>
               ) : (
                 <ul className="mt-4 space-y-3">
                   {top.map(row => (
-                    <li key={row.name}>
-                      <div className="flex items-center justify-between gap-3 text-[13px]">
-                        <span className="text-fg truncate">{row.name}</span>
-                        <span className="text-fg-muted tabular-nums">{row.views}</span>
+                    <li key={row.name} className="min-w-0">
+                      <div className="flex items-center justify-between gap-3 text-[13px] min-w-0">
+                        <span className="text-fg truncate min-w-0">{row.name}</span>
+                        <span className="text-fg-muted tabular-nums flex-shrink-0">{row.views}</span>
                       </div>
                       <div className="mt-1.5 h-1.5 rounded-full" style={{ background: 'var(--surface)' }}>
                         <div className="h-full rounded-full" style={{ width: `${(row.views / topMax) * 100}%`, background: 'var(--text-primary)' }} />
@@ -260,7 +261,7 @@ function CatalogueReport({ report, error, days, onDays }) {
               )}
             </div>
 
-            <div className="rounded-2xl p-5" style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}>
+            <div className="rounded-2xl p-5 min-w-0" style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}>
               <div className="flex items-center justify-between gap-3">
                 <p className="text-[15px] font-semibold text-fg">Activity</p>
                 <p className="text-[12px] text-fg-muted tabular-nums">{recent.length}</p>
@@ -361,6 +362,7 @@ export default function ServicesPage() {
   const [phone, setPhone] = useState('')
   const [savingLook, setSavingLook] = useState(false)
   const [savePop, setSavePop] = useState(null)
+  useOverlayLock(shareOpen || Boolean(savePop))
   const bootstrap = useAuth(s => s.bootstrap)
   const canEdit = role !== 'staff'
   const canEditLogo = role === 'platform_admin'

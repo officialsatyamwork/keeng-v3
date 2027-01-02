@@ -195,7 +195,7 @@ export default function MarketingPage() {
         <div className="glass-card rounded-2xl p-10 text-center max-w-md mx-auto mt-4">
           <Lock size={28} className="mx-auto mb-3 text-fg-muted" />
           <p className="text-fg font-semibold mb-1">This feature is locked</p>
-          <p className="text-fg-muted text-sm">Available on the Elite Plan.</p>
+          <p className="text-fg-muted text-sm">Available on the Growth Plan.</p>
         </div>
       )}
 
@@ -227,7 +227,7 @@ export default function MarketingPage() {
                 </label>
               ))}
             </div>
-            <div className="grid sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <label className="text-[12px] text-fg-muted">Remind (hours before)
                 <input type="number" min="1" max="72" className="input-field text-sm mt-1" value={settings.reminderHours} onChange={e => set('reminderHours', e.target.value)} />
               </label>

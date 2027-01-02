@@ -7,14 +7,16 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Query, Request
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.api.deps import DB, CurrentUser, client_ip
+from app.core.config import get_settings
 from app.core.errors import Forbidden, NotFound
 from app.models import AuditLog, Feature, Membership, Role, Salon, Tenant, TenantFeatureFlag, User
 from app.schemas import (
     BillingConfigIn,
     BillingConfigOut,
+    PricingContactOut,
     ClientFlagOut,
     ClientFlagsIn,
     ClientFlagsOut,
@@ -31,6 +33,7 @@ from app.services.entitlements import (
 )
 from app.services.store_archive import list_store_archive
 from app.services.subscriptions import (
+    activate_growth,
     activate_paid,
     analytics,
     cancel_subscription,
@@ -45,6 +48,7 @@ from app.services.subscriptions import (
 )
 
 router = APIRouter(prefix="/platform", tags=["platform"])
+public_router = APIRouter(prefix="/public", tags=["public"])
 
 
 async def _require_master(db: DB, user: CurrentUser) -> None:
@@ -67,7 +71,38 @@ def _billing_out(config) -> BillingConfigOut:
         reminder_days=[int(day) for day in days],
         reminder_after_expiry_days=int(config.reminder_after_expiry_days or 1),
         paid_period_days=int(config.paid_period_days or 365),
+        sales_whatsapp=config.sales_whatsapp or "",
+        sales_email=config.sales_email or "hello@keeng.in",
+        pricing_cta_mode=config.pricing_cta_mode if config.pricing_cta_mode in {"form", "whatsapp", "both"} else "both",
     )
+
+
+async def _sales_whatsapp(db: DB, config) -> str:
+    saved = "".join(ch for ch in (config.sales_whatsapp or "") if ch.isdigit())
+    if saved:
+        return saved
+    settings = get_settings()
+    email = (settings.platform_admin_email or "").strip().lower()
+    if email:
+        master = await db.scalar(select(User).where(func.lower(User.email) == email))
+        phone = "".join(ch for ch in ((master.phone if master else "") or "") if ch.isdigit())
+        if phone:
+            return phone
+    return "".join(ch for ch in (settings.platform_admin_phone or "") if ch.isdigit())
+
+
+async def _contact_out(db: DB, config) -> PricingContactOut:
+    out = _billing_out(config)
+    return PricingContactOut(
+        sales_whatsapp=await _sales_whatsapp(db, config),
+        sales_email=out.sales_email,
+        pricing_cta_mode=out.pricing_cta_mode,
+    )
+
+
+@public_router.get("/pricing-contact", response_model=PricingContactOut)
+async def get_pricing_contact(db: DB) -> PricingContactOut:
+    return await _contact_out(db, await get_config(db))
 
 
 @router.put("/billing-config", response_model=BillingConfigOut)
@@ -83,6 +118,12 @@ async def update_billing_config(body: BillingConfigIn, user: CurrentUser, reques
         config.reminder_after_expiry_days = body.reminder_after_expiry_days
     if body.paid_period_days is not None:
         config.paid_period_days = body.paid_period_days
+    if body.sales_whatsapp is not None:
+        config.sales_whatsapp = "".join(ch for ch in body.sales_whatsapp if ch.isdigit() or ch == "+")[:20]
+    if body.sales_email is not None:
+        config.sales_email = body.sales_email.strip() or "hello@keeng.in"
+    if body.pricing_cta_mode is not None:
+        config.pricing_cta_mode = body.pricing_cta_mode
     config.updated_by = user.id
     config.updated_at = datetime.now(UTC)
     audit(
@@ -101,6 +142,14 @@ async def update_billing_config(body: BillingConfigIn, user: CurrentUser, reques
         ip=client_ip(request),
     )
     return _billing_out(config)
+
+
+def _client_plan(tenant: Tenant, sub) -> str:
+    if not (sub.plan == "pro" and sub.prepaid):
+        return "free"
+    if (tenant.license_plan or "").lower() in {"plus", "elite"}:
+        return "plus"
+    return "pro"
 
 
 def _salon_out(salon: Salon) -> PlatformClientSalonOut:
@@ -129,7 +178,7 @@ async def _client_out(
         name=name,
         email=email,
         hex_code=hex_code,
-        plan="pro" if sub.plan == "pro" and sub.prepaid else "free",
+        plan=_client_plan(tenant, sub),
         prepaid=bool(sub.prepaid),
         trial_started_at=sub.trial_started_at,
         trial_expires_at=sub.trial_expires_at,
@@ -244,6 +293,33 @@ async def activate_pro(tenant_id: uuid.UUID, user: CurrentUser, request: Request
     )
 
 
+@router.post("/clients/{tenant_id}/activate-growth", response_model=PlatformClientOut)
+async def activate_growth_plan(tenant_id: uuid.UUID, user: CurrentUser, request: Request, db: DB) -> PlatformClientOut:
+    await _require_master(db, user)
+    tenant = await db.get(Tenant, tenant_id)
+    if tenant is None:
+        raise NotFound("Client not found")
+    await activate_growth(db, tenant, actor_id=user.id)
+    audit(
+        db,
+        actor=user,
+        action="platform.activate_growth",
+        target_type="tenant",
+        target_id=tenant.id,
+        ip=client_ip(request),
+    )
+    salons = list(await db.scalars(select(Salon).where(Salon.tenant_id == tenant.id).order_by(Salon.created_at)))
+    return await _client_out(
+        db,
+        tenant,
+        client_id=tenant.id,
+        name=tenant.name,
+        email=tenant.email,
+        hex_code=None,
+        salons=salons,
+    )
+
+
 @router.post("/clients/{tenant_id}/deactivate-pro", response_model=PlatformClientOut)
 async def deactivate_pro(tenant_id: uuid.UUID, user: CurrentUser, request: Request, db: DB) -> PlatformClientOut:
     await _require_master(db, user)
@@ -290,7 +366,7 @@ async def _flags_out(db: DB, tenant: Tenant) -> ClientFlagsOut:
     return ClientFlagsOut(
         tenant_id=tenant.id,
         tenant_name=tenant.name,
-        plan="pro" if sub.plan == "pro" and sub.prepaid else "free",
+        plan=_client_plan(tenant, sub),
         flags=items,
     )
 

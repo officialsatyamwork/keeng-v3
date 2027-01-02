@@ -151,7 +151,34 @@ export default function LiveDesk({ stylists = [], activeServices = [], onFinish,
         {rows.length === 0 ? (
           <p className="text-[13px] text-fg-muted px-4 py-8 text-center">No active services for this source.</p>
         ) : (
-          <div className="overflow-x-auto">
+          <>
+          <div className="md:hidden divide-y" style={{ borderColor: 'var(--border)' }}>
+            {rows.map(row => (
+              <div key={row.id} className="px-4 py-3 space-y-2">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-[13px] font-semibold text-fg">{guestLabel(row, walkInNos)}</p>
+                    <p className="text-[11px] text-fg-muted">{sourceCountLabel(row, walkInNos)}</p>
+                  </div>
+                  <p className="text-[12px] capitalize text-fg-muted flex-shrink-0">{String(row.status || '').replaceAll('_', ' ')}</p>
+                </div>
+                <p className="text-[12.5px] text-fg">{row.service}<span className="text-fg-muted"> · {row.durationMinutes} min</span></p>
+                <p className="text-[12px] text-fg-muted">{clock(row.startsAt)} · {row.staff} · {inr.format(row.price || 0)}</p>
+                <button
+                  type="button"
+                  disabled={finishingId === row.id}
+                  onClick={() => {
+                    if (!window.confirm('Finish this service and create the bill?')) return
+                    onFinish?.(row)
+                  }}
+                  className="btn-primary w-full px-2.5 py-2 rounded-lg text-[12px]"
+                >
+                  {finishingId === row.id ? 'Billing…' : 'Finish & Bill'}
+                </button>
+              </div>
+            ))}
+          </div>
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left min-w-[720px]">
               <thead>
                 <tr className="text-[11px] text-fg-muted">
@@ -193,6 +220,7 @@ export default function LiveDesk({ stylists = [], activeServices = [], onFinish,
               </tbody>
             </table>
           </div>
+          </>
         )}
       </div>
     </div>

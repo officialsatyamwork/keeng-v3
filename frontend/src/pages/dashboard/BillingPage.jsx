@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Check, Plus, Printer, Search, X } from 'lucide-react'
 import { get, patch, post } from '../../lib/api'
 import useDeskPath from '../../hooks/useDeskPath'
+import useOverlayLock from '../../hooks/useOverlayLock'
 import DataTable from '../../components/ui/DataTable'
 import SearchSelect from '../../components/ui/SearchSelect'
 import ServicePicker from '../../components/ui/ServicePicker'
@@ -414,6 +415,7 @@ export default function BillingPage() {
   const [sendingWhatsApp, setSendingWhatsApp] = useState(false)
   const [whatsappNote, setWhatsappNote] = useState('')
   const [resendConfirm, setResendConfirm] = useState(null)
+  useOverlayLock(Boolean(savedConfirm) || Boolean(payConfirm) || Boolean(resendConfirm))
   const [heldPackages, setHeldPackages] = useState([])
   const [showProducts, setShowProducts] = useState(false)
 
@@ -1473,7 +1475,7 @@ export default function BillingPage() {
         {payMethods && (
           <div>
             <p className="text-[12px] font-medium text-fg-2 mb-2">Payment method</p>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {(payMethods.options || payMethodOptions).map(([value, label]) => (
                 <button
                   type="button"
@@ -1801,7 +1803,7 @@ export default function BillingPage() {
                 </div>
               </div>
             )}
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {payMethodOptions.map(([value, label]) => (
                 <button
                   key={value}

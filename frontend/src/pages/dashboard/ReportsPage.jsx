@@ -49,7 +49,7 @@ export default function ReportsPage() {
           className="rounded-2xl p-4 transition-colors"
           style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}
         >
-          <p className="text-[22px] font-semibold tracking-tight tabular-nums whitespace-nowrap">
+          <p className="text-[18px] sm:text-[22px] font-semibold tracking-tight tabular-nums break-words">
             <span className="text-fg">{inr.format(data.actualAmount || 0)}</span>
             <span className="text-fg-muted"> + </span>
             <span style={{ color: 'var(--success)' }}>{inr.format(data.bonusAmount || 0)}</span>
@@ -118,15 +118,18 @@ export default function ReportsPage() {
             {data.services.length === 0 ? (
               <p className="text-sm text-fg-muted py-8">No paid service bills in this range.</p>
             ) : (
-              <ResponsiveContainer width="100%" height={220}>
-                <BarChart data={data.services} margin={{ top: 8, right: 8, left: 0, bottom: 4 }}>
+              <ResponsiveContainer width="100%" height={248}>
+                <BarChart data={data.services} margin={{ top: 8, right: 8, left: 0, bottom: 28 }}>
                   <CartesianGrid stroke="var(--border)" vertical={false} />
                   <XAxis
                     dataKey="name"
-                    tick={{ fill: 'var(--text-secondary)', fontSize: 11 }}
+                    tick={{ fill: 'var(--text-secondary)', fontSize: 10 }}
                     axisLine={{ stroke: 'var(--border)' }}
                     tickLine={false}
                     interval={0}
+                    angle={-28}
+                    textAnchor="end"
+                    height={56}
                   />
                   <YAxis
                     tick={{ fill: 'var(--text-secondary)', fontSize: 11 }}

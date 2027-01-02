@@ -18,6 +18,7 @@ import { StylistNow, nextSoon, stylistNowFromRows } from '../../components/dashb
 import { SalonPicker, inr, linePayable, useDeskSalon, visitAmount } from './useDeskSalon.jsx'
 import { hasOpenSlot, nextDayWithHours, slotClosedLabel, slotClosedReason, slotIsClosed } from '../../lib/slots'
 import { BOOKING_SOURCES, SOURCE_FILTERS, guestLabel, isGenericWalkIn, sourceCountLabel, sourceLabel, sourceMatches, walkInNumberMap } from '../../lib/sources'
+import useOverlayLock from '../../hooks/useOverlayLock'
 import { bookingClientGender, staffServesClient } from '../../lib/clientAudience'
 
 const STATUS_FILTERS = [
@@ -334,6 +335,7 @@ export default function AppointmentsPage() {
   const [busyId, setBusyId] = useState(null)
   const [customerMode, setCustomerMode] = useState('new')
   const [statusConfirm, setStatusConfirm] = useState(null)
+  useOverlayLock(Boolean(statusConfirm) || Boolean(done) || Boolean(moving) || Boolean(modifying))
   const savingStatus = useRef(false)
   const knownIds = useRef(null)
   const [fresh, setFresh] = useState([])
@@ -1359,10 +1361,10 @@ export default function AppointmentsPage() {
             onChange={id => { setDayFilter(id); setFilter(DEFAULT_FILTER) }}
           />
         </div>
-        <div className="flex items-center gap-2 w-full sm:w-auto sm:flex-1 min-w-0 sm:justify-end">
+        <div className="flex items-center gap-2 w-full sm:w-auto sm:flex-1 min-w-0 sm:justify-end flex-wrap sm:flex-nowrap">
           {!isCustomer && !isManager && <SalonPicker {...desk} />}
           <select
-            className="input-field text-[12.5px] py-2 w-full sm:w-auto"
+            className="input-field text-[12.5px] py-2 min-w-0 flex-1 sm:flex-none sm:w-auto"
             value={sourceFilter}
             onChange={e => setSourceFilter(e.target.value)}
             aria-label="Booking source"
@@ -1371,7 +1373,7 @@ export default function AppointmentsPage() {
               <option key={item.id} value={item.id}>{item.label} ({sourceCount(item.id)})</option>
             ))}
           </select>
-          <div className="relative w-full sm:w-[220px]">
+          <div className="relative w-full sm:w-[220px] order-last sm:order-none">
             <input
               value={search}
               onChange={e => setSearch(e.target.value)}
@@ -1380,7 +1382,7 @@ export default function AppointmentsPage() {
             />
             <Search size={15} className="absolute right-3 top-1/2 -translate-y-1/2 text-fg-muted pointer-events-none" />
           </div>
-          <button onClick={openBook} className="btn-primary px-3.5 py-2 rounded-xl text-sm inline-flex items-center gap-1.5 whitespace-nowrap">
+          <button onClick={openBook} className="btn-primary px-3.5 py-2 rounded-xl text-sm inline-flex items-center gap-1.5 whitespace-nowrap flex-shrink-0">
             <Plus size={15} /> Book
           </button>
         </div>
@@ -1560,11 +1562,23 @@ export default function AppointmentsPage() {
           style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)' }}
         >
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 px-4 sm:px-5 py-2.5" style={{ borderBottom: '1px solid var(--border)' }}>
-            <div className="min-w-0 flex-shrink-0">
-              <h2 className="text-[14px] font-semibold text-fg tracking-tight">{bookKind === 'walk_in' ? 'Walk-in' : sourceLabel(form.source)}</h2>
-              <p className="text-[11px] text-fg-muted">
-                {step === 1 ? 'Service and guest details' : step === 2 ? 'Pick an available time' : 'Review and confirm'}
-              </p>
+            <div className="flex items-start justify-between gap-2 min-w-0 sm:flex-shrink-0">
+              <div className="min-w-0">
+                <h2 className="text-[14px] font-semibold text-fg tracking-tight">{bookKind === 'walk_in' ? 'Walk-in' : sourceLabel(form.source)}</h2>
+                <p className="text-[11px] text-fg-muted">
+                  {step === 1 ? 'Service and guest details' : step === 2 ? 'Pick an available time' : 'Review and confirm'}
+                </p>
+              </div>
+              <span className="sm:hidden">
+                <button
+                  type="button"
+                  aria-label="Close"
+                  onClick={() => setOpen(false)}
+                  className="btn-icon-close"
+                >
+                  <X size={15} strokeWidth={2.25} />
+                </button>
+              </span>
             </div>
             <div className="flex items-center gap-2 sm:ml-auto min-w-0">
               <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 overflow-x-auto no-scrollbar">
@@ -1588,14 +1602,16 @@ export default function AppointmentsPage() {
                   )
                 })}
               </div>
-              <button
-                type="button"
-                aria-label="Close"
-                onClick={() => setOpen(false)}
-                className="btn-icon-close"
-              >
-                <X size={15} strokeWidth={2.25} />
-              </button>
+              <span className="hidden sm:inline-flex">
+                <button
+                  type="button"
+                  aria-label="Close"
+                  onClick={() => setOpen(false)}
+                  className="btn-icon-close"
+                >
+                  <X size={15} strokeWidth={2.25} />
+                </button>
+              </span>
             </div>
           </div>
 
@@ -1686,7 +1702,7 @@ export default function AppointmentsPage() {
                       {!isCustomer && (
                         <div className="min-w-0">
                           <span className="text-[12px] font-medium text-fg-2">Type</span>
-                          <div className="grid grid-cols-2 gap-2 mt-1.5">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-1.5">
                             <select
                               className="input-field text-[12.5px] py-2 w-full min-w-0"
                               value={bookKind === 'walk_in' ? '' : (form.source || 'desk')}
@@ -2027,15 +2043,6 @@ export default function AppointmentsPage() {
                           </div>
                         </div>
                       </div>
-                      {bookKind === 'walk_in' && (
-                        <button
-                          type="button"
-                          className="btn-primary w-full px-6 py-2.5 rounded-xl text-sm"
-                          onClick={continueDetails}
-                        >
-                          Review walk-in
-                        </button>
-                      )}
                     </section>
                   )}
                   </div>
@@ -2047,19 +2054,6 @@ export default function AppointmentsPage() {
                   )}
                 </div>
 
-                {bookKind !== 'walk_in' && (
-                <div className="flex justify-end pt-1" style={{ borderTop: '1px solid var(--border)' }}>
-                  <div className="pt-4">
-                    <button
-                      type="button"
-                      className="btn-primary px-6 py-2.5 rounded-xl text-sm"
-                      onClick={continueDetails}
-                    >
-                      Continue to time
-                    </button>
-                  </div>
-                </div>
-                )}
               </div>
             )}
 
@@ -2175,16 +2169,6 @@ export default function AppointmentsPage() {
                   )}
                 </div>
 
-                <div className="flex justify-between gap-2.5 pt-4" style={{ borderTop: '1px solid var(--border)' }}>
-                  <button type="button" className="btn-ghost px-4 py-2.5 rounded-xl text-sm" onClick={() => setStep(1)}>Back</button>
-                  <button
-                    type="button"
-                    className="btn-primary px-6 py-2.5 rounded-xl text-sm"
-                    onClick={() => { if (!chosen || slotIsClosed(chosen)) { setFormError('Pick an open time'); return } setFormError(''); fillCustomerNotes(); setStep(3) }}
-                  >
-                    Review booking
-                  </button>
-                </div>
               </div>
             )}
 
@@ -2226,13 +2210,31 @@ export default function AppointmentsPage() {
                   />
                 </label>
 
-                <div className="flex justify-between gap-2.5 pt-4" style={{ borderTop: '1px solid var(--border)' }}>
-                  <button type="button" className="btn-ghost px-4 py-2.5 rounded-xl text-sm" onClick={() => setStep(bookKind === 'walk_in' ? 1 : 2)}>Back</button>
+              </div>
+            )}
+          </div>
+          <div className="flex-none flex justify-between gap-2.5 px-4 sm:px-6 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]" style={{ borderTop: '1px solid var(--border)', background: 'var(--card-bg)' }}>
+            {step === 1 ? (
+              <button type="button" className="btn-primary w-full px-6 py-2.5 rounded-xl text-sm" onClick={continueDetails}>
+                {bookKind === 'walk_in' ? 'Review walk-in' : 'Continue to time'}
+              </button>
+            ) : (
+              <>
+                <button type="button" className="btn-ghost px-4 py-2.5 rounded-xl text-sm" onClick={() => setStep(step === 3 && bookKind === 'walk_in' ? 1 : step - 1)}>Back</button>
+                {step === 2 ? (
+                  <button
+                    type="button"
+                    className="btn-primary px-6 py-2.5 rounded-xl text-sm"
+                    onClick={() => { if (!chosen || slotIsClosed(chosen)) { setFormError('Pick an open time'); return } setFormError(''); fillCustomerNotes(); setStep(3) }}
+                  >
+                    Review booking
+                  </button>
+                ) : (
                   <button type="submit" disabled={saving} className="btn-primary px-6 py-2.5 rounded-xl text-sm">
                     {saving ? 'Booking…' : (bookKind === 'walk_in' ? 'Start Service' : 'Confirm booking')}
                   </button>
-                </div>
-              </div>
+                )}
+              </>
             )}
           </div>
         </form>

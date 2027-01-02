@@ -15,10 +15,20 @@ export default function BillingFlagsPage() {
   const [params, setParams] = useSearchParams()
   const requested = params.get('tab')
   const [tab, setTab] = useState(TABS.some(item => item.id === requested) ? requested : 'settings')
-  const [config, setConfig] = useState({ trialDaysX: 14, proPlanAmountY: 4999 })
+  const [config, setConfig] = useState({ trialDaysX: 14, proPlanAmountY: 4999, salesWhatsapp: '', salesEmail: 'hello@keeng.in', pricingCtaMode: 'both' })
   const [clients, setClients] = useState([])
+  const [clientQuery, setClientQuery] = useState('')
   const [selected, setSelected] = useState(null)
   const selectedClient = clients.find(client => client.id === selected)
+  const visibleClients = clients.filter(client => {
+    const q = clientQuery.trim().toLowerCase()
+    if (!q) return true
+    const hay = [client.name, client.email, ...(client.salons || []).map(salon => salon.name)]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase()
+    return hay.includes(q)
+  })
   const selectedTenantId = selectedClient?.tenantId
   const [flags, setFlags] = useState(null)
   const [error, setError] = useState('')
@@ -67,6 +77,9 @@ export default function BillingFlagsPage() {
       setConfig(await put('/platform/billing-config', {
         trialDaysX: Number(config.trialDaysX),
         proPlanAmountY: Number(config.proPlanAmountY),
+        salesWhatsapp: config.salesWhatsapp || '',
+        salesEmail: config.salesEmail || 'hello@keeng.in',
+        pricingCtaMode: config.pricingCtaMode || 'both',
       }))
       setSaved('Plan settings saved.')
     } catch (err) { setError(err.message) }
@@ -90,16 +103,27 @@ export default function BillingFlagsPage() {
     } catch (err) { setError(err.message) }
   }
 
+  const paidPlan = selectedClient?.plan === 'pro' || selectedClient?.plan === 'plus' || flags?.plan === 'pro' || flags?.plan === 'plus'
+  const planLabel = (plan) => (plan === 'plus' ? 'Growth' : plan === 'pro' ? 'Pro' : 'Free')
+
   const planDefault = (flag) => {
     if (flag.groupKey === 'catalogue' || flag.groupKey === 'dashboard') return true
-    if (flag.groupKey === 'operations') return selectedClient?.plan === 'pro' || selectedClient?.trialActive
-    if (flag.groupKey === 'business') return selectedClient?.plan === 'pro'
+    if (flag.groupKey === 'operations') return paidPlan || selectedClient?.trialActive
+    if (flag.groupKey === 'business') return paidPlan
     return true
   }
 
   const activate = async (tenantId) => {
     try {
       await post(`/platform/clients/${tenantId}/activate-pro`)
+      await load()
+      if (selectedTenantId === tenantId) setFlags(await get(`/platform/clients/${tenantId}/flags`))
+    } catch (err) { setError(err.message) }
+  }
+
+  const activateGrowth = async (tenantId) => {
+    try {
+      await post(`/platform/clients/${tenantId}/activate-growth`)
       await load()
       if (selectedTenantId === tenantId) setFlags(await get(`/platform/clients/${tenantId}/flags`))
     } catch (err) { setError(err.message) }
@@ -136,6 +160,25 @@ export default function BillingFlagsPage() {
               <input className="input-field mt-1" inputMode="decimal" value={config.proPlanAmountY}
                 onChange={e => setConfig(c => ({ ...c, proPlanAmountY: e.target.value.replace(/[^\d.]/g, '') }))} />
             </label>
+            <label className="text-sm text-fg-2">
+              Sales WhatsApp
+              <input className="input-field mt-1" inputMode="tel" value={config.salesWhatsapp || ''}
+                onChange={e => setConfig(c => ({ ...c, salesWhatsapp: e.target.value }))} placeholder="9198XXXXXXXX" />
+            </label>
+            <label className="text-sm text-fg-2">
+              Sales email
+              <input className="input-field mt-1" type="email" value={config.salesEmail || ''}
+                onChange={e => setConfig(c => ({ ...c, salesEmail: e.target.value }))} />
+            </label>
+            <label className="text-sm text-fg-2 sm:col-span-2">
+              Pricing button action
+              <select className="input-field mt-1" value={config.pricingCtaMode || 'both'}
+                onChange={e => setConfig(c => ({ ...c, pricingCtaMode: e.target.value }))}>
+                <option value="both">Form and WhatsApp</option>
+                <option value="form">Form only</option>
+                <option value="whatsapp">WhatsApp only</option>
+              </select>
+            </label>
           </div>
           <button type="button" className="btn-primary px-4 py-2 rounded-xl text-sm" onClick={saveConfig}>Save plan settings</button>
           {saved && <p className="text-sm" style={{ color: 'var(--success)' }}>{saved}</p>}
@@ -146,13 +189,20 @@ export default function BillingFlagsPage() {
         <div role="tabpanel" id="panel-flags" aria-labelledby="tab-flags" className="grid lg:grid-cols-[280px_1fr] gap-4">
           <div className="glass-card rounded-2xl p-3 space-y-1">
             <p className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-fg-muted">Super Admins</p>
-            {clients.map(client => (
+            <input
+              className="input-field mx-1 mb-1"
+              value={clientQuery}
+              onChange={e => setClientQuery(e.target.value)}
+              placeholder="Search super admins"
+              aria-label="Search super admins"
+            />
+            {visibleClients.map(client => (
               <button key={client.id} type="button" onClick={() => setSelected(client.id)}
                 className={`w-full text-left px-3 py-2 rounded-xl text-sm ${selected === client.id ? 'bg-fg/10 text-fg' : 'text-fg-2 hover:bg-fg/5'}`}>
                 <span className="block font-medium">{client.name}</span>
                 <span className="block text-[11px] text-fg-muted">{client.email}</span>
                 <span className="block text-[11px] text-fg-muted">
-                  {client.plan === 'pro' ? 'Pro' : client.trialActive ? 'Free trial' : 'Free'}
+                  {client.plan === 'plus' || client.plan === 'pro' ? planLabel(client.plan) : client.trialActive ? 'Free trial' : 'Free'}
                   {client.salons?.length ? ` · ${client.salons.length} salon${client.salons.length === 1 ? '' : 's'}` : ''}
                 </span>
                 {(client.salons || []).map(salon => (
@@ -161,6 +211,7 @@ export default function BillingFlagsPage() {
               </button>
             ))}
             {!clients.length && <p className="px-3 py-2 text-sm text-fg-muted">No clients yet.</p>}
+            {!!clients.length && !visibleClients.length && <p className="px-3 py-2 text-sm text-fg-muted">No matching super admins.</p>}
           </div>
 
           <div className="glass-card rounded-2xl p-5 space-y-3">
@@ -171,18 +222,26 @@ export default function BillingFlagsPage() {
                     <h3 className="font-semibold text-fg">{selectedClient?.name || flags.tenantName}</h3>
                     <p className="text-xs text-fg-muted">
                       {selectedClient?.email ? `${selectedClient.email} · ` : ''}
-                      {flags.tenantName} · Current plan: {flags.plan === 'pro' ? 'Pro' : 'Free'}. Empty switch follows the plan.
+                      {flags.tenantName} · Current plan: {flags.plan === 'plus' || flags.plan === 'pro' ? planLabel(flags.plan) : 'Free'}. Empty switch follows the plan.
                     </p>
                   </div>
-                  {flags.plan !== 'pro' ? (
-                    <button type="button" className="btn-primary px-3 py-2 rounded-xl text-sm" onClick={() => activate(flags.tenantId)}>
-                      Mark Pro prepaid ({inr.format(config.proPlanAmountY)})
-                    </button>
-                  ) : (
-                    <button type="button" className="btn-ghost px-3 py-2 rounded-xl text-sm" onClick={() => deactivate(flags.tenantId)}>
-                      Turn Pro off
-                    </button>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {flags.plan !== 'pro' && flags.plan !== 'plus' && (
+                      <button type="button" className="btn-primary px-3 py-2 rounded-xl text-sm" onClick={() => activate(flags.tenantId)}>
+                        Mark Pro prepaid ({inr.format(config.proPlanAmountY)})
+                      </button>
+                    )}
+                    {flags.plan !== 'plus' && (
+                      <button type="button" className="btn-primary px-3 py-2 rounded-xl text-sm" onClick={() => activateGrowth(flags.tenantId)}>
+                        Mark Growth
+                      </button>
+                    )}
+                    {(flags.plan === 'pro' || flags.plan === 'plus') && (
+                      <button type="button" className="btn-ghost px-3 py-2 rounded-xl text-sm" onClick={() => deactivate(flags.tenantId)}>
+                        {flags.plan === 'plus' ? 'Turn Growth off' : 'Turn Pro off'}
+                      </button>
+                    )}
+                  </div>
                 </div>
                 {flags.flags.map(flag => {
                   const on = flag.override ? flag.isEnabled : planDefault(flag)

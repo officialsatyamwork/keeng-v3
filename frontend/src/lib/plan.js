@@ -3,6 +3,8 @@ export function planName(user) {
 }
 
 export function isElitePlan(user) {
+  const license = String(user?.subscription?.licensePlan || user?.licensePlan || '').toLowerCase()
+  if (license === 'elite' || license === 'plus') return true
   const name = planName(user)
   return name === 'elite' || name === 'plus'
 }

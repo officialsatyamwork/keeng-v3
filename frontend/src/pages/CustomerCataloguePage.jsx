@@ -8,18 +8,8 @@ import { catalogueBackground } from '../data/catalogueBackgrounds'
 import { catalogueKey, cataloguePlaceFromPath, cataloguePlaceSlug, catalogueSlugFromHost } from '../lib/paths'
 import { hasOpenSlot, nextDayWithHours, slotClosedLabel, slotClosedReason, slotIsClosed } from '../lib/slots'
 import { bookingClientGender, staffServesClient } from '../lib/clientAudience'
-import haircutImg from '../assets/catalogue/haircut.jpg'
-import haircut2Img from '../assets/catalogue/haircut-2.jpg'
-import washImg from '../assets/catalogue/wash.jpg'
-import spaImg from '../assets/catalogue/spa.jpg'
-import colorImg from '../assets/catalogue/color.jpg'
-import straightenImg from '../assets/catalogue/straighten.jpg'
-import beardImg from '../assets/catalogue/beard.jpg'
-import facialImg from '../assets/catalogue/facial.jpg'
-import nailsImg from '../assets/catalogue/nails.jpg'
-import waxImg from '../assets/catalogue/wax.jpg'
-import makeupImg from '../assets/catalogue/makeup.jpg'
-import packageImg from '../assets/catalogue/package.jpg'
+import useOverlayLock from '../hooks/useOverlayLock'
+import CategoryIcon from '../components/catalogue/CategoryIcon'
 
 const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 })
 const clock = iso => (iso ? new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : '')
@@ -153,6 +143,20 @@ function linePayable(row) {
   const rate = Number(row?.gstRate) || 0
   if (!rate) return price
   return Math.round(price * (1 + rate / 100) * 100) / 100
+}
+
+function ServicePrice({ row, className = '' }) {
+  const sale = Number(row?.price) || 0
+  const original = Number(row?.compareAtPrice) || 0
+  if (original > sale) {
+    return (
+      <p className={`inline-flex items-center gap-1.5 tabular-nums ${className}`.trim()}>
+        <span className="px-2 py-0.5 rounded-md font-bold text-white" style={{ background: '#1B8A3E' }}>{inr.format(sale)}</span>
+        <span className="line-through" style={{ color: '#6B6B6B' }}>{inr.format(original)}</span>
+      </p>
+    )
+  }
+  return <p className={`font-bold tabular-nums ${className}`.trim()}>{inr.format(sale)}</p>
 }
 
 function offerEligibleTotal(offer, services) {
@@ -291,9 +295,10 @@ function offerDetailPoints(offer) {
 }
 
 function CatalogueDetailModal({ title, headline, points, actionLabel, onAction, onClose }) {
+  useOverlayLock(true)
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
       style={{ background: 'rgba(17,17,17,0.45)' }}
       onClick={onClose}
     >
@@ -301,7 +306,7 @@ function CatalogueDetailModal({ title, headline, points, actionLabel, onAction, 
         role="dialog"
         aria-modal="true"
         aria-labelledby="catalogue-offer-detail-title"
-        className="w-full max-w-[520px] rounded-[22px] overflow-hidden"
+        className="w-full max-w-[520px] max-h-[min(92dvh,100%)] flex flex-col overflow-hidden rounded-t-[22px] sm:rounded-[22px]"
         style={{ background: '#fff', color: '#111' }}
         onClick={e => e.stopPropagation()}
       >
@@ -312,7 +317,7 @@ function CatalogueDetailModal({ title, headline, points, actionLabel, onAction, 
           </button>
         </div>
         <div className="h-px" style={{ background: '#EEEEEE' }} />
-        <div className="p-4">
+        <div className="p-4 overflow-y-auto overscroll-contain pb-[max(1rem,env(safe-area-inset-bottom,0px))]">
           <div className="rounded-2xl px-4 py-4" style={{ background: '#F5F5F5' }}>
             <p className="text-[16px] font-semibold leading-snug">{headline}</p>
             <ul className="mt-3 space-y-2">
@@ -442,27 +447,6 @@ function OfferCarousel({ children, count }) {
       </button>
     </div>
   )
-}
-
-const CATEGORY_PHOTOS = {
-  scissors: [haircutImg, haircut2Img],
-  droplets: [washImg],
-  sparkles: [spaImg, packageImg],
-  palette: [colorImg],
-  wind: [straightenImg],
-  user: [beardImg, haircut2Img],
-  smile: [facialImg],
-  hand: [nailsImg],
-  thread: [waxImg],
-  lipstick: [makeupImg],
-  layers: [straightenImg, washImg],
-  gift: [packageImg, spaImg],
-}
-
-function servicePhoto(icon, id) {
-  const photos = CATEGORY_PHOTOS[icon] || CATEGORY_PHOTOS.sparkles
-  const n = String(id || '').split('').reduce((sum, ch) => sum + ch.charCodeAt(0), 0)
-  return photos[n % photos.length]
 }
 
 const SERVICE_COPY = {
@@ -605,6 +589,7 @@ const dayOptions = () => Array.from({ length: 14 }, (_, i) => {
 })
 
 function CatalogueBooking({ token, salon, homeService, services, audience, offer, addonOffer, onClose, onBooked, onRemove }) {
+  useOverlayLock(true)
   const [step, setStep] = useState(1)
   const [staff, setStaff] = useState([])
   const serviceIds = services.map(row => row.id)
@@ -840,7 +825,6 @@ function CatalogueBooking({ token, salon, homeService, services, audience, offer
               {done.staffName ? ` · ${done.staffName}` : ''}
               {done.place === 'home' ? ' · Home visit' : ''}
             </p>
-            <button type="button" onClick={onClose} className="mt-2 px-4 py-2.5 rounded-full text-[14px] font-semibold" style={{ background: '#111', color: '#fff' }}>Done</button>
           </div>
         ) : (
           <div className="mt-4 space-y-4">
@@ -939,20 +923,6 @@ function CatalogueBooking({ token, salon, homeService, services, audience, offer
                   </label>
                 </div>
 
-                <button
-                  type="button"
-                  className="w-full px-4 py-2.5 rounded-full text-[14px] font-semibold"
-                  style={{ background: '#111', color: '#fff' }}
-                  onClick={() => {
-                    const message = detailsError()
-                    if (message) { setError(message); return }
-                    setError('')
-                    setChosen(null)
-                    setStep(2)
-                  }}
-                >
-                  Continue to time
-                </button>
               </>
             )}
 
@@ -989,10 +959,6 @@ function CatalogueBooking({ token, salon, homeService, services, audience, offer
                   })}
                 </div>
                 {slots.length === 0 && <p className="text-[13px]" style={{ color: '#5C5C5A' }}>No free slots this day. Try another date or stylist.</p>}
-                <div className="flex gap-2">
-                  <button type="button" className="flex-1 px-4 py-2.5 rounded-full text-[14px] font-semibold" style={{ border: '1px solid #E5E5E4' }} onClick={() => setStep(1)}>Back</button>
-                  <button type="button" className="flex-1 px-4 py-2.5 rounded-full text-[14px] font-semibold" style={{ background: '#111', color: '#fff' }} onClick={() => { if (!chosen || slotIsClosed(chosen)) { setError('Pick an open time'); return } setError(''); setStep(3) }}>Review booking</button>
-                </div>
               </>
             )}
 
@@ -1027,14 +993,39 @@ function CatalogueBooking({ token, salon, homeService, services, audience, offer
                   <span className="text-[12px] font-medium">Notes <span style={{ color: '#8A8A87' }}>(optional)</span></span>
                   <input className="mt-1.5 w-full rounded-xl px-3 py-2.5 text-sm" style={{ border: '1px solid #E5E5E4' }} value={notes} onChange={e => setNotes(e.target.value)} placeholder="Any special request" />
                 </label>
-                <div className="flex gap-2">
-                  <button type="button" className="flex-1 px-4 py-2.5 rounded-full text-[14px] font-semibold" style={{ border: '1px solid #E5E5E4' }} onClick={() => setStep(2)}>Back</button>
-                  <button type="button" disabled={saving} className="flex-1 px-4 py-2.5 rounded-full text-[14px] font-semibold" style={{ background: '#111', color: '#fff' }} onClick={confirm}>{saving ? 'Booking…' : 'Confirm booking'}</button>
-                </div>
               </>
             )}
           </div>
         )}
+        </div>
+        <div className="flex-none flex gap-2 px-4 sm:px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]" style={{ borderTop: '1px solid #EEEEEE', background: '#fff' }}>
+          {done ? (
+            <button type="button" onClick={onClose} className="w-full px-4 py-2.5 rounded-full text-[14px] font-semibold" style={{ background: '#111', color: '#fff' }}>Done</button>
+          ) : step === 1 ? (
+            <button
+              type="button"
+              className="w-full px-4 py-2.5 rounded-full text-[14px] font-semibold"
+              style={{ background: '#111', color: '#fff' }}
+              onClick={() => {
+                const message = detailsError()
+                if (message) { setError(message); return }
+                setError('')
+                setChosen(null)
+                setStep(2)
+              }}
+            >
+              Continue to time
+            </button>
+          ) : (
+            <>
+              <button type="button" className="flex-1 px-4 py-2.5 rounded-full text-[14px] font-semibold" style={{ border: '1px solid #E5E5E4' }} onClick={() => setStep(step - 1)}>Back</button>
+              {step === 2 ? (
+                <button type="button" className="flex-1 px-4 py-2.5 rounded-full text-[14px] font-semibold" style={{ background: '#111', color: '#fff' }} onClick={() => { if (!chosen || slotIsClosed(chosen)) { setError('Pick an open time'); return } setError(''); setStep(3) }}>Review booking</button>
+              ) : (
+                <button type="button" disabled={saving} className="flex-1 px-4 py-2.5 rounded-full text-[14px] font-semibold" style={{ background: '#111', color: '#fff' }} onClick={confirm}>{saving ? 'Booking…' : 'Confirm booking'}</button>
+              )}
+            </>
+          )}
         </div>
       </div>
     </div>
@@ -1703,10 +1694,10 @@ export default function CustomerCataloguePage() {
                     className="rounded-2xl p-3 sm:p-4 flex items-stretch gap-3 sm:gap-4"
                     style={{ background: '#fff', border: '1px solid #E5E5E4' }}
                   >
-                    <img
-                      src={servicePhoto(section.icon, row.id)}
-                      alt=""
-                      className="w-[108px] h-[108px] sm:w-[132px] sm:h-[132px] rounded-2xl object-cover flex-shrink-0"
+                    <CategoryIcon
+                      name={section.name}
+                      label={section.name}
+                      className="w-[108px] h-[108px] sm:w-[132px] sm:h-[132px] flex-shrink-0 rounded-2xl"
                     />
                     <div className="min-w-0 flex-1 flex flex-col">
                       <div className="flex items-start justify-between gap-2">
@@ -1723,7 +1714,7 @@ export default function CustomerCataloguePage() {
                         </button>
                       </div>
                       <p className="text-[13px] mt-1 leading-snug" style={{ color: '#5C5C5A' }}>{row.description || serviceLine(section.icon)}</p>
-                      <p className="text-[18px] sm:text-[20px] font-bold mt-2 tabular-nums">{inr.format(row.price)}</p>
+                      <ServicePrice row={row} className="text-[18px] sm:text-[20px] mt-2" />
                       <div className="mt-auto pt-2 flex items-end justify-between gap-2">
                         <p className="text-[12px] inline-flex items-center gap-1" style={{ color: '#5C5C5A' }}>
                           <Clock size={13} /> {row.durationMinutes} min · {row.gstIncluded ? 'GST included' : `GST ${row.gstRate}%`}

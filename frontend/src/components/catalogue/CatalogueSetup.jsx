@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, FolderPlus, Pencil, Plus, Search, Trash2, Users, X } from 'lucide-react'
 import { del, get, patch, post, put } from '../../lib/api'
-import { categoryIcon, categoryShortName, inferForWhom } from '../../data/serviceCatalogue'
+import useOverlayLock from '../../hooks/useOverlayLock'
+import { categoryShortName, inferForWhom } from '../../data/serviceCatalogue'
+import CategoryIcon from './CategoryIcon'
 import { inr } from '../../pages/dashboard/useDeskSalon.jsx'
 
 const SERVICE_GST_RATE = 5
@@ -17,6 +19,7 @@ const emptyService = {
   categoryId: '',
   durationMinutes: 30,
   price: '',
+  compareAtPrice: '',
   gstRate: SERVICE_GST_RATE,
   gstIncluded: true,
   forWhom: 'all',
@@ -37,6 +40,13 @@ function staffCanTake(person, service) {
 
 function staffHasService(person, serviceId) {
   return (person?.serviceIds || []).some(id => String(id) === String(serviceId))
+}
+
+function servicePriceLabel(row) {
+  const sale = Number(row?.price) || 0
+  const original = Number(row?.compareAtPrice) || 0
+  if (original > sale) return `${inr.format(sale)} ${inr.format(original)}`
+  return inr.format(sale)
 }
 
 function Field({ label, hint, children }) {
@@ -105,6 +115,8 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
     })
     return () => cancelAnimationFrame(id)
   }, [serviceOpen])
+
+  useOverlayLock(serviceOpen || Boolean(staffFor) || categoryOpen)
 
   const salonNames = useMemo(
     () => new Set((services || []).map(row => String(row.name || '').trim().toLowerCase())),
@@ -235,6 +247,7 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
       categoryId: row.categoryId || '',
       durationMinutes: row.durationMinutes,
       price: row.price,
+      compareAtPrice: row.compareAtPrice ?? '',
       gstRate: SERVICE_GST_RATE,
       gstIncluded: row.gstIncluded !== false,
       forWhom: row.forWhom || inferForWhom(row.name, row.category),
@@ -255,6 +268,11 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
       setFormError('Enter a price')
       return
     }
+    if (form.compareAtPrice !== '' && form.compareAtPrice != null && Number(form.compareAtPrice) <= Number(form.price)) {
+      setPriceError(true)
+      setFormError('Original price must be higher than the selling price')
+      return
+    }
     setPriceError(false)
     if (salonNames.has(name.toLowerCase()) && !(editing && namesMatch((services || []).find(row => row.id === editing)?.name, name))) {
       setFormError('A service with this name already exists')
@@ -272,6 +290,7 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
         category: selected?.name || openTile?.label || 'General',
         durationMinutes: Number(form.durationMinutes),
         price: Number(form.price),
+        compareAtPrice: form.compareAtPrice === '' || form.compareAtPrice == null ? null : Number(form.compareAtPrice),
         gstRate: SERVICE_GST_RATE,
         gstIncluded: Boolean(form.gstIncluded),
         forWhom: form.forWhom || 'all',
@@ -511,7 +530,7 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
                 <p className="text-[12px] text-fg-muted">
                   {hit.kind === 'suggestion'
                     ? `${hit.category} · ${hit.durationMinutes} min`
-                    : `${hit.category} · ${hit.durationMinutes} min · ${inr.format(hit.price || 0)}`}
+                    : `${hit.category} · ${hit.durationMinutes} min · ${servicePriceLabel(hit)}`}
                 </p>
               </div>
               {hit.kind === 'suggestion' && canEdit ? (
@@ -566,7 +585,7 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
                   <div className="min-w-0 sm:flex-1">
                     <p className="text-[14px] font-medium text-fg leading-snug break-words">{row.name}</p>
                     <p className="text-[12px] text-fg-muted mt-0.5 leading-snug">
-                      {inr.format(row.price || 0)} · {row.durationMinutes} min · {row.forWhom === 'women' ? 'Women' : row.forWhom === 'men' ? 'Men' : 'All'} · {row.gstIncluded ? 'Including GST 5%' : 'Excluding GST 5%'} · {row.isActive === false ? 'Inactive' : 'Active'}
+                      {servicePriceLabel(row)} · {row.durationMinutes} min · {row.forWhom === 'women' ? 'Women' : row.forWhom === 'men' ? 'Men' : 'All'} · {row.gstIncluded ? 'Including GST 5%' : 'Excluding GST 5%'} · {row.isActive === false ? 'Inactive' : 'Active'}
                     </p>
                     {row.description && <p className="text-[12px] text-fg-muted mt-0.5">{row.description}</p>}
                     {holders.length > 0 && (
@@ -628,7 +647,6 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
       ) : (
         <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3">
           {tiles.map(tile => {
-            const Icon = categoryIcon(tile.icon)
             const missing = showAllocationWarnings && tile.id
               ? (services || []).some(row => String(row.categoryId) === String(tile.id) && unallocatedIds.has(String(row.id)))
               : false
@@ -645,9 +663,7 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
                 }}
               >
                 <button type="button" onClick={() => openCategory(tile)} className="w-full text-left">
-                  <span className="inline-flex items-center justify-center w-9 h-9 rounded-xl mb-3" style={{ background: 'var(--surface)' }}>
-                    <Icon size={16} />
-                  </span>
+                  <CategoryIcon name={tile.name} label={tile.label} className="mb-3" />
                   <p className="text-[15px] font-semibold text-fg">{tile.label}</p>
                   <p className="text-[12px] mt-1" style={{ color: missing ? 'var(--danger)' : 'var(--text-muted)' }}>
                     {missing ? 'Service not allocated' : tile.selected ? `${tile.count} service${tile.count === 1 ? '' : 's'}` : 'Tap to set up'}
@@ -657,7 +673,7 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
                   <button
                     type="button"
                     onClick={() => openBulkStaff(tile.label, categoryRows)}
-                    className="mt-3 w-full btn-ghost px-2.5 py-1.5 rounded-lg text-[12px] font-medium inline-flex items-center justify-center gap-1.5"
+                    className="mt-3 w-full btn-ghost px-2.5 py-1.5 rounded-lg text-[12px] font-medium inline-flex items-center justify-center gap-1.5 text-center leading-snug"
                   >
                     <Users size={13} />
                     Assign all to one staff
@@ -670,36 +686,64 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
       )}
 
       {serviceOpen && (
-        <div className="fixed inset-0 z-40 flex items-start sm:items-center justify-center px-2 pt-[max(0.5rem,env(safe-area-inset-top,0px))] pb-[max(0.5rem,env(safe-area-inset-bottom,0px))] sm:p-4" style={{ background: 'rgba(10,10,10,0.35)' }}>
-          <form onSubmit={saveService} className="w-full max-w-md max-h-[calc(100dvh-1rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:max-h-[min(90dvh,720px)] overflow-y-auto rounded-2xl p-4 sm:p-5 space-y-2.5 sm:space-y-3" style={{ background: 'var(--card-bg)' }}>
-            <p className="text-[16px] font-semibold text-fg">{editing ? 'Edit service' : 'Add service'}</p>
-            {formError && <p className="text-sm" style={{ color: 'var(--danger)' }}>{formError}</p>}
-            <Field label="Service name">
-              <input className="input-field w-full" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} />
-            </Field>
-            <Field label="Category">
-              <select className="input-field w-full" value={form.categoryId} onChange={e => setForm({ ...form, categoryId: e.target.value })}>
-                <option value="">Select category</option>
-                {(categories || []).map(cat => <option key={cat.id} value={cat.id}>{categoryShortName(cat.name)}</option>)}
-              </select>
-            </Field>
-            <div className="grid grid-cols-2 gap-2 sm:gap-3">
+        <div
+          className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center px-0 sm:px-4 pt-[env(safe-area-inset-top,0px)] pb-0 sm:py-4"
+          style={{ background: 'rgba(10,10,10,0.35)' }}
+        >
+          <form
+            onSubmit={saveService}
+            className="w-full max-w-md h-[100dvh] max-h-[100dvh] sm:h-auto sm:max-h-[min(90dvh,720px)] flex flex-col overflow-hidden rounded-none sm:rounded-2xl"
+            style={{ background: 'var(--card-bg)' }}
+          >
+            <div className="flex-none px-4 sm:px-5 pt-4 sm:pt-5 pb-2">
+              <p className="text-[16px] font-semibold text-fg">{editing ? 'Edit service' : 'Add service'}</p>
+              {formError && <p className="text-sm mt-1" style={{ color: 'var(--danger)' }}>{formError}</p>}
+            </div>
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-5 pb-4 space-y-2.5 sm:space-y-3">
+              <Field label="Service name">
+                <input className="input-field w-full" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} />
+              </Field>
+              <Field label="Category">
+                <select className="input-field w-full" value={form.categoryId} onChange={e => setForm({ ...form, categoryId: e.target.value })}>
+                  <option value="">Select category</option>
+                  {(categories || []).map(cat => <option key={cat.id} value={cat.id}>{categoryShortName(cat.name)}</option>)}
+                </select>
+              </Field>
               <Field label="Price" hint={form.gstIncluded ? '₹ including GST' : '₹ excluding GST'}>
-                <input
-                  ref={priceRef}
-                  className={`input-field w-full${priceError ? ' input-error' : ''}`}
-                  type="number"
-                  min="0"
-                  value={form.price}
-                  placeholder="Enter price"
-                  aria-invalid={priceError}
-                  autoFocus
-                  onChange={e => {
-                    setForm({ ...form, price: e.target.value })
-                    if (priceError) setPriceError(false)
-                    if (formError === 'Enter a price') setFormError('')
-                  }}
-                />
+                <div className="grid grid-cols-2 gap-2 sm:gap-3">
+                  <input
+                    ref={priceRef}
+                    className={`input-field w-full${priceError ? ' input-error' : ''}`}
+                    type="number"
+                    min="0"
+                    value={form.price}
+                    placeholder="Selling price"
+                    aria-label="Selling price"
+                    aria-invalid={priceError}
+                    autoFocus
+                    style={{ background: '#1B8A3E', color: '#fff', fontWeight: 700 }}
+                    onChange={e => {
+                      setForm({ ...form, price: e.target.value })
+                      if (priceError) setPriceError(false)
+                      if (formError === 'Enter a price' || formError === 'Original price must be higher than the selling price') setFormError('')
+                    }}
+                  />
+                  <input
+                    className={`input-field w-full${priceError ? ' input-error' : ''}`}
+                    type="number"
+                    min="0"
+                    value={form.compareAtPrice}
+                    placeholder="Original price"
+                    aria-label="Original price"
+                    aria-invalid={priceError}
+                    style={{ textDecoration: form.compareAtPrice === '' ? 'none' : 'line-through', color: '#6B6B6B' }}
+                    onChange={e => {
+                      setForm({ ...form, compareAtPrice: e.target.value })
+                      if (priceError) setPriceError(false)
+                      if (formError === 'Original price must be higher than the selling price') setFormError('')
+                    }}
+                  />
+                </div>
               </Field>
               <Field label="Duration" hint="minutes">
                 <select className="input-field w-full" value={form.durationMinutes} onChange={e => setForm({ ...form, durationMinutes: e.target.value })}>
@@ -708,59 +752,62 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
                   ))}
                 </select>
               </Field>
-            </div>
-            <div>
-              <p className="text-[12px] font-medium text-fg mb-1.5">GST</p>
-              <div className="grid grid-cols-2 gap-2 sm:gap-3">
-                <button
-                  type="button"
-                  onClick={() => setForm({ ...form, gstIncluded: true, gstRate: SERVICE_GST_RATE })}
-                  className="px-3 py-2 rounded-xl text-sm font-medium"
-                  style={form.gstIncluded
-                    ? { background: '#111', color: '#fff' }
-                    : { background: 'var(--card-bg)', border: '1px solid var(--card-border)', color: 'var(--text-primary)' }}
-                >
-                  Including GST
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setForm({ ...form, gstIncluded: false, gstRate: SERVICE_GST_RATE })}
-                  className="px-3 py-2 rounded-xl text-sm font-medium"
-                  style={!form.gstIncluded
-                    ? { background: '#111', color: '#fff' }
-                    : { background: 'var(--card-bg)', border: '1px solid var(--card-border)', color: 'var(--text-primary)' }}
-                >
-                  Excluding GST
-                </button>
-              </div>
-            </div>
-            <p className="text-[12px] text-fg-muted">Salon services use 5% GST. Inclusive prices already contain GST.</p>
-            <div>
-              <p className="text-[12px] font-medium text-fg mb-1.5">For</p>
-              <div className="grid grid-cols-3 gap-2">
-                {[
-                  ['all', 'All'],
-                  ['women', 'Women'],
-                  ['men', 'Men'],
-                ].map(([id, label]) => (
+              <div>
+                <p className="text-[12px] font-medium text-fg mb-1.5">GST</p>
+                <div className="grid grid-cols-2 gap-2 sm:gap-3">
                   <button
-                    key={id}
                     type="button"
-                    onClick={() => setForm({ ...form, forWhom: id })}
+                    onClick={() => setForm({ ...form, gstIncluded: true, gstRate: SERVICE_GST_RATE })}
                     className="px-3 py-2 rounded-xl text-sm font-medium"
-                    style={form.forWhom === id
+                    style={form.gstIncluded
                       ? { background: '#111', color: '#fff' }
                       : { background: 'var(--card-bg)', border: '1px solid var(--card-border)', color: 'var(--text-primary)' }}
                   >
-                    {label}
+                    Including GST
                   </button>
-                ))}
+                  <button
+                    type="button"
+                    onClick={() => setForm({ ...form, gstIncluded: false, gstRate: SERVICE_GST_RATE })}
+                    className="px-3 py-2 rounded-xl text-sm font-medium"
+                    style={!form.gstIncluded
+                      ? { background: '#111', color: '#fff' }
+                      : { background: 'var(--card-bg)', border: '1px solid var(--card-border)', color: 'var(--text-primary)' }}
+                  >
+                    Excluding GST
+                  </button>
+                </div>
               </div>
+              <p className="text-[12px] text-fg-muted">Salon services use 5% GST. Inclusive prices already contain GST.</p>
+              <div>
+                <p className="text-[12px] font-medium text-fg mb-1.5">For</p>
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    ['all', 'All'],
+                    ['women', 'Women'],
+                    ['men', 'Men'],
+                  ].map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setForm({ ...form, forWhom: id })}
+                      className="px-3 py-2 rounded-xl text-sm font-medium"
+                      style={form.forWhom === id
+                        ? { background: '#111', color: '#fff' }
+                        : { background: 'var(--card-bg)', border: '1px solid var(--card-border)', color: 'var(--text-primary)' }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <Field label="Description" hint="optional">
+                <textarea className="input-field w-full min-h-[56px] sm:min-h-[72px]" value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} />
+              </Field>
             </div>
-            <Field label="Description" hint="optional">
-              <textarea className="input-field w-full min-h-[56px] sm:min-h-[72px]" value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} />
-            </Field>
-            <div className="flex gap-2 pt-1 sticky bottom-0" style={{ background: 'var(--card-bg)' }}>
+            <div
+              className="flex-none flex gap-2 px-4 sm:px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]"
+              style={{ background: 'var(--card-bg)', borderTop: '1px solid var(--card-border)' }}
+            >
               <button type="button" onClick={() => setServiceOpen(false)} className="btn-ghost flex-1 px-3 py-2 rounded-xl text-sm">Cancel</button>
               <button type="submit" disabled={saving} className="btn-primary flex-1 px-3 py-2 rounded-xl text-sm">{saving ? 'Saving…' : 'Save'}</button>
             </div>
@@ -769,9 +816,9 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
       )}
 
       {staffFor && (
-        <div className="fixed inset-0 z-40 flex items-start sm:items-center justify-center px-2 pt-2 pb-2 sm:p-4" style={{ background: 'rgba(10,10,10,0.35)' }}>
-          <div className="w-full max-w-md max-h-[calc(100dvh-1rem-env(safe-area-inset-bottom,0px))] overflow-y-auto rounded-2xl p-4 sm:p-5 space-y-3" style={{ background: 'var(--card-bg)' }}>
-            <div className="flex items-start justify-between gap-3">
+        <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center px-0 sm:px-4 pt-[env(safe-area-inset-top,0px)]" style={{ background: 'rgba(10,10,10,0.35)' }}>
+          <div className="w-full max-w-md h-[100dvh] max-h-[100dvh] sm:h-auto sm:max-h-[min(90dvh,720px)] flex flex-col overflow-hidden rounded-none sm:rounded-2xl" style={{ background: 'var(--card-bg)' }}>
+            <div className="flex-none flex items-start justify-between gap-3 px-4 sm:px-5 pt-4 sm:pt-5 pb-2">
               <p className="text-[16px] font-semibold text-fg">{staffFor.bulk ? 'Assign all to one staff' : 'Add staff'}</p>
               <button
                 type="button"
@@ -783,6 +830,7 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
                 <X size={16} />
               </button>
             </div>
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-5 pb-4 space-y-3">
             <p className="text-[13px] text-fg-muted">
               {staffFor.bulk
                 ? `Choose one person for ${staffFor.services.length} service${staffFor.services.length === 1 ? '' : 's'} in ${staffFor.name}. Tap Remove to take those services off. Their other services stay assigned.`
@@ -829,22 +877,29 @@ export default function CatalogueSetup({ salonId, canEdit = true, compact = fals
                 })}
               </div>
             )}
-            <button type="button" onClick={() => { setStaffFor(null); setStaffError('') }} className="btn-primary w-full px-3 py-2 rounded-xl text-sm">
-              Done
-            </button>
+            </div>
+            <div className="flex-none px-4 sm:px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]" style={{ borderTop: '1px solid var(--card-border)' }}>
+              <button type="button" onClick={() => { setStaffFor(null); setStaffError('') }} className="btn-primary w-full px-3 py-2 rounded-xl text-sm">
+                Done
+              </button>
+            </div>
           </div>
         </div>
       )}
 
       {categoryOpen && (
-        <div className="fixed inset-0 z-40 flex items-start sm:items-center justify-center px-2 pt-2 pb-2 sm:p-4" style={{ background: 'rgba(10,10,10,0.35)' }}>
-          <form onSubmit={saveCategory} className="w-full max-w-md max-h-[calc(100dvh-1rem-env(safe-area-inset-bottom,0px))] overflow-y-auto rounded-2xl p-4 sm:p-5 space-y-3" style={{ background: 'var(--card-bg)' }}>
-            <p className="text-[16px] font-semibold text-fg">Add category</p>
-            {formError && <p className="text-sm" style={{ color: 'var(--danger)' }}>{formError}</p>}
-            <Field label="Category name">
-              <input className="input-field w-full" value={categoryName} onChange={e => setCategoryName(e.target.value)} />
-            </Field>
-            <div className="flex gap-2 pt-1">
+        <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center px-0 sm:px-4 pt-[env(safe-area-inset-top,0px)]" style={{ background: 'rgba(10,10,10,0.35)' }}>
+          <form onSubmit={saveCategory} className="w-full max-w-md h-[100dvh] max-h-[100dvh] sm:h-auto sm:max-h-[min(90dvh,720px)] flex flex-col overflow-hidden rounded-none sm:rounded-2xl" style={{ background: 'var(--card-bg)' }}>
+            <div className="flex-none px-4 sm:px-5 pt-4 sm:pt-5 pb-2">
+              <p className="text-[16px] font-semibold text-fg">Add category</p>
+              {formError && <p className="text-sm mt-1" style={{ color: 'var(--danger)' }}>{formError}</p>}
+            </div>
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-5 pb-4">
+              <Field label="Category name">
+                <input className="input-field w-full" value={categoryName} onChange={e => setCategoryName(e.target.value)} />
+              </Field>
+            </div>
+            <div className="flex-none flex gap-2 px-4 sm:px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]" style={{ borderTop: '1px solid var(--card-border)' }}>
               <button type="button" onClick={() => setCategoryOpen(false)} className="btn-ghost flex-1 px-3 py-2 rounded-xl text-sm">Cancel</button>
               <button type="submit" disabled={saving} className="btn-primary flex-1 px-3 py-2 rounded-xl text-sm">{saving ? 'Saving…' : 'Save'}</button>
             </div>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Plus, X, Loader2, Search, Copy, Check, Pencil, Mail, KeyRound, UserX, UserCheck, Store, Trash2 } from 'lucide-react'
 import { del, get, patch, post, put } from '../../lib/api'
+import useOverlayLock from '../../hooks/useOverlayLock'
 
 const localStaffEmail = email => String(email || '').toLowerCase().endsWith('@staff.keeng.local')
 const visibleEmail = email => (localStaffEmail(email) ? '' : (email || ''))
@@ -122,6 +123,7 @@ export default function TeamAccess() {
   const [saving, setSaving] = useState(false)
   const [busyId, setBusyId] = useState(null)
   const [confirm, setConfirm] = useState(null) // { type, user }
+  useOverlayLock(Boolean(confirm))
   const [salonRows, setSalonRows] = useState([])
   // When invite hits email_taken for an active user, offer to assign them instead.
   const [assignExisting, setAssignExisting] = useState(null) // { id, fullName, email, role, salonIds, pendingSalonIds }

@@ -7,6 +7,7 @@ import { Toggle } from '../../components/ui/Modal'
 import { useAuth } from '../../store/auth'
 import { GuestPerkIcons, activePacks } from '../../components/dashboard/GuestPerks'
 import { SalonPicker, inr, useDeskSalon } from './useDeskSalon.jsx'
+import useOverlayLock from '../../hooks/useOverlayLock'
 
 const TABS = [
   { id: 'packages', label: 'Packages' },
@@ -51,7 +52,7 @@ function TabMark({ id }) {
     loyalty: { background: '#2563EB', color: '#FFFFFF' },
   }[id]
   return (
-    <span className="inline-flex items-center justify-center w-[16px] h-[16px] rounded-full flex-shrink-0" style={look} aria-hidden="true">
+    <span className="inline-flex items-center justify-center w-[14px] h-[14px] rounded-full flex-shrink-0" style={look} aria-hidden="true">
       {id === 'offers' && (
         <svg width="10" height="10" viewBox="0 0 16 16" fill="none">
           <path d="M3 5.2h10v6.2H3V5.2Z" stroke="currentColor" strokeWidth="1.3" />
@@ -113,6 +114,7 @@ export default function MembershipPage() {
   const [sale, setSale] = useState({ customerId: '', packageId: '' })
   const [topUp, setTopUp] = useState({ customerId: '', amount: '', bonusPercent: '0', payMethod: 'cash' })
   const [loyalty, setLoyalty] = useState(null)
+  useOverlayLock(offerOpen || open)
   const tabCount = {
     packages: (packages || []).length,
     offers: (offers || []).length,
@@ -357,13 +359,13 @@ export default function MembershipPage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-3">
         <SalonPicker {...desk} />
-        <div className="flex gap-1 p-1 rounded-xl" style={{ background: 'var(--bg-2)', border: '1px solid var(--border)' }}>
+        <div className="flex gap-0.5 p-0.5 rounded-lg w-fit max-w-full overflow-x-auto" style={{ background: 'var(--bg-2)', border: '1px solid var(--border)' }}>
           {tabs.map(item => (
             <button
               key={item.id}
               type="button"
               onClick={() => { setTab(item.id); setError(''); setNotice('') }}
-              className="px-3 py-1.5 rounded-lg text-[13px] font-medium inline-flex items-center gap-1.5"
+              className="px-2 py-1 rounded-md text-[12px] font-medium inline-flex items-center gap-1 whitespace-nowrap"
               style={tab === item.id
                 ? { background: 'var(--brand)', color: 'var(--invert-text, #fff)' }
                 : { color: 'var(--text-secondary)' }}
@@ -371,7 +373,7 @@ export default function MembershipPage() {
               <TabMark id={item.id} />
               {item.label}
               <span
-                className="min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-semibold inline-flex items-center justify-center tabular-nums"
+                className="min-w-[16px] h-[16px] px-1 rounded-full text-[9px] font-semibold inline-flex items-center justify-center tabular-nums"
                 style={tab === item.id
                   ? { background: 'rgba(255,255,255,0.2)', color: 'var(--invert-text, #fff)' }
                   : { background: 'var(--surface)', color: 'var(--text-primary)', border: '1px solid var(--border)' }}
@@ -398,7 +400,6 @@ export default function MembershipPage() {
 
       {tab === 'offers' && (
         <div className="space-y-4">
-          <p className="text-[13px] text-fg-muted">Offers appear on the customer catalogue as coupon cards. Service prices stay the same. The discount is applied when the customer books.</p>
           <DataTable
             loading={offers === null}
             rows={offers || []}
@@ -435,7 +436,6 @@ export default function MembershipPage() {
 
       {tab === 'membership' && (
         <div className="space-y-4">
-          <p className="text-[13px] text-fg-muted">A membership is a status, not money. The yearly fee is income. The discount applies to services before wallet and points.</p>
           {canCreate && (
             <form className="glass-card rounded-2xl p-4 flex flex-wrap gap-2 items-end" onSubmit={async (e) => {
               e.preventDefault()
@@ -506,8 +506,6 @@ export default function MembershipPage() {
 
       {tab === 'packages' && (
         <div className="space-y-4">
-          <p className="text-[13px] text-fg-muted">A package is a set of prepaid visits. The customer pays the package price once. That money is not added to their wallet. Each visit covers one service at ₹0 and skips the membership discount. Unused visits expire when the validity ends. The usual validity is 180 days, about 6 months. Loyalty points are earned on the price paid.</p>
-
           <DataTable
             loading={packages === null}
             rows={packages || []}
@@ -617,10 +615,6 @@ export default function MembershipPage() {
         const credited = Math.round((paid + bonus) * 100) / 100
         return (
         <div className="space-y-4">
-          <p className="text-[13px] text-fg-muted">
-            Add money the customer can spend later. The amount paid goes into the real wallet. Bonus % adds extra credit on top and is not salon income. A top-up is not a service bill.
-          </p>
-
           <form onSubmit={creditWallet} className="glass-card rounded-2xl p-4 space-y-3 max-w-xl">
             <label className="block text-[12px] text-fg-muted">
               Customer
@@ -636,7 +630,7 @@ export default function MembershipPage() {
                 />
               </div>
             </label>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <label className="block text-[12px] text-fg-muted">
                 Amount paid (₹)
                 <span className="block text-[11px] mt-0.5">Real money added to the wallet. The customer can spend this later.</span>
@@ -769,14 +763,15 @@ export default function MembershipPage() {
       })()}
 
       {offerOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={closeOfferForm}>
-          <form onSubmit={saveOffer} onClick={e => e.stopPropagation()} className="glass-card rounded-2xl p-5 w-full max-w-md space-y-3 max-h-[90dvh] overflow-y-auto">
-            <div className="flex justify-between items-center gap-3">
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4 pt-[env(safe-area-inset-top,0px)]" onClick={closeOfferForm}>
+          <form onSubmit={saveOffer} onClick={e => e.stopPropagation()} className="glass-card rounded-t-2xl sm:rounded-2xl w-full max-w-md max-h-[100dvh] sm:max-h-[min(90dvh,100%)] flex flex-col overflow-hidden">
+            <div className="flex-none flex justify-between items-center gap-3 px-5 pt-5 pb-3">
               <p className="font-semibold text-fg">{editingOfferId ? 'Edit offer' : 'New offer'}</p>
               <button type="button" aria-label="Close" className="btn-icon-close" onClick={closeOfferForm}>
                 <X size={17} strokeWidth={2.25} />
               </button>
             </div>
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 pb-4 space-y-3">
             <label className="block text-[12px] text-fg-muted">
               <span className="block text-[13px] font-semibold text-fg">Offer name</span>
               <input required className="input-field text-sm mt-1" value={offerForm.name} onChange={e => setOfferForm(f => ({ ...f, name: e.target.value }))} />
@@ -866,20 +861,24 @@ export default function MembershipPage() {
                 }}
               />
             </div>
-            <button className="btn-primary w-full py-2.5 rounded-xl text-sm">Save offer</button>
+            </div>
+            <div className="flex-none px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]" style={{ borderTop: '1px solid var(--border)' }}>
+              <button className="btn-primary w-full py-2.5 rounded-xl text-sm">Save offer</button>
+            </div>
           </form>
         </div>
       )}
 
       {open && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={closePackageForm}>
-          <form onSubmit={create} onClick={e => e.stopPropagation()} className="glass-card rounded-2xl p-5 w-full max-w-md space-y-3 max-h-[90dvh] overflow-y-auto">
-            <div className="flex justify-between items-center gap-3">
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4 pt-[env(safe-area-inset-top,0px)]" onClick={closePackageForm}>
+          <form onSubmit={create} onClick={e => e.stopPropagation()} className="glass-card rounded-t-2xl sm:rounded-2xl w-full max-w-md max-h-[100dvh] sm:max-h-[min(90dvh,100%)] flex flex-col overflow-hidden">
+            <div className="flex-none flex justify-between items-center gap-3 px-5 pt-5 pb-3">
               <p className="font-semibold text-fg">{editingId ? 'Edit package' : 'New package'}</p>
               <button type="button" aria-label="Close" className="btn-icon-close" onClick={closePackageForm}>
                 <X size={17} strokeWidth={2.25} />
               </button>
             </div>
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 pb-4 space-y-3">
             <label className="block text-[12px] text-fg-muted">
               <span className="block text-[13px] font-semibold text-fg">Package name</span>
               <input required className="input-field text-sm mt-1" placeholder="For example, 6-visit grooming" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value ? e.target.value.charAt(0).toUpperCase() + e.target.value.slice(1) : '' }))} />
@@ -990,7 +989,10 @@ export default function MembershipPage() {
             <p className="text-[12px] text-fg-2 rounded-xl px-3 py-2" style={{ background: 'var(--bg-2)', border: '1px solid var(--border)' }}>
               {(form.name || 'This package').trim()} includes {Number(form.sessions) || 0} visits for {inr.format(Number(form.price) || 0)}. Unused visits expire after {Number(form.validityDays) || 0} days.
             </p>
-            <button className="btn-primary w-full py-2.5 rounded-xl text-sm">Save package</button>
+            </div>
+            <div className="flex-none px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]" style={{ borderTop: '1px solid var(--border)' }}>
+              <button className="btn-primary w-full py-2.5 rounded-xl text-sm">Save package</button>
+            </div>
           </form>
         </div>
       )}

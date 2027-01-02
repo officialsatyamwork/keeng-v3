@@ -604,6 +604,7 @@ async def subscription_payload(db: AsyncSession, user: User) -> dict | None:
     days_left = remaining_days(sub)
     return {
         "plan": "pro" if paid_active(sub) else "free",
+        "licensePlan": (tenant.license_plan or "basic").lower(),
         "prepaid": bool(sub.prepaid) and paid_active(sub),
         "status": status,
         "trialDays": int(config.trial_days_x),

@@ -9,6 +9,7 @@ import {
 import Navbar from '../../components/layout/Navbar'
 import Footer from '../../components/layout/Footer'
 import HeroSection from '../../components/hero/HeroSection'
+import PlanContactModal, { openPlanContact, usePricingContact } from '../../components/landing/PlanContactModal'
 import '../../components/hero/hero.css'
 
 const fadeUp = {
@@ -43,16 +44,16 @@ const plans = [
     cta: 'Start Free Trial', highlight: false
   },
   {
-    name: 'Growth', price: '₹2,499', period: '/month',
+    name: 'Pro', price: '₹2,499', period: '/month',
     desc: 'For growing salons and spas',
     features: ['3 Branches', 'Up to 15 Staff', 'All Core Modules', 'CRM & Loyalty', 'WhatsApp Notifications', 'Advanced Reports', 'Priority Support'],
-    cta: 'Start Free Trial', highlight: true
+    cta: 'Get Pro', highlight: true
   },
   {
-    name: 'Enterprise', price: 'Custom', period: '',
+    name: 'Growth', price: 'Custom', period: '',
     desc: 'For large chains and franchises',
     features: ['Unlimited Branches', 'Unlimited Staff', 'All Modules', 'Custom Integrations', 'Dedicated Manager', 'SLA Support', 'White Label Option'],
-    cta: 'Contact Sales', highlight: false
+    cta: 'Get Growth', highlight: false
   },
 ]
 
@@ -64,7 +65,7 @@ const testimonials = [
 
 const faqs = [
   { q: 'Is there a free trial?', a: 'Yes, all plans come with a 14-day free trial. No credit card required.' },
-  { q: 'Can I manage multiple branches?', a: 'Yes, our Growth and Enterprise plans support multiple branches with centralized management.' },
+  { q: 'Can I manage multiple branches?', a: 'Yes, our Pro and Growth plans support multiple branches with centralized management.' },
   { q: 'Does it support GST billing?', a: 'Yes, Keeng is fully GST-compliant with automatic tax calculation and invoice generation.' },
   { q: 'Is my data secure?', a: 'Absolutely. We use enterprise-grade encryption and each business has completely isolated data.' },
   { q: 'Can customers book online?', a: 'Yes, customers get a branded booking page to schedule appointments 24/7.' },
@@ -81,6 +82,8 @@ const benefits = [
 
 export default function LandingPage() {
   const [openFaq, setOpenFaq] = useState(null)
+  const [contactPlan, setContactPlan] = useState('')
+  const contact = usePricingContact()
   return (
     <div className="min-h-screen overflow-x-hidden" style={{ background: 'var(--bg)', color: 'var(--text-primary)', transition: 'background 0.3s, color 0.3s' }}>
       <Navbar />
@@ -277,27 +280,35 @@ export default function LandingPage() {
                     Most Popular
                   </span>
                 )}
-                <h3 className="font-bold text-xl mb-1" style={{ color: plan.highlight ? '#fff' : 'var(--text-primary)' }}>{plan.name}</h3>
-                <p className="text-sm mb-4" style={{ color: plan.highlight ? 'rgba(255,255,255,0.7)' : 'var(--text-secondary)' }}>{plan.desc}</p>
+                <h3 className="font-bold text-xl mb-1" style={{ color: plan.highlight ? 'var(--invert-text)' : 'var(--text-primary)' }}>{plan.name}</h3>
+                <p className="text-sm mb-4" style={{ color: plan.highlight ? 'var(--invert-text)' : 'var(--text-secondary)', opacity: plan.highlight ? 0.72 : 1 }}>{plan.desc}</p>
                 <div className="flex items-baseline gap-1 mb-6">
-                  <span className="text-4xl font-black" style={{ color: plan.highlight ? '#fff' : 'var(--text-primary)' }}>{plan.price}</span>
-                  <span style={{ color: plan.highlight ? 'rgba(255,255,255,0.6)' : 'var(--text-muted)' }}>{plan.period}</span>
+                  <span className="text-4xl font-black" style={{ color: plan.highlight ? 'var(--invert-text)' : 'var(--text-primary)' }}>{plan.price}</span>
+                  <span style={{ color: plan.highlight ? 'var(--invert-text)' : 'var(--text-muted)', opacity: plan.highlight ? 0.64 : 1 }}>{plan.period}</span>
                 </div>
                 <ul className="space-y-3 mb-8">
                   {plan.features.map(f => (
                     <li key={f} className="flex items-center gap-2 text-sm">
-                      <Check size={15} style={{ color: plan.highlight ? '#fff' : 'var(--brand)' }} />
-                      <span style={{ color: plan.highlight ? 'rgba(255,255,255,0.9)' : 'var(--text-secondary)' }}>{f}</span>
+                      <Check size={15} style={{ color: plan.highlight ? 'var(--invert-text)' : 'var(--brand)' }} />
+                      <span style={{ color: plan.highlight ? 'var(--invert-text)' : 'var(--text-secondary)' }}>{f}</span>
                     </li>
                   ))}
                 </ul>
-                <Link to="/register"
-                  className="block text-center py-3 rounded-xl font-semibold transition-all"
-                  style={plan.highlight
-                    ? { background: 'rgba(255,255,255,0.15)', color: '#fff', border: '1px solid rgba(255,255,255,0.3)' }
-                    : { background: 'linear-gradient(135deg, var(--brand-light), var(--brand-dark))', color: '#fff' }}>
-                  {plan.cta}
-                </Link>
+                {plan.name === 'Starter' ? (
+                  <Link to="/register"
+                    className="block text-center py-3 rounded-xl font-semibold transition-all"
+                    style={{ background: 'linear-gradient(135deg, var(--brand-light), var(--brand-dark))', color: 'var(--invert-text)' }}>
+                    {plan.cta}
+                  </Link>
+                ) : (
+                  <button type="button" onClick={() => openPlanContact(plan.name, contact, setContactPlan)}
+                    className="block w-full text-center py-3 rounded-xl font-semibold transition-all"
+                    style={plan.highlight
+                      ? { background: 'var(--invert-text)', color: 'var(--brand)', border: '1px solid var(--invert-text)' }
+                      : { background: 'linear-gradient(135deg, var(--brand-light), var(--brand-dark))', color: 'var(--invert-text)' }}>
+                    {plan.cta}
+                  </button>
+                )}
               </motion.div>
             ))}
           </div>
@@ -410,6 +421,7 @@ export default function LandingPage() {
       </section>
 
       <Footer />
+      {contactPlan && <PlanContactModal planName={contactPlan} contact={contact} onClose={() => setContactPlan('')} />}
     </div>
   )
 }

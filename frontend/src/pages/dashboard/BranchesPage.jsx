@@ -8,6 +8,7 @@ import CitySelect from '../../components/ui/CitySelect'
 import DataTable from '../../components/ui/DataTable'
 import { useAuth } from '../../store/auth'
 import StoresArchive from './StoresArchive'
+import useOverlayLock from '../../hooks/useOverlayLock'
 
 const emptyForm = { name: '', city: '', address: '', phone: '', opensAt: '', closesAt: '', closedWeekdays: [] }
 const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 })
@@ -33,6 +34,7 @@ export default function BranchesPage() {
   const [errors, setErrors] = useState({})
   const [formError, setFormError] = useState('')
   const [saving, setSaving] = useState(false)
+  useOverlayLock(showModal)
 
   const load = useCallback(() => {
     setLoadError('')
@@ -228,14 +230,15 @@ export default function BranchesPage() {
       />
 
       {showModal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 pt-[env(safe-area-inset-top,0px)]" role="dialog" aria-modal="true">
           <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }}
-            className="rounded-2xl p-6 w-full max-w-md" style={{ background: 'var(--panel)', border: '1px solid var(--border)' }}>
-            <div className="flex items-center justify-between mb-6">
+            className="rounded-t-2xl sm:rounded-2xl w-full max-w-md max-h-[100dvh] sm:max-h-[min(92dvh,100%)] flex flex-col overflow-hidden" style={{ background: 'var(--panel)', border: '1px solid var(--border)' }}>
+            <div className="flex-none flex items-center justify-between px-6 pt-6 pb-3">
               <h2 className="text-lg font-bold text-fg">{editing ? 'Edit branch' : 'Add branch'}</h2>
               <button type="button" onClick={close} className="btn-icon-close" aria-label="Close"><X size={17} strokeWidth={2.25} /></button>
             </div>
-            <form onSubmit={handleAdd} className="space-y-4" noValidate>
+            <form onSubmit={handleAdd} className="flex-1 min-h-0 flex flex-col overflow-hidden" noValidate>
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-6 pb-4 space-y-4">
               {formError && <p className="text-sm" style={{ color: 'var(--danger)' }}>{formError}</p>}
               {[
                 { key: 'name', label: 'Branch name', placeholder: 'e.g. Glow Salon - Juhu' },
@@ -288,7 +291,8 @@ export default function BranchesPage() {
                   )
                 })}
               </div>
-              <div className="flex gap-3 pt-2">
+            </div>
+              <div className="flex-none flex gap-3 px-6 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]" style={{ borderTop: '1px solid var(--border)' }}>
                 <button type="button" onClick={close} className="flex-1 btn-ghost py-2.5 rounded-xl text-sm font-medium">Cancel</button>
                 <button type="submit" disabled={saving} className="flex-1 btn-primary py-2.5 rounded-xl text-sm font-medium flex items-center justify-center gap-2">
                   {saving && <Loader2 size={15} className="animate-spin" />} {editing ? 'Save branch' : 'Add branch'}

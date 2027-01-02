@@ -3,6 +3,7 @@ import { Plus, X } from 'lucide-react'
 import { get, patch, post } from '../../lib/api'
 import DataTable from '../../components/ui/DataTable'
 import { SalonPicker, inr, useDeskSalon } from './useDeskSalon.jsx'
+import useOverlayLock from '../../hooks/useOverlayLock'
 
 const empty = { name: '', category: 'Hair', stock: '', minStock: 5, price: '', supplier: '' }
 
@@ -13,6 +14,7 @@ export default function InventoryPage() {
   const [open, setOpen] = useState(false)
   const [form, setForm] = useState(empty)
   const [saving, setSaving] = useState(false)
+  useOverlayLock(open)
 
   const load = useCallback(() => {
     if (!desk.salonId) return
@@ -97,9 +99,10 @@ export default function InventoryPage() {
       />
 
       {open && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={() => setOpen(false)}>
-          <form onSubmit={save} onClick={e => e.stopPropagation()} className="glass-card rounded-2xl p-5 w-full max-w-md space-y-3">
-            <div className="flex justify-between items-center gap-3"><p className="font-semibold text-fg">New product</p><button type="button" aria-label="Close" className="btn-icon-close" onClick={() => setOpen(false)}><X size={17} strokeWidth={2.25} /></button></div>
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4 pt-[env(safe-area-inset-top,0px)]" onClick={() => setOpen(false)}>
+          <form onSubmit={save} onClick={e => e.stopPropagation()} className="glass-card rounded-t-2xl sm:rounded-2xl w-full max-w-md max-h-[100dvh] sm:max-h-[min(90dvh,100%)] flex flex-col overflow-hidden">
+            <div className="flex-none flex justify-between items-center gap-3 px-5 pt-5 pb-3"><p className="font-semibold text-fg">New product</p><button type="button" aria-label="Close" className="btn-icon-close" onClick={() => setOpen(false)}><X size={17} strokeWidth={2.25} /></button></div>
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 pb-4 space-y-3">
             <label className="block text-[12px] text-fg-muted">Product name
               <input required className="input-field text-sm mt-1" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} />
             </label>
@@ -124,7 +127,10 @@ export default function InventoryPage() {
                 <input required type="number" min="0" className="input-field text-sm mt-1" value={form.price} onChange={e => setForm(f => ({ ...f, price: e.target.value }))} />
               </label>
             </div>
-            <button disabled={saving} className="btn-primary w-full py-2.5 rounded-xl text-sm">Save product</button>
+            </div>
+            <div className="flex-none px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]" style={{ borderTop: '1px solid var(--border)' }}>
+              <button disabled={saving} className="btn-primary w-full py-2.5 rounded-xl text-sm">Save product</button>
+            </div>
           </form>
         </div>
       )}

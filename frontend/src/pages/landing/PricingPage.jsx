@@ -1,15 +1,15 @@
 import { useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import {
   Check, X, ArrowRight, Zap, Shield,
   ChevronDown, Star, MessageSquare, Phone, Mail, Sparkles
 } from 'lucide-react'
 import Navbar from '../../components/layout/Navbar'
 import Footer from '../../components/layout/Footer'
-import { post } from '../../lib/api'
 import { deskPath } from '../../lib/paths'
 import { useAuth } from '../../store/auth'
+import PlanContactModal, { openPlanContact, usePricingContact } from '../../components/landing/PlanContactModal'
 
 const fadeUp = {
   hidden: { opacity: 0, y: 30 },
@@ -48,7 +48,7 @@ const plans = [
     ctaLink: '/register',
   },
   {
-    name: 'Growth',
+    name: 'Pro',
     monthlyPrice: 2499,
     yearlyPrice: 1999,
     period: '/month',
@@ -73,11 +73,11 @@ const plans = [
       'Support': 'Priority (4h)',
       'Onboarding': 'Guided setup call',
     },
-    cta: 'Start Free Trial',
-    ctaLink: '/register',
+    cta: 'Get Pro',
+    ctaLink: '',
   },
   {
-    name: 'Enterprise',
+    name: 'Growth',
     monthlyPrice: null,
     yearlyPrice: null,
     period: '',
@@ -90,20 +90,20 @@ const plans = [
       'Staff Accounts': 'Unlimited',
       'Appointments': 'Unlimited',
       'Billing & POS': true,
-      'Customer CRM': 'Enterprise',
+      'Customer CRM': 'Growth',
       'Inventory': true,
       'WhatsApp Reminders': 'Unlimited',
       'Email Campaigns': true,
       'Loyalty & Membership': true,
-      'Analytics & Reports': 'Enterprise + Custom',
+      'Analytics & Reports': 'Growth + Custom',
       'Multi-Branch': true,
       'API Access': true,
       'White Label': true,
       'Support': 'Dedicated Manager',
       'Onboarding': 'Full onboarding team',
     },
-    cta: 'Contact Sales',
-    ctaLink: '/register',
+    cta: 'Get Growth',
+    ctaLink: '',
   },
 ]
 
@@ -137,22 +137,22 @@ const faqs = [
   },
   {
     q: 'Can I manage multiple branches on one account?',
-    a: 'Yes — the Growth plan supports up to 3 branches and Enterprise supports unlimited. All branches share the same customer database and you get consolidated reports.',
+    a: 'Yes — the Pro plan supports up to 3 branches and Growth supports unlimited. All branches share the same customer database and you get consolidated reports.',
   },
   {
     q: 'Is there a setup fee?',
-    a: 'None. Starter and Growth have zero setup fees. Enterprise may include an optional paid implementation package for large-scale deployments.',
+    a: 'None. Starter and Pro have zero setup fees. Growth may include an optional paid implementation package for large-scale deployments.',
   },
   {
     q: 'What payment methods do you accept?',
-    a: 'We accept UPI, all major credit/debit cards, and net banking. For Enterprise, we also support bank transfer and purchase orders.',
+    a: 'Payment is not open on this page yet. Choose Pro or Growth and send the form or WhatsApp message. We will contact you to activate the plan.',
   },
 ]
 
 const testimonials = [
-  { name: 'Priya Sharma', role: 'Glow Salon, Mumbai', text: 'Growth plan. 3 branches. Revenue up 35% in 3 months. The ROI was clear from week one.', rating: 5 },
-  { name: 'Rahul Mehta', role: 'Zen Spa, Bangalore', text: 'Started on Starter, upgraded to Growth in month 2. Best ₹2,499 I spend every month.', rating: 5 },
-  { name: 'Suresh Nambiar', role: 'Flair Salons (8 branches), Kerala', text: 'Enterprise was the only choice for us. The dedicated manager and custom reports made the transition seamless.', rating: 5 },
+  { name: 'Priya Sharma', role: 'Glow Salon, Mumbai', text: 'Pro plan. 3 branches. Revenue up 35% in 3 months. The ROI was clear from week one.', rating: 5 },
+  { name: 'Rahul Mehta', role: 'Zen Spa, Bangalore', text: 'Started on Starter, upgraded to Pro in month 2. Best ₹2,499 I spend every month.', rating: 5 },
+  { name: 'Suresh Nambiar', role: 'Flair Salons (8 branches), Kerala', text: 'Growth was the only choice for us. The dedicated manager and custom reports made the transition seamless.', rating: 5 },
 ]
 
 function FeatureValue({ value }) {
@@ -164,14 +164,11 @@ function FeatureValue({ value }) {
 export default function PricingPage() {
   const [yearly, setYearly] = useState(false)
   const [openFaq, setOpenFaq] = useState(null)
-  const [busy, setBusy] = useState(false)
-  const [upgradeError, setUpgradeError] = useState('')
-  const navigate = useNavigate()
+  const [contactPlan, setContactPlan] = useState('')
+  const contact = usePricingContact()
   const user = useAuth(s => s.user)
   const status = useAuth(s => s.status)
-  const bootstrap = useAuth(s => s.bootstrap)
   const sub = user?.subscription
-  const amount = Number(sub?.proPlanAmount || 0).toLocaleString('en-IN')
   const canPay = status === 'authed'
     && ['super_admin', 'platform_admin'].includes(user?.role)
     && !user?.isMasterAdmin
@@ -179,20 +176,6 @@ export default function PricingPage() {
     && !sub.prepaid
     && sub.status !== 'suspended'
   const alreadyPro = status === 'authed' && Boolean(sub?.prepaid)
-
-  const upgrade = async () => {
-    setBusy(true)
-    setUpgradeError('')
-    try {
-      await post('/subscription/upgrade')
-      await bootstrap()
-      navigate(deskPath(user))
-    } catch (err) {
-      setUpgradeError(err.message)
-    } finally {
-      setBusy(false)
-    }
-  }
 
   return (
     <div className="min-h-screen overflow-x-hidden" style={{ background: 'var(--bg)', color: 'var(--text-primary)', transition: 'background 0.3s, color 0.3s' }}>
@@ -215,17 +198,15 @@ export default function PricingPage() {
               <>
                 <h2 className="text-xl font-black" style={{ color: 'var(--text-primary)' }}>Upgrade this salon to Pro</h2>
                 <p className="text-sm mt-2" style={{ color: 'var(--text-secondary)' }}>
-                  Pay ₹{amount} to unlock Operations, Inventory, Membership, Marketing, Reports, Branches, and Settings.
+                  Payment is not open yet. Send your details and we will contact you to unlock Operations, Inventory, Membership, Marketing, Reports, Branches, and Settings.
                 </p>
                 <button
                   type="button"
-                  disabled={busy}
-                  onClick={upgrade}
+                  onClick={() => openPlanContact('Pro', contact, setContactPlan)}
                   className="inline-flex items-center gap-2 btn-primary px-5 py-2.5 rounded-xl text-sm mt-4"
                 >
-                  {busy ? 'Upgrading…' : `Pay ₹${amount} and upgrade`} <ArrowRight size={15} />
+                  Get Pro <ArrowRight size={15} />
                 </button>
-                {upgradeError && <p role="alert" className="text-sm mt-3" style={{ color: 'var(--danger)' }}>{upgradeError}</p>}
               </>
             )}
           </div>
@@ -313,34 +294,34 @@ export default function PricingPage() {
               )}
 
               <div className="mb-6">
-                <h2 className="text-xl font-black mb-1" style={{ color: plan.highlight ? '#fff' : 'var(--text-primary)' }}>
+                <h2 className="text-xl font-black mb-1" style={{ color: plan.highlight ? 'var(--invert-text)' : 'var(--text-primary)' }}>
                   {plan.name}
                 </h2>
-                <p className="text-sm mb-5" style={{ color: plan.highlight ? 'rgba(255,255,255,0.7)' : 'var(--text-secondary)' }}>
+                <p className="text-sm mb-5" style={{ color: plan.highlight ? 'var(--invert-text)' : 'var(--text-secondary)', opacity: plan.highlight ? 0.72 : 1 }}>
                   {plan.desc}
                 </p>
 
                 <div className="flex items-baseline gap-1">
                   {plan.monthlyPrice ? (
                     <>
-                      <span className="text-5xl font-black" style={{ color: plan.highlight ? '#fff' : 'var(--text-primary)' }}>
+                      <span className="text-5xl font-black" style={{ color: plan.highlight ? 'var(--invert-text)' : 'var(--text-primary)' }}>
                         ₹{yearly ? plan.yearlyPrice.toLocaleString() : plan.monthlyPrice.toLocaleString()}
                       </span>
-                      <span style={{ color: plan.highlight ? 'rgba(255,255,255,0.6)' : 'var(--text-muted)' }}>/mo</span>
+                      <span style={{ color: plan.highlight ? 'var(--invert-text)' : 'var(--text-muted)', opacity: plan.highlight ? 0.64 : 1 }}>/mo</span>
                       {yearly && (
-                        <span className="text-xs line-through ml-2" style={{ color: plan.highlight ? 'rgba(255,255,255,0.4)' : 'var(--text-muted)' }}>
+                        <span className="text-xs line-through ml-2" style={{ color: plan.highlight ? 'var(--invert-text)' : 'var(--text-muted)', opacity: plan.highlight ? 0.45 : 1 }}>
                           ₹{plan.monthlyPrice.toLocaleString()}
                         </span>
                       )}
                     </>
                   ) : (
-                    <span className="text-4xl font-black" style={{ color: plan.highlight ? '#fff' : 'var(--text-primary)' }}>
+                    <span className="text-4xl font-black" style={{ color: plan.highlight ? 'var(--invert-text)' : 'var(--text-primary)' }}>
                       Custom
                     </span>
                   )}
                 </div>
                 {yearly && plan.monthlyPrice && (
-                  <p className="text-xs mt-1" style={{ color: plan.highlight ? 'rgba(255,255,255,0.6)' : 'var(--text-muted)' }}>
+                  <p className="text-xs mt-1" style={{ color: plan.highlight ? 'var(--invert-text)' : 'var(--text-muted)', opacity: plan.highlight ? 0.64 : 1 }}>
                     Billed ₹{(plan.yearlyPrice * 12).toLocaleString()}/year
                   </p>
                 )}
@@ -350,24 +331,38 @@ export default function PricingPage() {
               <ul className="space-y-2.5 mb-8 flex-1">
                 {Object.entries(plan.features).slice(0, 8).map(([key, val]) => val !== false && (
                   <li key={key} className="flex items-center gap-2.5 text-sm">
-                    <Check size={14} style={{ color: plan.highlight ? 'rgba(255,255,255,0.9)' : 'var(--brand)', flexShrink: 0 }} />
-                    <span style={{ color: plan.highlight ? 'rgba(255,255,255,0.85)' : 'var(--text-secondary)' }}>
+                    <Check size={14} style={{ color: plan.highlight ? 'var(--invert-text)' : 'var(--brand)', flexShrink: 0 }} />
+                    <span style={{ color: plan.highlight ? 'var(--invert-text)' : 'var(--text-secondary)' }}>
                       {typeof val === 'string' ? `${key}: ${val}` : key}
                     </span>
                   </li>
                 ))}
               </ul>
 
-              <Link
-                to={plan.ctaLink}
-                className="flex items-center justify-center gap-2 py-3.5 rounded-xl font-semibold text-sm transition-all"
-                style={plan.highlight
-                  ? { background: 'rgba(255,255,255,0.18)', color: '#fff', border: '1px solid rgba(255,255,255,0.3)' }
-                  : { background: 'linear-gradient(135deg, var(--brand-light), var(--brand-dark))', color: '#fff' }
-                }
-              >
-                {plan.cta} <ArrowRight size={15} />
-              </Link>
+              {plan.ctaLink ? (
+                <Link
+                  to={plan.ctaLink}
+                  className="flex items-center justify-center gap-2 py-3.5 rounded-xl font-semibold text-sm transition-all"
+                  style={plan.highlight
+                    ? { background: 'var(--invert-text)', color: 'var(--brand)', border: '1px solid var(--invert-text)' }
+                    : { background: 'linear-gradient(135deg, var(--brand-light), var(--brand-dark))', color: 'var(--invert-text)' }
+                  }
+                >
+                  {plan.cta} <ArrowRight size={15} />
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => openPlanContact(plan.name, contact, setContactPlan)}
+                  className="flex items-center justify-center gap-2 py-3.5 rounded-xl font-semibold text-sm transition-all"
+                  style={plan.highlight
+                    ? { background: 'var(--invert-text)', color: 'var(--brand)', border: '1px solid var(--invert-text)' }
+                    : { background: 'linear-gradient(135deg, var(--brand-light), var(--brand-dark))', color: 'var(--invert-text)' }
+                  }
+                >
+                  {plan.cta} <ArrowRight size={15} />
+                </button>
+              )}
             </motion.div>
           ))}
         </motion.div>
@@ -386,8 +381,8 @@ export default function PricingPage() {
           </motion.div>
 
           <motion.div variants={fadeUp} initial="hidden" whileInView="show" viewport={{ once: true }}
-            className="rounded-2xl overflow-hidden" style={{ border: '1px solid var(--border)' }}>
-            <table className="w-full">
+            className="rounded-2xl overflow-x-auto" style={{ border: '1px solid var(--border)' }}>
+            <table className="w-full min-w-[520px]">
               <thead>
                 <tr style={{ background: 'var(--bg-3)' }}>
                   <th className="text-left p-4 text-sm font-semibold" style={{ color: 'var(--text-muted)', width: '36%' }}>Feature</th>
@@ -507,9 +502,10 @@ export default function PricingPage() {
               <p className="text-sm leading-relaxed mb-6" style={{ color: 'var(--text-secondary)' }}>
                 Running a large chain or franchise? We'll build a plan around your exact requirements — volume pricing, custom integrations, white labeling, and a dedicated account team.
               </p>
-              <Link to="/register" className="inline-flex items-center gap-2 btn-primary px-6 py-3 rounded-xl font-semibold text-sm text-white">
+              <button type="button" onClick={() => openPlanContact('Growth', contact, setContactPlan)}
+                className="inline-flex items-center gap-2 btn-primary px-6 py-3 rounded-xl font-semibold text-sm">
                 Contact Sales <ArrowRight size={15} />
-              </Link>
+              </button>
             </div>
 
             {/* Support card */}
@@ -523,8 +519,8 @@ export default function PricingPage() {
               </p>
               <div className="space-y-3">
                 {[
-                  { icon: MessageSquare, label: 'WhatsApp', value: '+91 98765 43210' },
-                  { icon: Mail,          label: 'Email',    value: 'hello@keeng.in' },
+                  { icon: MessageSquare, label: 'WhatsApp', value: contact.salesWhatsapp ? `+91 ${String(contact.salesWhatsapp).replace(/\D/g, '').slice(-10)}` : '+91 81306 90838' },
+                  { icon: Mail,          label: 'Email',    value: contact.salesEmail || 'hello@keeng.in' },
                   { icon: Phone,         label: 'Call',     value: '+91 80 4567 8900' },
                 ].map(c => (
                   <div key={c.label} className="flex items-center gap-3">
@@ -572,6 +568,7 @@ export default function PricingPage() {
       </section>
 
       <Footer />
+      {contactPlan && <PlanContactModal planName={contactPlan} contact={contact} onClose={() => setContactPlan('')} />}
     </div>
   )
 }

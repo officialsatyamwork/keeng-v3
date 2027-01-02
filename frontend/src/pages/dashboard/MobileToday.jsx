@@ -8,6 +8,7 @@ import useDeskPath from '../../hooks/useDeskPath'
 import DataTable from '../../components/ui/DataTable'
 import { useAuth } from '../../store/auth'
 import { inr, useDeskSalon, visitAmount } from './useDeskSalon.jsx'
+import useOverlayLock from '../../hooks/useOverlayLock'
 function startOfDay(d = new Date()) {
   const x = new Date(d)
   x.setHours(0, 0, 0, 0)
@@ -56,6 +57,7 @@ export default function MobileToday() {
   const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
   const [selected, setSelected] = useState(null)
+  useOverlayLock(Boolean(selected))
   const [busy, setBusy] = useState(false)
   const hour = new Date().getHours()
   const evening = hour >= 20

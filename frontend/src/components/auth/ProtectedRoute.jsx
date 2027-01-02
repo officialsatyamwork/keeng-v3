@@ -61,7 +61,7 @@ export function RequireModule({ module, children }) {
       <div className="glass-card rounded-2xl p-10 text-center max-w-md mx-auto mt-10">
         <Lock size={28} className="mx-auto mb-3 text-fg-muted" />
         <p className="text-fg font-semibold mb-1">This feature is locked</p>
-        <p className="text-fg-muted text-sm">Available on the Elite Plan.</p>
+        <p className="text-fg-muted text-sm">Available on the Growth Plan.</p>
       </div>
     )
   }

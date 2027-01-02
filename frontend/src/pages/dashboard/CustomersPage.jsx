@@ -8,6 +8,7 @@ import DataTable from '../../components/ui/DataTable'
 import { SalonPicker, inr, useDeskSalon } from './useDeskSalon.jsx'
 import { displayName, sourceLabel } from '../../lib/sources'
 import { GuestPerkIcons, activePacks } from '../../components/dashboard/GuestPerks'
+import useOverlayLock from '../../hooks/useOverlayLock'
 
 const empty = { fullName: '', phone: '', email: '', gender: '', notes: '', dateOfBirth: '', anniversaryOn: '', specialOn: '', specialLabel: '', allergies: '', preferences: '' }
 const when = value => {
@@ -144,6 +145,7 @@ export default function CustomersPage() {
   const [visits, setVisits] = useState(null)
   const [savePop, setSavePop] = useState(null)
   const [heldPacks, setHeldPacks] = useState([])
+  useOverlayLock(open || Boolean(file) || Boolean(savePop))
 
   const load = useCallback(() => {
     if (!desk.salonId) return
@@ -458,9 +460,9 @@ export default function CustomersPage() {
       )}
 
       {file && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={closeFile}>
-          <form onSubmit={saveFile} onClick={e => e.stopPropagation()} className="glass-card rounded-2xl p-5 w-full max-w-3xl space-y-3 max-h-[min(85dvh,100%)] overflow-auto">
-            <div className="flex justify-between gap-3">
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4 pt-[env(safe-area-inset-top,0px)]" onClick={closeFile}>
+          <form onSubmit={saveFile} onClick={e => e.stopPropagation()} className="glass-card rounded-t-2xl sm:rounded-2xl w-full max-w-3xl max-h-[100dvh] sm:max-h-[min(90dvh,100%)] flex flex-col overflow-hidden">
+            <div className="flex-none flex justify-between gap-3 px-5 pt-5 pb-3">
               <div>
                 <p className="font-semibold text-fg inline-flex items-center gap-1">
                   {displayName(file.fullName) || file.fullName}
@@ -470,6 +472,7 @@ export default function CustomersPage() {
               </div>
               <button type="button" aria-label="Close" className="btn-icon-close" onClick={closeFile}><X size={17} strokeWidth={2.25} /></button>
             </div>
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 pb-4 space-y-3">
             <div className="grid grid-cols-2 gap-2 text-[12.5px] text-fg-2">
               <p>First visit<br /><span className="text-fg">{day(file.firstVisitAt)}</span></p>
               <p>Last completed<br /><span className="text-fg">{day(file.lastVisitAt)}</span></p>
@@ -536,7 +539,6 @@ export default function CustomersPage() {
               <textarea className="input-field text-sm mt-1 min-h-[64px]" value={file.notes || ''} onChange={e => setFile(f => ({ ...f, notes: e.target.value }))} />
             </label>
             {error && <p className="text-[13px]" style={{ color: 'var(--danger)' }}>{error}</p>}
-            <button disabled={saving} className="btn-primary px-3 py-2 rounded-xl text-sm">Save file</button>
             <p className="text-[13px] font-semibold text-fg pt-2">Every visit, from the first</p>
             <DataTable
               rows={groupCustomerVisits(visits)}
@@ -556,6 +558,10 @@ export default function CustomersPage() {
                 { key: 'price', label: 'Price', align: 'right', render: visit => inr.format(visit.price) },
               ]}
             />
+            </div>
+            <div className="flex-none px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]" style={{ borderTop: '1px solid var(--border)' }}>
+              <button disabled={saving} className="btn-primary w-full px-3 py-2.5 rounded-xl text-sm">Save file</button>
+            </div>
           </form>
         </div>
       )}

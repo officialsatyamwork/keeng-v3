@@ -6,6 +6,7 @@ import { del, download, get, patch, post, put } from '../../lib/api'
 import DataTable from '../../components/ui/DataTable'
 import SearchSelect from '../../components/ui/SearchSelect'
 import useDismiss from '../../hooks/useDismiss'
+import useOverlayLock from '../../hooks/useOverlayLock'
 import { ROLE_LABELS, useAuth } from '../../store/auth'
 import { categoryShortName } from '../../data/serviceCatalogue'
 import { isElitePlan } from '../../lib/plan'
@@ -495,7 +496,7 @@ export default function StaffPage() {
   const payrollLocked = !user?.isMasterAdmin && !paid
   const loginLocked = !isElitePlan(user)
   const lockMsg = 'Payroll and commission are available on the Pro Plan.'
-  const loginLockMsg = 'App login is available on the Elite Plan.'
+  const loginLockMsg = 'App login is available on the Growth Plan.'
   const desk = useDeskSalon()
   const [rows, setRows] = useState(null)
   const [services, setServices] = useState([])
@@ -510,6 +511,7 @@ export default function StaffPage() {
   // When invite hits email_taken for an active user, offer to assign them instead.
   const [assignExisting, setAssignExisting] = useState(null) // { id, fullName, email, role, salonIds }
   const [salaryFor, setSalaryFor] = useState(null)
+  useOverlayLock(open || Boolean(salaryFor) || Boolean(assignExisting))
   const [salaryValue, setSalaryValue] = useState('')
   const [salarySaving, setSalarySaving] = useState(false)
   const [loginEmail, setLoginEmail] = useState('')
@@ -867,7 +869,7 @@ export default function StaffPage() {
                   {loginLocked && <ProLock message={loginLockMsg} upgradeTo="" />}
                 </p>
                 {loginLocked ? (
-                  <p className="text-[12px] text-fg-muted">Available on the Elite Plan.</p>
+                  <p className="text-[12px] text-fg-muted">Available on the Growth Plan.</p>
                 ) : person.email && !localStaffEmail(person.email) ? (
                   <p className="text-[13px] text-fg">{person.email}</p>
                 ) : (
@@ -1124,7 +1126,7 @@ export default function StaffPage() {
           <form
             onSubmit={saveSalary}
             onClick={e => e.stopPropagation()}
-            className="w-full sm:max-w-[400px] rounded-t-2xl sm:rounded-2xl p-5 space-y-4"
+            className="w-full sm:max-w-[400px] rounded-t-2xl sm:rounded-2xl p-5 space-y-4 max-h-[min(92dvh,100%)] overflow-y-auto"
             style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)', boxShadow: '0 24px 64px rgba(0,0,0,0.28)' }}
           >
             <div className="flex items-start justify-between gap-3">
@@ -1166,7 +1168,7 @@ export default function StaffPage() {
         >
           <div
             onClick={e => e.stopPropagation()}
-            className="w-full sm:max-w-[480px] rounded-t-2xl sm:rounded-2xl p-5 space-y-4"
+            className="w-full sm:max-w-[480px] rounded-t-2xl sm:rounded-2xl p-5 space-y-4 max-h-[min(92dvh,100%)] overflow-y-auto"
             style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)', boxShadow: '0 24px 64px rgba(0,0,0,0.28)' }}
           >
             <div className="flex items-start justify-between gap-3">
@@ -1303,7 +1305,7 @@ export default function StaffPage() {
                       {loginLocked && <ProLock message={loginLockMsg} upgradeTo="" />}
                     </span>
                     <span className="block text-[11px] text-fg-muted mt-0.5">
-                      {loginLocked ? 'Available on the Elite Plan.' : 'Optional. Many stylists never use the app themselves.'}
+                      {loginLocked ? 'Available on the Growth Plan.' : 'Optional. Many stylists never use the app themselves.'}
                     </span>
                   </span>
                 </label>

@@ -34,7 +34,7 @@ export default function TopBar({ title, onMenu }) {
           <Menu size={21} />
         </button>
         <p
-          className="min-w-0 max-w-[55vw] sm:max-w-none text-[15px] sm:text-[16px] font-semibold tracking-tight truncate leading-none"
+          className="min-w-0 max-w-full text-[15px] sm:text-[16px] font-semibold tracking-tight leading-tight sm:leading-none sm:truncate"
           style={{ color: 'var(--text-primary)' }}
         >
           {title}

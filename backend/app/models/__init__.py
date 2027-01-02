@@ -308,6 +308,7 @@ class Service(UUIDPk, Timestamps, Base):
     category: Mapped[str] = mapped_column(String(60), default="General")
     duration_minutes: Mapped[int] = mapped_column(Integer)
     price: Mapped[float] = mapped_column(Numeric(12, 2))
+    compare_at_price: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
     description: Mapped[str | None] = mapped_column(Text)
     gst_rate: Mapped[float] = mapped_column(Numeric(5, 2), default=5)
     gst_included: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
@@ -843,6 +844,9 @@ class BillingConfig(Base):
     reminder_days: Mapped[list] = mapped_column(JSONB, default=lambda: [7, 3, 1, 0], server_default=text("'[7, 3, 1, 0]'::jsonb"))
     reminder_after_expiry_days: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     paid_period_days: Mapped[int] = mapped_column(Integer, default=365, server_default="365")
+    sales_whatsapp: Mapped[str] = mapped_column(String(20), default="", server_default="")
+    sales_email: Mapped[str] = mapped_column(String(255), default="hello@keeng.in", server_default="hello@keeng.in")
+    pricing_cta_mode: Mapped[str] = mapped_column(String(16), default="both", server_default="both")
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
